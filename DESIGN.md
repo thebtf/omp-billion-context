@@ -2,27 +2,27 @@
 name: Billion Context
 description: A fold journal for operators of a CPA installation.
 colors:
-  accent: "#17665e"
+  accent: "#18665e"
   accent-2: "#104c46"
   on-accent: "#ffffff"
-  shell: "#18574f"
-  plane: "#f3f6f3"
-  plane-2: "#e7eeea"
+  shell: "#18665e"
+  plane: "#f2f5f1"
+  plane-2: "#e8efec"
   plane-3: "#dfe4e7"
-  ink: "#203a36"
-  ink-2: "#445e58"
-  ink-3: "#526962"
-  rule: "#cbd7d0"
-  rule-strong: "#91a79c"
+  ink: "#1c302e"
+  ink-2: "#495f5f"
+  ink-3: "#495f5f"
+  rule: "#bbc9ca"
+  rule-strong: "#9fb2ad"
   ring: "#19766a"
-  ok: "#1c6a4c"
+  ok: "#184e37"
   bad: "#a2272b"
   accent-dark: "#7dc8af"
   accent-2-dark: "#a7dfcb"
   on-accent-dark: "#10231b"
   shell-dark: "#194c44"
   plane-dark: "#141e1c"
-  plane-2-dark: "#1d2c27"
+  plane-2-dark: "#20312d"
   plane-3-dark: "#232b30"
   ink-dark: "#e4eee9"
   ink-2-dark: "#b4c6bd"
@@ -30,7 +30,7 @@ colors:
   rule-dark: "#354a40"
   rule-strong-dark: "#647c6e"
   ring-dark: "#a5ddc4"
-  ok-dark: "#6cc59c"
+  ok-dark: "#a7dfbf"
   bad-dark: "#e8908c"
 typography:
   body:
@@ -39,20 +39,20 @@ typography:
     fontWeight: 400
     lineHeight: 1.55
   journal-title:
-    fontSize: 'clamp(1.75rem, 3.2vw, 2.8rem)'
+    fontSize: '2.8125rem'
     lineHeight: 1.12
-    letterSpacing: '-.035em'
+    letterSpacing: '-.04em'
   savings:
-    fontSize: 'clamp(2.8rem, 5vw, 4.3rem)'
+    fontSize: '4rem'
     lineHeight: 1.15
-    letterSpacing: '-.035em'
+    letterSpacing: '-.04em'
   model:
     fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'
 rounded:
   control: '2px'
 spacing:
   control-gap: '.5rem'
-  receipt-inset: '1.4rem'
+  receipt-inset: '1.75rem'
 components:
   button:
     backgroundColor: '{colors.plane}'
@@ -94,13 +94,13 @@ Teal marks the active navigation underline, selected language, links and provide
 
 ## Typography
 
-Body copy uses the sans stack and tabular numerals. Model identifiers use monospace. At desktop width the savings estimate is the largest number, followed by the fold receipt (2.3rem) and provider percentage (1.45rem). Reading labels and event times share the smaller .8rem size.
+Body copy uses the sans stack and tabular numerals. Model identifiers use monospace. At desktop width the savings estimate is the largest number, followed by the fold receipt (2.625rem) and provider percentage (1.45rem). Reading labels and event times share the smaller .8rem size.
 
 ## Layout
 
-The centered app caps at 100rem. Desktop gutters follow clamp(1rem, 3.4vw, 3.5rem). The masthead reserves max(20rem, 22%) at right for the host panel. The metrics split 1:1.25; below them the conversation list and receipt split 2.25:1, with an 18rem minimum for the receipt.
+The accepted activity sketch sets the desktop geometry: a full-width green masthead (79px at 1440px), 54px gutters, the savings number and unit on one baseline, and a table beside a 340px fold receipt across a 36px gap. Provider readings occupy the open right side of the metric band. The host toolbar has its own reserved right-hand lane.
 
-At 59.999rem and below, controls wrap below the brand with 4.6rem of clearance above them. Metrics and receipt stack, the receipt divider moves to its top, and the overview hides the model column. The estimate becomes 2.7rem. At 45rem the session table hides model and protocol columns and shows row metadata; at 34rem it also hides the updated column.
+At 48rem and below, navigation and utilities move below the host toolbar, the metric band and the receipt stack, and the three-column overview still shows each session with its outcome and estimated saving. The full sessions directory retains its extra columns on wider screens.
 
 ## Elevation & Depth
 
@@ -112,10 +112,10 @@ Buttons, segmented language controls, badges and search fields have 2px corners.
 
 ## Components
 
-- **Masthead and navigation.** Language is a pressed segment. The active route has a 2px underline. Keyboard focus uses a 2px ring with a 2px offset.
+- **Masthead and navigation.** Language is a pressed segment. Navigation shares the green brand bar; the active link is underlined. Keyboard focus uses a 2px ring with a 2px offset.
 - **Forms and notices.** Neutral buttons and search fields use a strong border. Primary actions use a filled accent. Notices use the secondary plane and wrap their text and action.
 - **Provider cache.** Keep the percentage beside its heading and the individual readings beneath it. A disclosure opens the fold/replay comparison.
-- **Conversation rows.** Under the title, non-legacy sessions show the last recorded event in secondary ink (.81rem/1.45), or explicitly state that no attempts were recorded. Adjacent numeric headers and cells have extra leading padding (1.1rem) to distinguish block counts from savings.
+- **Conversation rows.** The overview lists four recent sessions in three columns: session, latest outcome, savings. The bold title stays on one line with ellipsis; the link preserves the full name. Protocol and time sit underneath. The directory and detail view retain the full information.
 - **Fold receipt.** A labeled outcome precedes the large estimate. Ruled timestamp/event pairs lead to the session detail link.
 
 ## Do's and Don'ts

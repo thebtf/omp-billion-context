@@ -13,7 +13,7 @@ OWN-WORLD: A correction ledger. Sea-green ink and subtle neutral sections, tabul
 
 STORY: Read the savings and provider-cache coverage; compare measurements before and after a fold. Identify the session by a useful title. Inspect the actual summary and the sequence of attempts. Adjust chat notifications without changing routing or compression.
 
-FIRST VIEWPORT: Persistent navigation, prominent savings count and separate cache evidence, a wide recent-session list beside the latest fold. On a narrow screen the same reading order stacks. The parent CPA toolbar has its own upper-right area; it must not intercept language or lock controls. Signature interaction: follow an outcome from a row to the concrete saved block and its earlier refusals.
+FIRST VIEWPORT: Match the selected activity.html, not merely its palette. At 1440×900 the horizontal brand/navigation bar is 79px high, gutters are 54px, the 45px heading precedes the rule and the 64px estimate has its unit on the baseline. Four 79px session rows have three columns. A 36px gap leads to the 340px receipt. Measured cache is the one addition in the metric band. On mobile keep links, outcomes, numbers and host controls usable.
 
 FORM: Correction ledger, assigned candidate 5; seed:e6c882b4daea6fb7. The operator selected activity on the code-led decision page.
 

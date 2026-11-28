@@ -1,13 +1,64 @@
 import { cacheView } from './cache.mjs';
+import { defaultCountTokens } from 'acp-kernel';
 import { createHash, randomUUID } from 'node:crypto';
 import { open, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const keyPattern = /^[a-f0-9]{64}$/;
 const maximumBytes = 64 * 1024 * 1024;
+const signed = value => Number.isFinite(value) ? value : null;
 const number = value => Number.isFinite(value) && value >= 0 ? value : null;
 const text = value => typeof value === 'string' ? value : '';
+const blockId = block => text(block?.blockId ?? block?.id);
+const keyOf = block => { const id = blockId(block); return id ? 'id:' + id : null; };
+
+export function blockSavings(block) {
+	if (typeof block?.summary !== 'string') return null;
+	const absorbed = number(block.compressedTokens);
+	return absorbed === null ? null : absorbed - defaultCountTokens(block.summary);
+}
+
+// Parent inputs include absorbed summaries, not their original tokens. Add each reachable fold's delta once.
+export function foldSavings(blocks) {
+	const list = Array.isArray(blocks) ? blocks : [];
+	const byKey = new Map();
+	for (const block of list) {
+		const key = keyOf(block);
+		if (key && !byKey.has(key)) byKey.set(key, block);
+	}
+	const coverage = { knownTokens: 0, estimatedBlocks: 0, totalBlocks: 0 };
+	const seen = new Set();
+	const pending = list.filter(block => block && block.active !== false);
+	let complete = true;
+	while (pending.length) {
+		const block = pending.pop();
+		const key = keyOf(block);
+		if (key) { if (seen.has(key)) continue; seen.add(key); }
+		coverage.totalBlocks++;
+		const saved = blockSavings(block);
+		if (saved === null) complete = false;
+		else { coverage.knownTokens += saved; coverage.estimatedBlocks++; }
+		for (const absorbed of Array.isArray(block.directBlockIds) ? block.directBlockIds : []) {
+			const refKey = 'id:' + text(absorbed);
+			if (seen.has(refKey)) continue;
+			const child = byKey.get(refKey);
+			if (child) pending.push(child);
+			else { seen.add(refKey); coverage.totalBlocks++; complete = false; }
+		}
+	}
+	return { coverage, complete: complete && coverage.estimatedBlocks === coverage.totalBlocks };
+}
+
 const date = value => value != null && value !== '' && Number.isFinite(new Date(value).valueOf()) ? new Date(value).toISOString() : null;
+
+export function updateSavings(record) {
+	const blocks = record.state.blocks;
+	const { coverage, complete } = foldSavings(blocks);
+	record.tokensSaved = complete ? coverage.knownTokens : null;
+	record.savingsCoverage = coverage;
+	record.blockList = blocks.filter(b => b && b.active !== false).map(b => ({ id: blockId(b), summary: text(b.summary), tokensSaved: blockSavings(b) }));
+	record.blocks = record.blockList.length;
+}
 
 async function directory(path, create) {
 	if (create) await mkdir(path, { recursive: true, mode: 0o700 });
@@ -40,17 +91,23 @@ async function save(path, data) {
 }
 
 function row(record) {
-	return { id: record.id, title: text(record.title).slice(0, 400), model: text(record.model).slice(0, 256), protocol: text(record.protocol).slice(0, 64), updatedAt: date(record.updatedAt), lastFoldAt: record.lastFoldAt ?? null, lastEvent: record.events?.at(-1)?.kind ?? null, blocks: number(record.blocks), tokensSaved: number(record.tokensSaved) };
+	return { id: record.id, title: text(record.title).slice(0, 400), model: text(record.model).slice(0, 256), protocol: text(record.protocol).slice(0, 64), updatedAt: date(record.updatedAt), lastFoldAt: record.lastFoldAt ?? null, lastEvent: record.events?.at(-1)?.kind ?? null, blocks: number(record.blocks), tokensSaved: signed(record.tokensSaved), savingsCoverage: record.savingsCoverage };
 }
 
 function legacyView(source) {
 	const record = source?.payload ?? source;
 	if (!record || typeof record.id !== 'string' || !Array.isArray(record.state?.blocks)) return null;
 	const meta = record.meta ?? {};
-	const blocks = record.state.blocks.filter(block => block && block.active !== false).map(block => ({ id: text(block.blockId ?? block.id), summary: text(block.summary), tokensSaved: number(block.tokensCompressed) }));
+	const projected = { state: record.state };
+	updateSavings(projected);
+	// With no fold records, retain any aggregate the archive actually reported.
+	if (!projected.savingsCoverage.totalBlocks) {
+		projected.tokensSaved = signed(record.stats?.tokensSaved) ?? signed(source?.stats?.tokensSaved) ?? 0;
+		projected.savingsCoverage.knownTokens = projected.tokensSaved;
+	}
 	const id = 'legacy-' + createHash('sha256').update(record.id).digest('hex');
-	const session = row({ id, title: meta.hostTitle || record.metadata?.title || meta.title || record.messages?.find(m => m?.role === 'user')?.text, model: meta.model, protocol: meta.protocol ?? record.protocol, updatedAt: record.savedAt ?? source.savedAt, blocks: blocks.length, tokensSaved: record.stats?.tokensSaved });
-	return { session: { ...session, legacy: true }, blocks, events: [] };
+	const session = row({ ...projected, id, title: meta.hostTitle || record.metadata?.title || meta.title || record.messages?.find(m => m?.role === 'user')?.text, model: meta.model, protocol: meta.protocol ?? record.protocol, updatedAt: record.savedAt ?? source.savedAt });
+	return { session: { ...session, legacy: true }, blocks: projected.blockList, events: [] };
 }
 
 export function createStore(root) {
@@ -89,8 +146,14 @@ export function createStore(root) {
 			if (!entry.isFile() || entry.name !== id + '.session' || !keyPattern.test(id)) continue;
 			const meta = JSON.parse(await readFile(join(dir, entry.name), true));
 			if (meta.id !== id) throw new Error('Session identity mismatch');
-			const { cacheStats, ...summary } = meta;
 			if (rows.has(id)) continue;
+			let { cacheStats, ...summary } = meta;
+			if (!summary.savingsCoverage && summary.blocks > 0) {
+				const record = await get(id);
+				if (!record || rows.has(id)) continue;
+				summary = row(record);
+				cacheStats = record.cacheStats;
+			}
 			rows.set(id, summary);
 			if (cacheStats) caches.set(id, cacheStats);
 		}
@@ -104,11 +167,13 @@ export function createStore(root) {
 		try { data = await readFile(join(dir, id + '.session')); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 		const record = JSON.parse(data.slice(data.indexOf('\n') + 1));
 		if (record.id !== id) throw new Error('Session identity mismatch');
+		if (!record.savingsCoverage && Array.isArray(record.state?.blocks)) updateSavings(record);
 		return record;
 	}
 	async function put(record) {
 		if (!keyPattern.test(record.id)) throw new Error('Invalid session ID');
 		await ready();
+		if (!record.savingsCoverage) updateSavings(record);
 		const meta = row(record);
 		await save(join(dir, record.id + '.session'), JSON.stringify({ ...meta, cacheStats: record.cacheStats }) + '\n' + JSON.stringify(record));
 		rows.set(record.id, meta);
@@ -142,7 +207,8 @@ export function createStore(root) {
 			const latest = list.filter(s => s.lastFoldAt && !s.legacy).sort((a, b) => b.lastFoldAt.localeCompare(a.lastFoldAt))[0];
 			const recentFold = latest ? await get(latest.id) : null;
 			const latestFold = recentFold ? { session: latest, block: recentFold.blockList.at(-1) ?? null, events: recentFold.events.slice(-3).reverse() } : null;
-			return { latestFold, cache: cacheView(caches.values()), sessions: list.length, blocks: total('blocks'), tokensSaved: total('tokensSaved'), recent: list.slice(0, 12), visibilityMarkers: visibility };
+			const tokensSaved = total('tokensSaved');
+			return { latestFold, cache: cacheView(caches.values()), sessions: list.length, blocks: total('blocks'), tokensSaved, ...(tokensSaved === null ? { savingsCoverage: knownPart(list) } : {}), recent: list.slice(0, 12), visibilityMarkers: visibility };
 		}
 		if (url.pathname !== '/__bili/sessions') return null;
 		const needle = (url.searchParams.get('q') ?? '').slice(0, 200).toLowerCase();
@@ -150,6 +216,27 @@ export function createStore(root) {
 		const page = Math.max(1, Number.parseInt(url.searchParams.get('page'), 10) || 1);
 		const size = Math.min(100, Math.max(1, Number.parseInt(url.searchParams.get('pageSize'), 10) || 25));
 		return { sessions: matches.slice((page - 1) * size, page * size), total: matches.length };
+	}
+	// The total is unknown as soon as one session is unknown; this says which part of it the store can stand behind. A
+	// session that reported its own fold count contributes it, so every denominator counts fold operations the same
+	// way. A session written before that count existed can only vouch for a figure it actually stored.
+	function knownPart(list) {
+		const coverage = { knownTokens: 0, estimatedBlocks: 0, totalBlocks: 0 };
+		for (const item of list) {
+			if (item.savingsCoverage) {
+				coverage.knownTokens += item.savingsCoverage.knownTokens;
+				coverage.estimatedBlocks += item.savingsCoverage.estimatedBlocks;
+				coverage.totalBlocks += item.savingsCoverage.totalBlocks;
+				continue;
+			}
+			const blocks = item.blocks ?? 0;
+			const saved = signed(item.tokensSaved);
+			coverage.totalBlocks += blocks;
+			if (saved === null) continue;
+			coverage.knownTokens += saved;
+			coverage.estimatedBlocks += blocks;
+		}
+		return coverage;
 	}
 	return { get, put, dashboard, configure, settings };
 }

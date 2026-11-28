@@ -750,6 +750,8 @@ try {
 	await coldRecovery();
 	console.log('CPA disabled and re-enabled the same selected native image with a fresh host binding and lazy engine');
 	assert.deepEqual(await runtimeSnapshot(runtimeParent), originalRuntime, 'Real requests must not modify the installed runtime');
+	const savingsBeforeImport = (await (await readWebUI('/__bili/overview')).json()).tokensSaved;
+	assert(Number.isFinite(savingsBeforeImport));
 	await stopCPA(cpa, dataRoot);
 	assert.deepEqual(await runtimeSnapshot(runtimeParent), originalRuntime, 'Shutdown must retain the immutable runtime and stable lock');
 
@@ -762,11 +764,28 @@ try {
 		`  dir: ${JSON.stringify(pluginDir)}\n`,
 		'  dir: "../custom-native-store"\n',
 	));
+	const archiveDir = join(dataRoot, 'sessions', 'anthropic');
+	await mkdir(archiveDir, { recursive: true });
+	const archive = join(archiveDir, 'fixture-history.json');
+	const legacyBody = JSON.stringify({
+		version: 1, payload: {
+			id: 'fixture-history', stats: { tokensSaved: 0 }, state: {
+				blocks: [
+					{ blockId: 'b1', active: true, compressedTokens: 1024, summary: 'abcd'.repeat(10), directBlockIds: [] }
+				]
+			}
+		}
+	});
+	await writeFile(archive, legacyBody);
 	const restarted = start(cpaPath, ['-config', cpaConfig, '-local-model', '-password', localPassword], {});
 	await startHeartbeat(restarted, cpaUrl);
 	const restartedListing = await ready(`${cpaUrl}/v0/management/plugins`, restarted, managementHeaders);
 	assert.equal(restartedListing.plugins.find(plugin => plugin.id === 'omp-billion-context')?.registered, true);
 	assert.deepEqual(await engineDirs(), [], 'Restart must not start an engine before its first supported request');
+	const imported = await (await readWebUI('/__bili/overview')).json();
+	assert.equal(imported.tokensSaved, savingsBeforeImport + 1014, 'Archive must contribute 1024 input tokens minus 10 summary tokens despite the stale session zero');
+	assert.equal(await readFile(archive, 'utf8'), legacyBody, 'Import is read-only');
+	console.log('CPA Overview includes the archive’s estimated saving of 1014 tokens instead of its stale zero');
 	await assertStoredFold();
 	await assert.rejects(stat(join(platformDir, 'omp-billion-context')), { code: 'ENOENT' });
 	assert.equal(await savedMarkers(), false);
