@@ -74,6 +74,17 @@ finishBody({ visibilityMarkers: false }); await tick(); settingsTab.click('lang-
 failNext = true; settingsTab.toggle('markers', true); await tick(); assert(!settingsTab.item('markers').disabled); assert(!settingsTab.item('markers').checked); assert.equal(settingsTab.item('marker-status').attrs['data-tone'], 'bad');
 settingsTab.go('#/sessions'); await tick(); settingsTab.go('#/sessions/%2F'); await tick(); const heading = settingsTab.item('view-heading').textContent;
 finishList(response(200, { sessions: [], total: 0 })); await tick(); assert.equal(settingsTab.item('view-heading').textContent, heading); assert.equal(settingsTab.item('session-total'), undefined);
+let releaseSave, releaseRead, hold = false;
+const crossed = tab(async (url, init) => {
+	if (init.method === 'PUT') return new Promise(done => { releaseSave = done });
+	if (new URL(url, 'http://local.invalid').searchParams.get('target') !== '/__bili/settings') return response(200, overview);
+	if (hold) return new Promise(done => { releaseRead = done });
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+});
+crossed.login(fixtureKey); await tick(); crossed.go('#/settings'); await tick(); crossed.toggle('markers', false); await tick();
+crossed.go('#/overview'); await tick(); hold = true; crossed.go('#/settings'); await tick();
+releaseSave(response(200, { visibilityMarkers: false })); await tick(); releaseRead(response(200, { visibilityMarkers: true, handoffHistory: true })); await tick();
+assert(!crossed.item('markers').checked); assert(crossed.item('handoff-history').checked && !crossed.item('handoff-history').disabled);
 console.log('Verified settings while a PUT body is pending, confirmed and failed writes, and stale navigation.');
 
 for (const { total, coverage, shown, partial } of [

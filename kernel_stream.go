@@ -294,9 +294,9 @@ func (s *kernelStream) event(data []byte) *rpcError {
 			}
 			terminal = true
 			res := wireObject(o, "response")
-			// A client can take the whole item list from this event only, so a turn
-			// without streamed text still has a visible answer here.
-			if s.capture && len(s.answer.text) == 0 && kind == "response.completed" {
+			// The terminal item list distinguishes completed messages from streamed drafts.
+			if s.capture && kind == "response.completed" {
+				s.answer = handoffAnswer{}
 				s.answer.read(responses, res)
 			}
 			if a, ok := res["output"].([]any); ok {
@@ -317,6 +317,9 @@ func (s *kernelStream) event(data []byte) *rpcError {
 							tool.confirmed = false
 						}
 						continue
+					}
+					if wireText(m, "type") == "function_call" {
+						s.round.External = true
 					}
 					out = append(out, v)
 				}

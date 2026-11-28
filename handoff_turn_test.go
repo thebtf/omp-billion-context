@@ -267,6 +267,13 @@ func TestHandoffResponsesStreamTakesOnlyTheCompletedMessage(t *testing.T) {
 	if f != nil || round.Answer == nil || round.Answer.Reportable() || round.Answer.Settled {
 		t.Fatalf("incomplete stream = %+v, failure %v", round.Answer, f)
 	}
+	round, f = handoffStream(t, responses,
+		`{"type":"response.output_text.delta","output_index":0,"delta":"draft"}`,
+		`{"type":"response.output_text.delta","output_index":1,"delta":"final"}`,
+		`{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","status":"incomplete","role":"assistant","content":[{"type":"output_text","text":"draft"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"final"}]},{"type":"function_call","name":"lookup","status":"completed"}]}}`)
+	if f != nil || round.Answer == nil || round.Answer.Settled || !round.Answer.Pending || round.Answer.String() != "final" {
+		t.Fatalf("mixed terminal output = %+v, failure %v", round.Answer, f)
+	}
 	// A client that only reads the terminal event still gets the whole message.
 	round, f = handoffStream(t, responses,
 		`{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"final"}]}]}}`)

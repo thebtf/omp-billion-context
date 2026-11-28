@@ -1356,7 +1356,7 @@
 			border-radius: 2px;
 		}
 
-		.handoff-preview + .handoff-actions {
+		.handoff-preview+.handoff-actions {
 			margin-top: .65rem;
 		}
 
@@ -2956,15 +2956,14 @@
 			// language change or a failed save never replaces it. A payload read
 			// before a newer confirmation is not adopted over that confirmation.
 			function adoptSettings(data, epoch) {
-				if (epoch !== settingsEpoch) return;
 				for (const field of Object.keys(settingFields)) {
-					if (settingFields[field].saving) continue;
+					if (settingFields[field].saving || (settingFields[field].confirmedAt ?? 0) > epoch) continue;
 					settingFields[field].value = typeof data[field] === 'boolean' ? data[field] : null;
 				}
 			}
 
 			function confirmSetting(field, value) {
-				settingsEpoch++;
+				settingFields[field].confirmedAt = ++settingsEpoch;
 				settingFields[field].value = value;
 				if (viewState.phase === 'ready' && viewState.view && viewState.view.kind === 'settings' && viewState.data && typeof viewState.data === 'object') {
 					viewState.data[field] = value;
@@ -2975,6 +2974,7 @@
 				settingsEpoch++;
 				for (const field of Object.keys(settingFields)) {
 					const record = settingFields[field];
+					record.confirmedAt = settingsEpoch;
 					record.token++;
 					record.saving = null;
 					record.status = null;
