@@ -67,11 +67,11 @@ typography:
     fontWeight: 400
     lineHeight: 1.55
   journal-title:
-    fontSize: '2.8125rem'
+    fontSize: '1.5rem'
     lineHeight: 1.12
     letterSpacing: '-.04em'
   savings:
-    fontSize: '4rem'
+    fontSize: '2rem'
     lineHeight: 1.15
     letterSpacing: '-.04em'
   model:
@@ -122,11 +122,11 @@ The light palette follows the selected activity.html. Dark mode uses neutral gra
 
 ## Typography
 
-Body copy uses the sans stack and tabular numerals. Model identifiers use monospace. At desktop width the savings estimate is the largest number, followed by the fold receipt (2.625rem) and provider percentage (1.45rem). Reading labels and event times share the smaller .8rem size.
+Body copy uses the sans stack and tabular numerals. Model identifiers use monospace. Match CPA’s navigation and table density in both themes. At desktop width use a 24px page heading, 32px savings estimate, 24px fold receipt and 14px navigation and table text at the default browser size. Abbreviate the hero estimate with decimal k/m units, keeping the full localized number in its tooltip and accessible name. Reading labels and event times share the smaller .8rem size.
 
 ## Layout
 
-The accepted activity sketch sets the desktop geometry: a full-width green masthead (79px at 1440px), 54px gutters, the savings number and unit on one baseline, and a table beside a 340px fold receipt across a 36px gap. Provider readings occupy the open right side of the metric band. The host toolbar has its own reserved right-hand lane.
+The accepted activity sketch sets the desktop geometry: a compact full-width masthead, 54px gutters, the savings number and unit on one baseline, and a table beside a 340px fold receipt across a 36px gap. Provider readings occupy the open right side of the metric band. The host toolbar has its own reserved right-hand lane.
 
 At 48rem and below, navigation and utilities move below the host toolbar, the metric band and the receipt stack, and the three-column overview still shows each session with its outcome and estimated saving. The full sessions directory retains its extra columns on wider screens.
 

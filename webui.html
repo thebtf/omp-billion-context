@@ -963,7 +963,7 @@
 			flex-flow: row wrap;
 			align-items: center;
 			gap: .6rem 2.875rem;
-			padding: 1.25rem max(var(--gutter), 18.75rem) 1.25rem var(--gutter);
+			padding: .75rem max(var(--gutter), 18.75rem) .75rem var(--gutter);
 			background: var(--shell);
 			color: var(--shell-ink);
 			border: 0;
@@ -975,7 +975,7 @@
 			gap: 1.375rem;
 			margin-right: 1.5625rem;
 			white-space: nowrap;
-			font: 700 1.6875rem/1.45 system-ui, sans-serif;
+			font: 650 1.125rem/1.4 system-ui, sans-serif;
 		}
 
 		.brand-mark {
@@ -990,7 +990,7 @@
 
 		.journal-nav a {
 			color: var(--shell-ink);
-			font: 400 1.25rem/1.45 system-ui, sans-serif;
+			font: 500 .875rem/1.45 system-ui, sans-serif;
 			text-decoration: none;
 			text-underline-offset: .36em;
 		}
@@ -1034,7 +1034,7 @@
 		}
 
 		main {
-			padding-block-start: clamp(2rem, 4.8vw, 4.3rem);
+			padding-block-start: 2rem;
 		}
 
 		.colophon {
@@ -1042,15 +1042,15 @@
 		}
 
 		.journal {
-			font: 400 1.25rem/1.45 system-ui, sans-serif;
+			font: 400 .875rem/1.45 system-ui, sans-serif;
 		}
 
 		.journal-title {
-			font-size: 2.8125rem;
+			font-size: 1.5rem;
 			font-weight: 700;
-			letter-spacing: -.1rem;
+			letter-spacing: -.025em;
 			line-height: 1.12;
-			margin: 0 0 1.375rem;
+			margin: 0 0 .875rem;
 		}
 
 		.journal-metrics {
@@ -1071,14 +1071,14 @@
 		}
 
 		.saved-value {
-			font-size: 4rem;
-			line-height: 1.45;
+			font-size: 2rem;
+			line-height: 1.2;
 			letter-spacing: -.045em;
 			font-weight: 700;
 		}
 
 		.saved-value.unavailable {
-			font-size: 2.25rem;
+			font-size: 1.25rem;
 			letter-spacing: -.025em;
 		}
 
@@ -1249,11 +1249,11 @@
 		}
 
 		.journal-body h2 {
-			font-size: 1.5rem;
+			font-size: 1.0625rem;
 			font-weight: 700;
 			line-height: 1.45;
 			letter-spacing: -.03125rem;
-			margin: 1.245rem 0;
+			margin: .9rem 0;
 		}
 
 		.journal-list,
@@ -1268,7 +1268,7 @@
 
 		.fold-receipt p {
 			margin: 1.0625rem 0;
-			font-size: 1.0625rem;
+			font-size: .875rem;
 		}
 
 		.latest-state {
@@ -1280,7 +1280,7 @@
 		}
 
 		.latest-value {
-			font-size: 2.625rem;
+			font-size: 1.5rem;
 			line-height: 1.45;
 			letter-spacing: -.04em;
 		}
@@ -1297,7 +1297,7 @@
 			align-items: baseline;
 			gap: .9rem;
 			padding: .5rem 0;
-			font-size: 1.0625rem;
+			font-size: .875rem;
 		}
 
 		.latest-events time {
@@ -1314,13 +1314,13 @@
 		.recent-table {
 			table-layout: fixed;
 			background: var(--table-plane);
-			font-size: 1.0625rem;
+			font-size: .875rem;
 		}
 
 		.recent-table th,
 		.recent-table td,
 		.recent-table .num {
-			padding: .9375rem .75rem;
+			padding: .625rem .75rem;
 			border-bottom: 1px solid var(--rule);
 			vertical-align: middle;
 		}
@@ -1366,7 +1366,7 @@
 
 		.session-context {
 			margin-top: .1875rem;
-			font-size: .875rem;
+			font-size: .8125rem;
 		}
 
 		.table:not(.recent-table) .col-model {
@@ -1658,7 +1658,7 @@
 			}
 
 			.brand {
-				font-size: 1.375rem;
+				font-size: 1.125rem;
 			}
 
 			/* The embedding CPA toolbar occupies the upper right down to about 116px. */
@@ -1672,7 +1672,7 @@
 
 			.journal-nav a {
 				padding: .35rem 0;
-				font-size: 1.0625rem;
+				font-size: .875rem;
 			}
 
 			.masthead .controls {
@@ -1684,11 +1684,11 @@
 			}
 
 			.journal {
-				font-size: 1.0625rem;
+				font-size: .875rem;
 			}
 
 			.journal-title {
-				font-size: 2.125rem;
+				font-size: 1.375rem;
 				margin-bottom: .9rem;
 			}
 
@@ -1708,7 +1708,7 @@
 			}
 
 			.saved-value {
-				font-size: 3.25rem;
+				font-size: 1.875rem;
 				line-height: 1.15;
 			}
 
@@ -1719,17 +1719,17 @@
 			}
 
 			.savings-unit {
-				font-size: .95rem;
+				font-size: .875rem;
 			}
 
 			.savings-counts {
 				margin-top: .5rem;
-				font-size: .95rem;
+				font-size: .875rem;
 			}
 
 			.journal-body h2 {
 				margin: .8rem 0;
-				font-size: 1.25rem;
+				font-size: 1.0625rem;
 			}
 
 			.fold-receipt {
@@ -2434,6 +2434,17 @@
 
 			function formatSavings(value, fallback = t('overview.reported')) {
 				return Number.isFinite(value) ? formatNumber(Math.round(value)) : fallback;
+			}
+
+			function compactSavings(value) {
+				if (!Number.isFinite(value) || Math.abs(value) < 1000) return formatSavings(value, t('overview.unknownSavings'));
+				const units = ['k', 'm', 'b', 't'];
+				let magnitude = Math.abs(value) / 1000, index = 0;
+				while (Math.round(magnitude * 10) >= 10000 && index < units.length - 1) {
+					magnitude /= 1000;
+					index++;
+				}
+				return new Intl.NumberFormat(locale(), {maximumFractionDigits: 1}).format(Math.sign(value) * magnitude) + units[index];
 			}
 
 			function formatDate(value, timeOnly = false) {
@@ -3161,7 +3172,7 @@
 				return h('div', {class: 'journal'},
 					h('h1', {class: 'journal-title', id: 'view-heading', tabindex: '-1', text: t('overview.title')}),
 					h('div', {class: 'journal-metrics'}, h('section', {class: 'journal-savings', 'aria-label': t('overview.saved')},
-						h('div', {class: 'savings-line'}, h('strong', {id: 'saved-estimate', 'aria-describedby': partial ? 'savings-coverage' : null, class: saved === null ? 'saved-value unavailable' : 'saved-value', text: formatSavings(saved, t('overview.unknownSavings'))}), saved !== null ? h('span', {class: 'savings-unit', text: t(partial ? 'overview.partialUnit' : 'overview.unit')}) : null),
+						h('div', {class: 'savings-line'}, h('strong', {id: 'saved-estimate', 'aria-describedby': partial ? 'savings-coverage' : null, class: saved === null ? 'saved-value unavailable' : 'saved-value', title: saved === null ? null : formatSavings(saved), 'aria-label': saved === null ? null : formatSavings(saved), text: compactSavings(saved)}), saved !== null ? h('span', {class: 'savings-unit', text: t(partial ? 'overview.partialUnit' : 'overview.unit')}) : null),
 						h('p', {class: 'savings-counts'}, t('overview.blockUnit') + ': ' + formatMetric(data.blocks), h('span', {'aria-hidden': 'true', text: '·'}), t('overview.sessionUnit') + ': ' + formatMetric(data.sessions)),
 						partial ? h('p', {id: 'savings-coverage', class: 'savings-coverage', text: t('overview.partial', {known: formatNumber(coverage.estimatedBlocks), total: formatNumber(coverage.totalBlocks)})}) : null,
 						summaryModelView()), providerCacheView(data)),

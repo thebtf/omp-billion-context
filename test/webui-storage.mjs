@@ -101,6 +101,13 @@ for (const { total, coverage, shown, partial } of [
 	else assert.equal(note, undefined);
 }
 
+for (const [value, english, russian] of [[12_000, '12k', '12k'], [10_000_000, '10m', '10m'], [18_092_359, '18.1m', '18,1m'], [-999_999, '-1m', '-1m']]) {
+	const screen = tab(async () => response(200, { ...overview, tokensSaved: value }), new Map([[keyName, fixtureKey]]));
+	await tick(); assert.equal(screen.item('saved-estimate').textContent, english);
+	screen.click('lang-ru'); assert.equal(screen.item('saved-estimate').textContent, russian);
+	assert.equal(screen.item('saved-estimate').attrs.title, new Intl.NumberFormat('ru').format(value));
+}
+
 const localTheme = 'omp-billion-context.theme';
 let writes = 0;
 const appearanceTab = tab(async (url, init) => { if (init.method === 'PUT') writes++; return auth(url, init) });
