@@ -2,10 +2,6 @@
 name: Billion Context
 description: A fold journal for operators of a CPA installation.
 colors:
-  accent: "#18665e"
-  accent-2: "#104c46"
-  on-accent: "#ffffff"
-  shell: "#18665e"
   plane: "#f2f5f1"
   plane-2: "#e8efec"
   plane-3: "#dfe4e7"
@@ -14,24 +10,56 @@ colors:
   ink-3: "#495f5f"
   rule: "#bbc9ca"
   rule-strong: "#9fb2ad"
-  ring: "#19766a"
+  control-line: "#667e79"
+  accent: "#18665e"
+  accent-2: "#104c46"
+  accent-soft: "#d5e8dd"
+  on-accent: "#ffffff"
   ok: "#184e37"
   bad: "#a2272b"
-  accent-dark: "#7dc8af"
-  accent-2-dark: "#a7dfcb"
-  on-accent-dark: "#10231b"
-  shell-dark: "#194c44"
-  plane-dark: "#141e1c"
-  plane-2-dark: "#20312d"
-  plane-3-dark: "#232b30"
-  ink-dark: "#e4eee9"
-  ink-2-dark: "#b4c6bd"
-  ink-3-dark: "#a2b6ab"
-  rule-dark: "#354a40"
-  rule-strong-dark: "#647c6e"
-  ring-dark: "#a5ddc4"
-  ok-dark: "#a7dfbf"
-  bad-dark: "#e8908c"
+  warn: "#725311"
+  ring: "#17655c"
+  shell: "#18665e"
+  shell-ink: "#ffffff"
+  nav-mark: "#b7d7cf"
+  shell-focus: "#ffffff"
+  table-plane: "#ffffff65"
+  table-head: "#d9e3e06b"
+  success-plane: "#d5e8dd"
+  control: "#f2f5f1"
+  input: "#ffffff"
+  raised: "#f2f5f1"
+  disabled-ink: "#53625d"
+  disabled-plane: "#e8efec"
+  plane-dark: "#18191b"
+  plane-2-dark: "#242629"
+  plane-3-dark: "#33363a"
+  ink-dark: "#f1f1ee"
+  ink-2-dark: "#c4c5c8"
+  ink-3-dark: "#a6a8ae"
+  rule-dark: "#414348"
+  rule-strong-dark: "#62656c"
+  control-line-dark: "#81848c"
+  accent-dark: "#8bcfce"
+  accent-2-dark: "#b1e2e0"
+  accent-soft-dark: "#344447"
+  on-accent-dark: "#142324"
+  ok-dark: "#a5d6ac"
+  bad-dark: "#ffaaaa"
+  warn-dark: "#e7c27c"
+  ring-dark: "#b9caff"
+  shell-dark: "#232528"
+  shell-ink-dark: "#f4f3f0"
+  nav-mark-dark: "#8bcfce"
+  shell-focus-dark: "#b9caff"
+  table-plane-dark: "#202123"
+  table-head-dark: "#2b2d30"
+  success-plane-dark: "#26382b"
+  control-dark: "#2b2d30"
+  input-dark: "#1c1d20"
+  raised-dark: "#303236"
+  disabled-ink-dark: "#a6a8ad"
+  disabled-plane-dark: "#242528"
 typography:
   body:
     fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
@@ -67,7 +95,7 @@ components:
     backgroundColor: '{colors.plane}'
     rounded: '{rounded.control}'
   nav:
-    textColor: '{colors.ink-2}'
+    textColor: '{colors.shell-ink}'
   badge:
     textColor: '{colors.ink-2}'
     padding: '.05rem .35rem'
@@ -82,13 +110,13 @@ components:
 The fold journal puts conversations, provider readings and fold receipts on one ruled surface. A large estimate answers how much context was saved; a separate reading answers what the provider actually reported.
 
 **Key Characteristics:**
-- A dark teal masthead in both schemes
+- A teal masthead on the light reference; a graphite masthead on the independently designed dark surface
 - Tabular numerals and labeled readings
 - Conversation rows paired with a dated receipt
 
 ## Colors
 
-Teal marks the active navigation underline, selected language, links and provider percentage. In dark mode the accent becomes mint, with dark ink on filled selections. The masthead retains white lettering. Success and error colors accompany text; muted ink carries timestamps and reading labels.
+The light palette follows the selected activity.html. Dark mode uses neutral graphite for canvas, header, inputs, table rows and raised surfaces. A cool cyan marks actions and provider readings; sage denotes a successful fold, amber a skipped or rejected fold, rose an error. A pale periwinkle focus ring is distinct from selection. Status words and the active navigation underline remain visible without color. Theme defaults to the system and can be overridden locally at sign-in or in Settings.
 
 **The Separate Readings Rule.** Keep estimated savings separate from provider-reported cache usage.
 

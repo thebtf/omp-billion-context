@@ -9,7 +9,7 @@ related_targets: []
 
 THESIS: A fold can succeed after earlier refusals. Lead with the measured outcome and give the evidence one click away. Keep estimated compression savings distinct from provider-reported prompt-cache usage.
 
-OWN-WORLD: A correction ledger. Sea-green ink and subtle neutral sections, tabular figures, fine rules, clearly named outcomes. In the dark scheme preserve the same hierarchy. Color never replaces a status word.
+OWN-WORLD: A correction ledger. Reference-light paper and teal header; in dark mode use graphite surfaces, cyan actions, a distinct focus ring and separate success/warning/error inks. Both themes retain the same tabular figures, fine rules and named outcomes. Color never replaces a status word.
 
 STORY: Read the savings and provider-cache coverage; compare measurements before and after a fold. Identify the session by a useful title. Inspect the actual summary and the sequence of attempts. Adjust chat notifications without changing routing or compression.
 
