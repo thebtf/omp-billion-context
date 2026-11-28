@@ -25,6 +25,7 @@ for (const format of ['openai', 'claude', 'openai-response']) test(`${format}: f
 	await dispatch({ op: 'configure', visibilityMarkers: false });
 	const accepted = await dispatch({ ...req, op: 'tool', name: 'compress', args: { content: JSON.stringify({ startId: 'm00002', endId: 'm00009', summary }) } });
 	assert.equal(accepted.ok, true, accepted.feedback); assert.equal(accepted.marker, undefined);
+	assert.match(accepted.feedback, /^Compressed m\d+–m\d+ → \d+ block\(s\), ~\d+ tokens saved\.$/, 'The receipt names the measured difference, not the input length');
 	const next = (await prepare()).body; const nextWire = JSON.stringify(next); assert(nextWire.includes(summary));
 	const anchor = (next.input ?? next.messages).find(m => JSON.stringify(m).includes(summary)); assert.equal(anchor.role, 'user', 'A model-written summary cannot become a system or developer instruction'); assert(!nextWire.includes('Evidence_2 '.repeat(20))); assert(nextWire.includes(tail)); assert.equal(next.prompt_cache_key, body.prompt_cache_key);
 	await dispatch({ op: 'cache', session, phase: 'after_fold', usage: { inputTokens: 50, readTokens: 0 } });
@@ -341,20 +342,20 @@ test('turning the switch off stops new recording without erasing what was saved'
 test('both settings survive a restart and two saves do not lose each other', async t => {
 	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-handoff-settings-')); t.after(() => rm(dir, { recursive: true, force: true }));
 	const api = createHost(dir);
-	assert.deepEqual(await api({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: true, handoffHistory: false });
+	assert.deepEqual(await api({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: true, handoffHistory: false, summaryModel: '' }, 'An unset summary model is the empty alias, not a guess');
 	// Two saves issued together are applied one after the other, so neither value can be overwritten by the other.
 	const written = await Promise.all([
 		api({ op: 'configure', visibilityMarkers: false }),
 		api({ op: 'configure', handoffHistory: true }),
 	]);
 	assert.equal(written.length, 2);
-	assert.deepEqual(written[1], { visibilityMarkers: false, handoffHistory: true }, 'The last save answers with both values already on disk');
+	assert.deepEqual(written[1], { visibilityMarkers: false, handoffHistory: true, summaryModel: '' }, 'The last save answers with both values already on disk');
 	const restarted = createHost(dir);
-	assert.deepEqual(await restarted({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: true }, 'A concurrent pair of saves leaves both values on disk');
+	assert.deepEqual(await restarted({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: true, summaryModel: '' }, 'A concurrent pair of saves leaves both values on disk');
 	await restarted({ op: 'configure', handoffHistory: false });
-	assert.deepEqual(await createHost(dir)({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: false });
+	assert.deepEqual(await createHost(dir)({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: false, summaryModel: '' });
 	await restarted({ op: 'configure', handoffHistory: true });
-	assert.deepEqual(await createHost(dir)({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: true }, 'Turning one setting back on leaves the other alone');
+	assert.deepEqual(await createHost(dir)({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: true, summaryModel: '' }, 'Turning one setting back on leaves the other alone');
 	assert.equal(await restarted({ op: 'configure', handoffHistory: 'true' }).then(() => null, error => error.message), 'Expected boolean');
 });
 
@@ -364,7 +365,7 @@ test('an older settings file loads with recording off and enabling it from scrat
 	// The file a build that only knew about notification markers wrote.
 	await writeFile(join(dir, 'kernel-v1', 'settings.json'), JSON.stringify({ visibilityMarkers: false }));
 	const api = createHost(dir);
-	assert.deepEqual(await api({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: false }, 'An older file reads as recording off and keeps its marker choice');
+	assert.deepEqual(await api({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: false, summaryModel: '' }, 'An older file reads as recording off, keeps its marker choice and names no summary model');
 	const request = { session: chat, format: 'openai', op: 'prepare' };
 	const before = await api({ ...request, body: smallTalk('First turn, recording still off') });
 	assert.equal(before.handoffTurn, undefined);
@@ -374,7 +375,7 @@ test('an older settings file loads with recording off and enabling it from scrat
 	const enabled = await api({ ...request, body: smallTalk('First turn recorded from scratch') });
 	assert.equal(typeof enabled.handoffTurn, 'string');
 	assert.equal((await handoffOf(api, chat)).kind, 'conversation');
-	assert.deepEqual(await createHost(dir)({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: true });
+	assert.deepEqual(await createHost(dir)({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: true, summaryModel: '' });
 });
 
 test('the saved excerpt is bounded inside the session record and grows no sidecar', async t => {
@@ -509,5 +510,130 @@ test('a restart keeps one bounded store and a replayed turn does not duplicate t
 		assert(!JSON.stringify(payload).includes('Answer to the replayed question'), 'Only the handoff document carries the saved reply');
 		assert(!JSON.stringify(payload).includes('Question across a restart'), 'No listing carries the captured tail');
 	}
-	assert.equal(Object.keys(settings).sort().join(','), 'handoffHistory,visibilityMarkers', 'The settings record is exactly its two switches');
+	assert.equal(Object.keys(settings).sort().join(','), 'handoffHistory,summaryModel,visibilityMarkers', 'The settings record is exactly its three switches');
+});
+
+// A chosen summary model is a separate route. The conversation model keeps its
+// own wire body, its own tools and its own cache identity, and never sees the
+// private tools, the injected guidance or the <acp> refs that belong to it.
+const auxAsk = 'Huge latest ask. ' + 'filler words here '.repeat(36000);
+const auxSummary = 'The earlier notes settled the durable file format and the callback contract for the worker.';
+const auxHistory = () => [
+	...Array.from({ length: 14 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `Note ${i} ` + 'old decided detail. '.repeat(120) })),
+	{ role: 'user', content: auxAsk },
+];
+const auxBody = format => {
+	const messages = auxHistory();
+	if (format === 'openai-response') return { model: 'test', input: messages, instructions: 'Retain me', store: true, prompt_cache_key: 'explicit' };
+	if (format === 'claude') return { model: 'test', messages, system: 'Retain me', tools: [{ name: 'client_tool', input_schema: { type: 'object' } }] };
+	return { model: 'test', messages: [{ role: 'system', content: 'Retain me' }, ...messages], prompt_cache_key: 'explicit', tools: [{ type: 'function', function: { name: 'client_tool', parameters: { type: 'object' } } }] };
+};
+
+for (const format of ['openai', 'claude', 'openai-response']) test(`${format}: a dedicated summary model keeps private tools, refs and guidance off the working wire`, async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-dedicated-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir); await api({ op: 'configure', summaryModel: 'vendor/aux' });
+	const body = auxBody(format); const req = { session: 'd1'.repeat(32), format, body };
+	const first = await api({ ...req, op: 'prepare' });
+	assert.equal(first.summaryModel, 'vendor/aux', 'The worker reports the alias the operator chose, not a physical model');
+	assert.deepEqual(first.body, body, 'With no fold yet the caller receives its own body back unchanged');
+	assert.equal(first.foldRecommended, true, 'Real core pressure with eligible ranges recommends a fold');
+	const plan = await api({ ...req, op: 'overflow' });
+	assert.equal(plan.segments.length, 1); assert.equal(plan.segments[0].startId, 'm00001');
+	assert(!JSON.stringify(plan).includes(auxAsk), 'The recent user turn is never delegated to the summary model');
+	const fold = await api({ ...req, op: 'tool', name: 'compress', args: { content: [{ startId: plan.segments[0].startId, endId: plan.segments[0].endId, summary: auxSummary }] } });
+	assert.equal(fold.ok, true, fold.feedback);
+	assert.match(fold.feedback, /^Compressed m\d+–m\d+ → \d+ block\(s\), ~[1-9]\d* tokens saved\.$/, 'The receipt carries the measured difference');
+	assert.equal(fold.marker, '[ACP] ' + fold.feedback, 'The same text rides the marker switch');
+	const next = (await api({ ...req, op: 'prepare' })).body; const wire = JSON.stringify(next);
+	assert.equal((next.input ?? next.messages).find(m => JSON.stringify(m).includes(auxSummary))?.role, 'user', 'A model-written summary stays conversation data');
+	assert(wire.includes(auxAsk)); assert(!wire.includes('Note 3 old decided detail'));
+	assert(!wire.includes('ACP context management') && !wire.includes('<acp'), 'Neither guidance nor refs reach the conversation model');
+	const names = (next.tools ?? []).map(tool => tool.function?.name ?? tool.name);
+	assert.deepEqual(names, format === 'openai-response' ? [] : ['client_tool'], 'No private tool reaches the conversation model');
+	assert(wire.includes('Retain me'), 'The caller system text survives the projection');
+	if (format !== 'claude') assert.equal(next.prompt_cache_key, 'explicit');
+});
+
+test('a dedicated fold that does not shrink the context is refused and records no block', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-gain-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir); const body = auxBody('openai'); const req = { session: 'd2'.repeat(32), format: 'openai', body };
+	await api({ op: 'configure', summaryModel: 'vendor/aux' });
+	await api({ op: 'prepare', ...req });
+	const plan = await api({ ...req, op: 'overflow' }); const { startId, endId } = plan.segments[0];
+	// A summary that costs more tokens than the range it replaces must not become a fold.
+	const heavy = await api({ ...req, op: 'tool', name: 'compress', dedicated: true, summaryModel: 'vendor/aux', args: { content: [{ startId, endId, summary: '決'.repeat(19900) }] } });
+	assert.equal(heavy.ok, false); assert.equal(heavy.marker, undefined);
+	assert.match(heavy.feedback, /did not reduce the measured context/);
+	assert.equal((await api({ op: 'dashboard', target: `/__bili/sessions/${req.session}/detail` })).blocks.length, 0, 'A refused fold leaves nothing behind');
+	const kept = await api({ ...req, op: 'tool', name: 'compress', dedicated: true, summaryModel: 'vendor/aux', args: { content: [{ startId, endId, summary: auxSummary }] } });
+	assert.equal(kept.ok, true, kept.feedback);
+	const detail = await api({ op: 'dashboard', target: `/__bili/sessions/${req.session}/detail` });
+	assert.equal(detail.blocks.length, 1); assert(detail.session.tokensSaved > 0);
+	// A range the worker did not plan is refused even when it would be positive.
+	const offPlan = await api({ ...req, op: 'tool', name: 'compress', dedicated: true, summaryModel: 'vendor/aux', args: { content: [{ startId: 'm00013', endId: 'm00014', summary: auxSummary }] } });
+	assert.equal(offPlan.ok, false);
+});
+
+test('delegated segments keep the recent turn, the system text, reasoning and open calls behind', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-segments-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const pad = text => text + ' ' + 'pad detail here. '.repeat(400);
+	const messages = [
+		{ role: 'system', content: pad('SYSTEM_SENTINEL installation notes') },
+		{ role: 'user', content: pad('OLD_USER_ONE') },
+		{ role: 'assistant', content: null, reasoning_content: pad('REASONING_SENTINEL private chain') },
+		{ role: 'assistant', content: pad('OLD_ASSISTANT_TWO') },
+		{ role: 'assistant', content: null, tool_calls: [{ id: 'call_pair', type: 'function', function: { name: 'lookup', arguments: '{"paired":true}' } }] },
+		{ role: 'tool', tool_call_id: 'call_pair', content: pad('TOOL_RESULT_PAIRED') },
+		{ role: 'user', content: pad('OLD_USER_THREE') },
+		{ role: 'assistant', content: pad('OLD_ASSISTANT_FOUR') },
+		{ role: 'user', content: pad('RECENT_USER_FIVE') },
+		{ role: 'assistant', content: null, tool_calls: [{ id: 'call_open', type: 'function', function: { name: 'lookup', arguments: '{"open":true}' } }] },
+		{ role: 'user', content: pad('LATEST_QUESTION') },
+		...Array.from({ length: 6 }, (_, i) => ({ role: 'assistant', content: pad(`TRAILING_DRAFT_${i}`) })),
+	];
+	const api = createHost(dir); await api({ op: 'configure', summaryModel: 'vendor/aux' });
+	const req = { session: 'b4'.repeat(32), format: 'openai', body: { model: 'test', messages } };
+	const first = await api({ ...req, op: 'prepare' });
+	assert.equal(first.foldRecommended, false, 'A recommendation needs core pressure, not just eligible ranges');
+	const plan = await api({ ...req, op: 'overflow' });
+	const text = plan.segments.map(segment => segment.content).join('\n');
+	assert(plan.segments.length > 0);
+	for (const withheld of ['SYSTEM_SENTINEL', 'REASONING_SENTINEL', 'LATEST_QUESTION', '"open"', 'TRAILING_DRAFT_']) {
+		assert(!text.includes(withheld), `${withheld} never reaches the summary model`);
+	}
+	const exchange = plan.segments.find(segment => segment.content.includes('TOOL_RESULT_PAIRED'));
+	assert(exchange && exchange.content.includes('"paired"'), 'A tool call and its result travel together');
+	for (const segment of plan.segments) assert(/^m\d+ /.test(segment.content) && /^m\d+$/.test(segment.startId));
+});
+
+test('summary attempts are bounded per-session metrics, separate from the cache counters', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-summary-attempt-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const first = 'd3'.repeat(32), second = 'e3'.repeat(32);
+	const api = createHost(dir);
+	for (const id of [first, second]) await api({ op: 'prepare', session: id, format: 'openai', body: { model: 'test', messages: [{ role: 'user', content: 'A short opening turn' }] } });
+	await api({ op: 'summaryAttempt', session: first, model: 'vendor/aux', outcome: 'failed' });
+	await new Promise(resolve => setTimeout(resolve, 5));
+	await api({ op: 'summaryAttempt', session: second, model: 'vendor/other', outcome: 'saved' });
+	const overview = await createHost(dir)({ op: 'dashboard', target: '/__bili/overview' });
+	assert.deepEqual(Object.keys(overview.lastSummary).sort(), ['at', 'model', 'outcome'], 'The newest attempt is reported with exactly its three fields');
+	assert.equal(overview.lastSummary.model, 'vendor/other'); assert.equal(overview.lastSummary.outcome, 'saved');
+	assert.equal(overview.cache.requests, 0, 'An auxiliary attempt is not a cache observation');
+	assert.equal((await api({ op: 'dashboard', target: `/__bili/sessions/${first}/detail` })).session.lastSummary.outcome, 'failed', 'Each session keeps its own last attempt');
+	assert.equal(await api({ op: 'summaryAttempt', session: first, model: 'vendor/aux', outcome: 'maybe' }).then(() => null, error => error.message), 'Invalid summary attempt');
+	assert.equal((await api({ op: 'dashboard', target: '/__bili/overview' })).lastSummary.outcome, 'saved', 'A rejected attempt leaves the record alone');
+});
+
+test('three settings written together all persist and a rejected alias changes nothing', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-settings-together-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir);
+	await Promise.all([
+		api({ op: 'configure', summaryModel: 'vendor/aux' }),
+		api({ op: 'configure', visibilityMarkers: false }),
+		api({ op: 'configure', handoffHistory: true }),
+	]);
+	assert.deepEqual(await createHost(dir)({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: true, summaryModel: 'vendor/aux' }, 'Concurrent writes touch one record and lose nothing');
+	assert.equal(await api({ op: 'configure', summaryModel: 'bad\nname' }).then(() => null, error => error.message), 'Invalid summary model');
+	assert.equal((await api({ op: 'dashboard', target: '/__bili/settings' })).summaryModel, 'vendor/aux', 'A rejected alias leaves the saved choice alone');
+	await api({ op: 'configure', summaryModel: '' });
+	assert.equal((await api({ op: 'dashboard', target: '/__bili/settings' })).summaryModel, '', 'An empty alias returns to the conversation model');
 });

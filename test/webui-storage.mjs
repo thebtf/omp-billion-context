@@ -24,7 +24,7 @@ function tab(fetch, persisted = new Map(), options = {}) {
 	if (options.execCommand) document.execCommand = options.execCommand;
 	const find = (fn, n = document.body) => { if (fn(n)) return n; for (const c of n.childNodes ?? []) { const found = find(fn, c); if (found) return found } };
 	const item = id => find(n => n.id === id);
-	const location = { hash: '', reload() { reloaded++ } };
+	const location = { hash: '', origin: 'http://local.invalid', reload() { reloaded++ } };
 	const window = { fetch, addEventListener: (k, fn) => listeners.set(k, fn) };
 	const session = new Map();
 	const navigator = { language: 'en' };
@@ -36,7 +36,7 @@ function tab(fetch, persisted = new Map(), options = {}) {
 			}
 		};
 	}
-	const context = { document, window, location, history: { replaceState() { } }, localStorage: storage(persisted), sessionStorage: storage(session), navigator, URLSearchParams, AbortSignal, Intl, console };
+	const context = { document, window, location, history: { replaceState() { } }, localStorage: storage(persisted), sessionStorage: storage(session), navigator, URLSearchParams, AbortSignal, TextEncoder, Intl, console };
 	if (options.ready) options.ready(context);
 	runInNewContext(source, context);
 	return {
@@ -417,3 +417,339 @@ await tick();
 assert.equal(unreported.item('handoff-history').disabled, true, 'An unreported switch cannot be flipped');
 assert.equal(unreported.item('handoff-history-state').textContent, 'The server did not report this setting. Reload the dashboard to read it again.');
 console.log('Verified the unreported state of the history switch.');
+
+// The summary model is chosen on Overview. Opening the picker reads the
+// catalog and changes nothing; only Save writes one value.
+const summaryWrites = [];
+let summaryCatalogSignal = null;
+const summaryScreen = overrides => tab(async (url, init) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (init.method === 'PUT') {
+		summaryWrites.push({ target, body: JSON.parse(init.body), key: init.headers['X-Management-Key'] });
+		return response(200, { summaryModel: JSON.parse(init.body).summaryModel });
+	}
+	if (target === '/__bili/summary-models') {
+		summaryCatalogSignal = init.signal;
+		if (overrides?.catalogStatus) return response(overrides.catalogStatus, null);
+		return response(200, overrides?.catalog ?? { models: ['alpha-1', 'beta-2', 'alpha-1'] });
+	}
+	if (target === '/__bili/overview') return response(200, { ...overview, ...overrides?.overview });
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+}, new Map([[keyName, fixtureKey]]));
+
+const pickerTab = summaryScreen({ overview: { summaryModel: '' } });
+await tick();
+assert(summaryCatalogSignal === null, 'The overview does not read the catalog on its own');
+assert.equal(pickerTab.item('summary-model-value').textContent, 'Same as chat', 'An empty value is shown as the chat model');
+assert.match(pickerTab.item('summary-model-note').textContent, /Automatic compression can call it separately/, 'The chat-model option discloses that automatic summaries may call it separately');
+assert.equal(pickerTab.item('summary-model-select'), undefined, 'The selector stays closed until asked');
+pickerTab.click('summary-model-edit');
+await tick();
+await tick();
+assert(summaryCatalogSignal instanceof AbortSignal, 'Opening the picker reads the catalog');
+assert.equal(summaryWrites.length, 0, 'Reading the catalog writes nothing');
+assert.deepEqual(pickerTab.item('summary-model-select').childNodes.map(n => n.value), ['', 'alpha-1', 'beta-2'], 'Empty choice plus unique identifiers');
+assert.equal(pickerTab.item('summary-model-save').disabled, true, 'Nothing is saved before the choice changes');
+pickerTab.item('summary-model-select').value = 'beta-2';
+pickerTab.item('summary-model-select').events.change({ preventDefault() { } });
+await tick();
+assert.match(pickerTab.item('summary-model-preview').textContent, /beta-2/, 'The consequence of the choice is named before saving');
+assert.match(pickerTab.item('summary-model-preview').textContent, /not the whole conversation/, 'The bounded old fragment is what the model receives');
+assert.match(pickerTab.item('summary-model-preview').textContent, /own model does not change/, 'The chat model is not replaced');
+pickerTab.click('summary-model-save');
+await tick();
+await tick();
+assert.deepEqual(summaryWrites, [{ target: '/__bili/settings', body: { summaryModel: 'beta-2' }, key: fixtureKey }], 'One explicit save carries exactly the chosen alias');
+assert.equal(pickerTab.item('summary-model-value').textContent, 'beta-2');
+assert.equal(pickerTab.item('summary-model-status').attrs['data-tone'], 'ok');
+assert.equal(pickerTab.item('summary-model-select'), undefined, 'A confirmed save closes the picker');
+assert.match(pickerTab.item('summary-model-note').textContent, /Older fragments are summarized by «beta-2»/, 'The row explains what the chosen model receives');
+console.log('Verified the Overview picker: catalog read, explicit save, no write on open.');
+
+// Cancel, an empty catalog and a stale alias all keep the reset reachable and
+// write nothing on their own.
+const cancelTab = summaryScreen({ overview: { summaryModel: 'alpha-1' } });
+await tick();
+cancelTab.click('summary-model-edit');
+await tick();
+await tick();
+cancelTab.item('summary-model-select').value = 'beta-2';
+cancelTab.item('summary-model-select').events.change({ preventDefault() { } });
+await tick();
+cancelTab.click('summary-model-cancel');
+await tick();
+assert.deepEqual(summaryWrites, [{ target: '/__bili/settings', body: { summaryModel: 'beta-2' }, key: fixtureKey }], 'Cancel writes nothing');
+assert.equal(cancelTab.item('summary-model-value').textContent, 'alpha-1', 'Cancel keeps the saved choice');
+
+const emptyTab = summaryScreen({ overview: { summaryModel: 'gone-9' }, catalog: { models: [] } });
+await tick();
+emptyTab.click('summary-model-edit');
+await tick();
+await tick();
+assert.equal(emptyTab.item('summary-model-select').childNodes.length, 2, 'The chat model and the saved alias stay offered');
+assert.match(emptyTab.item('summary-model-select').childNodes[1].textContent, /gone-9/);
+emptyTab.item('summary-model-select').value = '';
+emptyTab.item('summary-model-select').events.change({ preventDefault() { } });
+await tick();
+assert.equal(emptyTab.item('summary-model-save').disabled, undefined, 'Reset survives an empty catalog');
+emptyTab.click('summary-model-save');
+await tick();
+await tick();
+assert.deepEqual(summaryWrites.at(-1), { target: '/__bili/settings', body: { summaryModel: '' }, key: fixtureKey }, 'Reset sends an empty alias');
+assert.equal(emptyTab.item('summary-model-value').textContent, 'Same as chat', 'A confirmed reset reads as the chat model');
+const offlinePicker = summaryScreen({ overview: { summaryModel: 'old-alias' }, catalogStatus: 503 });
+await tick(); offlinePicker.click('summary-model-edit'); await tick();
+const offlineSelect = offlinePicker.item('summary-model-select'); assert(!offlineSelect.disabled);
+offlineSelect.value = ''; offlineSelect.events.change({ preventDefault() { } }); offlinePicker.click('summary-model-save'); await tick();
+assert.equal(offlinePicker.item('summary-model-value').textContent, 'Same as chat');
+console.log('Verified cancel without a write and reset with an empty or unavailable catalog.');
+
+// A catalog answer that arrives after the reader left Overview must not paint.
+let releaseCatalog = null;
+const staleTab = tab(async (url, init) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/summary-models') return new Promise(resolve => { releaseCatalog = resolve });
+	if (target === '/__bili/overview') return response(200, { ...overview, summaryModel: '' });
+	if (target === '/__bili/sessions?page=1&pageSize=25') return response(200, { sessions: [], total: 0 });
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+}, new Map([[keyName, fixtureKey]]));
+await tick();
+staleTab.click('summary-model-edit');
+await tick();
+assert(staleTab.item('summary-model-select'), 'The picker is open while the catalog is pending');
+staleTab.go('#/sessions');
+await tick();
+releaseCatalog(response(200, { models: ['alpha-1'] }));
+await tick();
+await tick();
+assert.equal(staleTab.item('summary-model-select'), undefined, 'A late catalog answer does not reopen the picker');
+assert.equal(staleTab.item('summary-model-value'), undefined, 'A late catalog answer does not paint Overview onto another route');
+console.log('Verified that a stale catalog answer never repaints after navigation.');
+
+// The optional client-key list reaches CPA's own /v1/models for aliases the
+// credential catalog cannot see. The key is cleared before the answer and is
+// never stored or forwarded to the plugin.
+const extraCalls = [];
+const comboKey = 'synthetic-client-key';
+const comboWrites = [];
+const comboOverrides = { overview: { summaryModel: 'combo-chat' }, catalog: { models: ['alpha-1'] } };
+const comboResponse = status => status === 200
+	? { ok: true, status: 200, json: async () => ({ data: [{ id: 'alpha-1' }, { id: 'combo-chat' }, { id: 'combo-chat' }, { id: ' deep-think ' }, { id: '' }, { id: 'bad\u0007name' }, { id: 'x'.repeat(257) }, { nope: 1 }] }) }
+	: { ok: false, status, json: async () => ({ error: 'denied' }) };
+const comboStatus = () => 200;
+const comboFetch = async (url, init) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (init.method === 'PUT') {
+		comboWrites.push(JSON.parse(init.body));
+		return response(200, { summaryModel: JSON.parse(init.body).summaryModel });
+	}
+	if (target === '/__bili/summary-models') return response(200, comboOverrides.catalog);
+	if (target === '/__bili/overview') return response(200, { ...overview, summaryModel: comboOverrides.overview.summaryModel });
+	const page = String(url);
+	if (page.includes('/v1/models')) {
+		extraCalls.push({ url: page, init });
+		return comboResponse(comboStatus());
+	}
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+};
+const combo = tab(comboFetch, new Map([[keyName, fixtureKey]]));
+await tick();
+combo.click('summary-model-edit');
+await tick();
+await tick();
+assert.equal(combo.item('summary-model-extra-status'), undefined, 'No extra list is read until asked');
+assert.notEqual(combo.item('summary-model-select').childNodes.length, 0);
+combo.click('summary-model-extra');
+await tick();
+const keyField = combo.item('summary-model-key');
+assert(keyField, 'The optional action reveals its own key field');
+keyField.value = comboKey;
+combo.click('summary-model-extra-load');
+assert.equal(keyField.value, '', 'The key is cleared before the answer is awaited');
+await tick();
+await tick();
+assert.equal(extraCalls.length, 1, 'One request for one explicit action');
+assert.equal(extraCalls[0].url, 'http://local.invalid/v1/models', 'The request goes to the page origin, not through the plugin');
+assert.equal(extraCalls[0].init.headers.Authorization, 'Bearer ' + comboKey);
+assert.equal(extraCalls[0].init.headers['X-Management-Key'], undefined, 'The client key is never sent with the management header');
+assert.equal(extraCalls[0].init.credentials, 'omit');
+assert.equal(extraCalls[0].init.redirect, 'error');
+assert.equal(extraCalls[0].init.cache, 'no-store');
+assert(extraCalls[0].init.signal instanceof AbortSignal, 'The extra request can be abandoned');
+for (const value of combo.persisted.values()) assert(!String(value).includes(comboKey), 'The client key never reaches storage');
+for (const value of combo.session.values()) assert(!String(value).includes(comboKey), 'The client key never reaches the session store');
+const comboOptions = combo.item('summary-model-select').childNodes.map(n => n.value);
+assert.deepEqual(comboOptions, ['', 'alpha-1', 'combo-chat'], 'Unique valid identifiers from data[].id, kept exactly as reported');
+assert(comboOptions.includes('combo-chat'), 'The virtual alias the credential catalog cannot see is offered');
+assert(!comboOptions.includes(' deep-think '), 'An identifier is never repaired by trimming into a different model');
+assert(!comboOptions.includes('bad\u0007name'), 'A control character disqualifies an identifier');
+assert(!comboOptions.some(id => id.length === 257), 'An over-long identifier is dropped, not truncated');
+const comboPanelText = combo.item('summary-model-panel').childNodes.flatMap(n => [n.textContent ?? '', ...(n.childNodes ?? []).map(c => c.textContent ?? '')]).join(' ');
+assert(!/not in the visible list/.test(comboPanelText), 'An alias missing from the credential list is not called stale when the client list has it');
+console.log('Verified the optional client-key list: origin-bound request, immediate clear, no storage, union of ids.');
+
+// A rejected client key names what happened and leaves the ordinary choice usable.
+const rejectTab = (() => {
+	const tabbed = tab(async (url, init) => {
+		const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+		if (init.method === 'PUT') return response(200, { summaryModel: JSON.parse(init.body).summaryModel });
+		if (target === '/__bili/summary-models') return response(200, { models: ['alpha-1'] });
+		if (target === '/__bili/overview') return response(200, { ...overview, summaryModel: '' });
+		if (String(url).includes('/v1/models')) return { ok: false, status: 401, json: async () => ({ error: 'bad key' }) };
+		return response(200, { visibilityMarkers: true, handoffHistory: false });
+	}, new Map([[keyName, fixtureKey]]));
+	return tabbed;
+})();
+await tick();
+rejectTab.click('summary-model-edit');
+await tick();
+await tick();
+rejectTab.click('summary-model-extra');
+await tick();
+rejectTab.item('summary-model-key').value = 'wrong-key';
+rejectTab.click('summary-model-extra-load');
+await tick();
+await tick();
+assert.match(rejectTab.item('summary-model-extra-status').textContent, /rejected that client key/, 'A rejected key is named, not hidden');
+assert.equal(rejectTab.item('summary-model-extra-load').disabled, undefined, 'The reader can retry');
+rejectTab.item('summary-model-select').value = 'alpha-1';
+rejectTab.item('summary-model-select').events.change({ preventDefault() { } });
+await tick();
+assert.equal(rejectTab.item('summary-model-save').disabled, undefined, 'The ordinary choice still works after a rejected key');
+console.log('Verified that a rejected client key is reported and the ordinary picker still works.');
+
+// The provider cache keeps its overall figure and shows the split only when
+// the server reported one.
+const splitScreen = cache => tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/overview') return response(200, { ...overview, cache });
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+}, new Map([[keyName, fixtureKey]]));
+const measured = { requests: 10, reported: 8, ratio: 0.5, readTokens: 500, writeTokens: 100 };
+const withSplit = splitScreen({ ...measured, chat: { requests: 6, reported: 5, ratio: 0.6, readTokens: 300 }, auxiliary: { requests: 4, reported: 3, ratio: 0.25, readTokens: 200 } });
+await tick();
+assert.equal(withSplit.item('cache-share').textContent, '50%', 'The overall share keeps its own totals');
+assert(withSplit.item('cache-split'), 'A reported split is shown inside the cache details');
+const flatten = node => [node.textContent ?? '', ...(node.childNodes ?? []).map(flatten)].join(' ');
+const splitText = flatten(withSplit.item('cache-split'));
+assert(/Chat requests/.test(splitText) && /60%/.test(splitText), 'The chat share is named');
+assert(/Auxiliary requests/.test(splitText) && /25%/.test(splitText), 'The auxiliary share is named');
+assert.equal(withSplit.item('cache-split-missing'), undefined);
+
+const noSplit = splitScreen(measured);
+await tick();
+assert.equal(noSplit.item('cache-share').textContent, '50%', 'An older measurement keeps the same overall share');
+assert.equal(noSplit.item('cache-split'), undefined, 'No split is invented from totals');
+assert.match(noSplit.item('cache-split-missing').textContent, /no split between chat and auxiliary/, 'The missing split is stated, not divided by guess');
+console.log('Verified the chat and auxiliary cache split, and its absence on older totals.');
+
+// Leaving Overview drops the extra list and the key field with the editor.
+const teardown = tab(async (url, init) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/summary-models') return response(200, { models: ['alpha-1'] });
+	if (target === '/__bili/overview') return response(200, { ...overview, summaryModel: '' });
+	if (target === '/__bili/sessions?page=1&pageSize=25') return response(200, { sessions: [], total: 0 });
+	if (String(url).includes('/v1/models')) return { ok: true, status: 200, json: async () => ({ data: [{ id: 'combo-chat' }] }) };
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+}, new Map([[keyName, fixtureKey]]));
+await tick();
+teardown.click('summary-model-edit');
+await tick();
+await tick();
+teardown.click('summary-model-extra');
+await tick();
+teardown.item('summary-model-key').value = 'temporary-key';
+teardown.click('summary-model-extra-load');
+await tick();
+await tick();
+assert(teardown.item('summary-model-select').childNodes.some(n => n.value === 'combo-chat'), 'The extra alias is offered while the editor is open');
+teardown.go('#/sessions');
+await tick();
+teardown.go('#/overview');
+await tick();
+assert.equal(teardown.item('summary-model-extra'), undefined, 'The editor starts closed again after a round trip');
+assert.equal(teardown.item('summary-model-key'), undefined, 'The key field is gone with the editor');
+teardown.click('summary-model-edit');
+await tick();
+await tick();
+assert.equal(teardown.item('summary-model-extra-load'), undefined, 'The extra list does not come back by itself');
+assert(!teardown.item('summary-model-select').childNodes.some(n => n.value === 'combo-chat'), 'The extra alias is dropped with the route');
+assert(teardown.item('summary-model-extra'), 'The optional action is offered again');
+console.log('Verified that the extra catalog and its key are dropped with the route.');
+
+// The row is translated in all three languages and never shows a raw key.
+const langTab = summaryScreen({ overview: { summaryModel: 'beta-2' } });
+await tick();
+assert.equal(langTab.item('summary-model-title').textContent, 'Summary model');
+langTab.click('lang-ru');
+await tick();
+assert.equal(langTab.item('summary-model-title').textContent, 'Модель свёртки');
+assert.match(langTab.item('summary-model-note').textContent, /пересказывает «beta-2»/);
+assert.equal(langTab.item('summary-model-edit').textContent, 'Изменить');
+langTab.click('lang-zh');
+await tick();
+assert.equal(langTab.item('summary-model-title').textContent, '摘要模型');
+assert.match(langTab.item('summary-model-note').textContent, /「beta-2」/);
+langTab.click('lang-en');
+await tick();
+assert.match(langTab.item('summary-model-note').textContent, /«beta-2»/);
+for (const language of ['en', 'ru', 'zh']) {
+	langTab.click('lang-' + language);
+	await tick();
+	if (!langTab.item('summary-model-select')) langTab.click('summary-model-edit');
+	await tick();
+	await tick();
+	assert.deepEqual(langTab.item('summary-model-select').childNodes.map(n => n.value), ['', 'alpha-1', 'beta-2'], 'The empty choice and every listed alias are offered in ' + language);
+	assert(langTab.item('summary-model-extra'), 'The optional action is offered in ' + language);
+	assert(!/summaryModel\./.test(langTab.item('summary-model-panel').childNodes.map(n => n.textContent ?? '').join(' ')), 'No raw message key is shown in ' + language);
+}
+console.log('Verified the summary row in EN, RU and ZH with no raw message keys.');
+
+// A long installation loses nothing: neither list is cut at a fixed count.
+const many = Array.from({ length: 700 }, (_, i) => 'model-' + String(i).padStart(3, '0'));
+const wide = tab(async (url, init) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/summary-models') return response(200, { models: many });
+	if (target === '/__bili/overview') return response(200, { ...overview, summaryModel: '' });
+	if (String(url).includes('/v1/models')) return { ok: true, status: 200, json: async () => ({ data: many.slice(400).map(id => ({ id })) }) };
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+}, new Map([[keyName, fixtureKey]]));
+await tick();
+wide.click('summary-model-edit');
+await tick();
+await tick();
+assert.equal(wide.item('summary-model-select').childNodes.length, 701, 'Every credential identifier is offered, not the first 500');
+const lastCredential = wide.item('summary-model-select').childNodes.at(-1).value;
+assert.equal(lastCredential, 'model-699', 'The last identifier is reachable');
+wide.click('summary-model-extra');
+await tick();
+wide.item('summary-model-key').value = 'key';
+wide.click('summary-model-extra-load');
+await tick();
+await tick();
+assert(wide.item('summary-model-select').childNodes.some(n => n.value === 'model-699'), 'No alias is lost to a fixed cap on the extra list');
+console.log('Verified that neither model list is truncated at a fixed count.');
+
+// A saved choice missing only from the incomplete list is not called removed.
+const onlyExtra = tab(async (url, init) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/summary-models') return response(200, { models: ['alpha-1'] });
+	if (target === '/__bili/overview') return response(200, { ...overview, summaryModel: 'combo-chat' });
+	if (String(url).includes('/v1/models')) return { ok: true, status: 200, json: async () => ({ data: [{ id: 'combo-chat' }] }) };
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+}, new Map([[keyName, fixtureKey]]));
+await tick();
+onlyExtra.click('summary-model-edit');
+await tick();
+await tick();
+const savedOption = () => onlyExtra.item('summary-model-select').childNodes.find(n => n.value === 'combo-chat');
+assert.match(savedOption().textContent, /saved choice/, 'While the lists are incomplete the stored alias is only called a saved choice');
+assert(!/no longer listed/.test(savedOption().textContent), 'An incomplete list never claims the alias was removed');
+onlyExtra.click('summary-model-extra');
+await tick();
+onlyExtra.item('summary-model-key').value = 'key';
+onlyExtra.click('summary-model-extra-load');
+await tick();
+await tick();
+assert(!/saved choice/.test(savedOption().textContent), 'A complete check names it by its own identifier');
+console.log('Verified that an incomplete list never calls the saved alias removed.');

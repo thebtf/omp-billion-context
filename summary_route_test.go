@@ -1,0 +1,284 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+// hostTrace records every model call a stand-in CPA receives, so a test can
+// prove which model each request went to instead of trusting a marker.
+type hostTrace struct {
+	requests []hostModelRequest
+	answer   func(req hostModelRequest) hostModelResponse
+}
+
+func (h *hostTrace) call(method string, payload any, into any) *rpcError {
+	if method != hostModelExecute && method != hostModelExecuteStream {
+		return nil
+	}
+	req := payload.(hostModelRequest)
+	h.requests = append(h.requests, req)
+	*into.(*hostModelResponse) = h.answer(req)
+	return nil
+}
+
+func (h *hostTrace) models() []string {
+	out := make([]string, 0, len(h.requests))
+	for _, req := range h.requests {
+		out = append(out, req.Model)
+	}
+	return out
+}
+
+func chatAnswer(content string) hostModelResponse {
+	body, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{
+		"message":       map[string]any{"role": "assistant", "content": content},
+		"finish_reason": "stop",
+	}}})
+	return hostModelResponse{StatusCode: http.StatusOK, Body: body}
+}
+
+func summaryTurn(t *testing.T, host *hostTrace, ops map[string]int, summaries *[]map[string]any, prepare map[string]any, segments []overflowSection) *kernelTurn {
+	t.Helper()
+	plug := newPlugin(host.call)
+	t.Cleanup(plug.shutdown)
+	plug.startEngine = func(context.Context, context.Context) (engine, error) {
+		return lifecycleWorker(t, func(op string, request map[string]json.RawMessage) (any, string) {
+			ops[op]++
+			switch op {
+			case "prepare":
+				return prepare, ""
+			case "overflow":
+				return map[string]any{"segments": segments}, ""
+			case "tool":
+				return map[string]any{"ok": true, "feedback": "Compressed m00001-m00002 into 1 block(s).", "marker": "[ACP] Compressed m00001-m00002 into 1 block(s)."}, ""
+			case "summaryAttempt":
+				var model, outcome string
+				_ = json.Unmarshal(request["model"], &model)
+				_ = json.Unmarshal(request["outcome"], &outcome)
+				*summaries = append(*summaries, map[string]any{"model": model, "outcome": outcome})
+				return map[string]any{}, ""
+			default:
+				return map[string]any{}, ""
+			}
+		}), nil
+	}
+	original := []byte(`{"model":"conversation-model","messages":[{"role":"user","content":"caller-private-turn"}]}`)
+	return &kernelTurn{
+		p:        plug,
+		req:      executorRequest{Model: "conversation-model", Format: chat, SourceFormat: chat, HostCallbackID: "cb", Headers: http.Header{"Authorization": {"Bearer caller"}}, Metadata: map[string]any{"caller_scope": "owner", "request_path": paths[chat]}},
+		session:  strings.Repeat("a", 64),
+		client:   map[string]bool{},
+		original: original,
+	}
+}
+
+func TestAuxiliaryCallIsolatesTheChosenAlias(t *testing.T) {
+	turn := kernelTurn{req: executorRequest{
+		Model:          "conversation-model",
+		Format:         chat,
+		SourceFormat:   chat,
+		HostCallbackID: "cb",
+		Headers: http.Header{
+			"Authorization":     {"Bearer caller"},
+			"X-Api-Key":         {"caller-key"},
+			"Anthropic-Version": {"2023-06-01"},
+			"X-Stainless-Lang":  {"js"},
+		},
+		Query:    url.Values{"provider": {"caller-choice"}},
+		Alt:      "alternate",
+		Metadata: map[string]any{"caller_scope": "scope-a", "request_path": paths[chat]},
+	}}
+	req := turn.auxiliaryRequest(turn.summaryBody("summary-alias", "old segment", false), "summary-alias", false)
+	if req.Model != "summary-alias" || req.CallerScope != "scope-a" || req.Path != paths[chat] {
+		t.Fatalf("wrong target: %+v", req)
+	}
+	if len(req.Query) != 0 || req.Alt != "" {
+		t.Fatalf("provider targeting followed the alias: %v %q", req.Query, req.Alt)
+	}
+	if req.Headers.Get("Authorization") != "" || req.Headers.Get("X-Api-Key") != "" || req.Headers.Get("X-Stainless-Lang") != "" {
+		t.Fatalf("caller model credentials reached the alias: %v", req.Headers)
+	}
+	if req.Headers.Get("Anthropic-Version") != "2023-06-01" {
+		t.Fatalf("required protocol metadata was dropped: %v", req.Headers)
+	}
+	for _, banned := range []string{`"prompt_cache_key"`, `"tools"`, `"cache_control"`, "conversation-model"} {
+		if bytes.Contains(req.Body, []byte(banned)) {
+			t.Fatalf("auxiliary body carries %q: %s", banned, req.Body)
+		}
+	}
+	if !bytes.Contains(req.Body, []byte(`"model":"summary-alias"`)) || !bytes.Contains(req.Body, []byte("Open work:")) {
+		t.Fatalf("auxiliary body is not the standalone summary request: %s", req.Body)
+	}
+	// The alternate stream form must carry the same alias in the payload and in
+	// the outer callback, not only in the non-streaming attempt.
+	stream := turn.auxiliaryRequest(turn.summaryBody("summary-alias", "old segment", true), "summary-alias", true)
+	if stream.Model != "summary-alias" || !stream.Stream || !bytes.Contains(stream.Body, []byte(`"model":"summary-alias"`)) || !bytes.Contains(stream.Body, []byte(`"stream":true`)) {
+		t.Fatalf("streaming auxiliary request lost the alias: %+v %s", stream.Model, stream.Body)
+	}
+	if stream.Headers.Get("Authorization") != "" || len(stream.Query) != 0 {
+		t.Fatalf("caller targeting survived the stream variant: %v %v", stream.Headers, stream.Query)
+	}
+}
+
+func TestDedicatedSummaryModelFoldsBeforeTheConversationModel(t *testing.T) {
+	host := &hostTrace{answer: func(req hostModelRequest) hostModelResponse {
+		if req.Model == "summary-alias" {
+			return chatAnswer("Decisions: keep the fold.")
+		}
+		return chatAnswer("final answer")
+	}}
+	ops, summaries := map[string]int{}, []map[string]any{}
+	turn := summaryTurn(t, host, ops, &summaries, map[string]any{"body": json.RawMessage(`{"model":"conversation-model","messages":[{"role":"user","content":"hi"}]}`), "foldRecommended": true, "summaryModel": "summary-alias"}, []overflowSection{{"m00001", "m00002", "old segment"}})
+	payload, failure := turn.run(context.Background(), nil)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	if got := strings.Join(host.models(), ","); got != "summary-alias,conversation-model" {
+		t.Fatalf("model order = %s", got)
+	}
+	if ops["tool"] != 1 || ops["summaryAttempt"] != 1 {
+		t.Fatalf("kernel ops = %v", ops)
+	}
+	if len(summaries) != 1 || summaries[0]["model"] != "summary-alias" || summaries[0]["outcome"] != "saved" {
+		t.Fatalf("summary record = %v", summaries)
+	}
+	if !bytes.Contains(payload, []byte("final answer")) || !bytes.Contains(payload, []byte("[ACP] Compressed m00001-m00002 into 1 block(s).")) {
+		t.Fatalf("answer or confirmed fold marker missing: %s", payload)
+	}
+	aux := host.requests[0]
+	if !bytes.Contains(aux.Body, []byte("old segment")) || bytes.Contains(aux.Body, []byte("caller-private-turn")) {
+		t.Fatalf("the auxiliary request carried the wrong data: %s", aux.Body)
+	}
+}
+
+func TestFailedDedicatedSummaryKeepsThePreparedBodyAndDoesNotFold(t *testing.T) {
+	const prepared = `{"model":"conversation-model","messages":[{"role":"user","content":"prepared-safe-turn"}]}`
+	host := &hostTrace{answer: func(req hostModelRequest) hostModelResponse {
+		if req.Model == "summary-alias" {
+			return hostModelResponse{StatusCode: http.StatusInternalServerError, Body: []byte(`{"error":{"message":"synthetic"}}`)}
+		}
+		return chatAnswer("ordinary answer")
+	}}
+	ops, summaries := map[string]int{}, []map[string]any{}
+	turn := summaryTurn(t, host, ops, &summaries, map[string]any{"body": json.RawMessage(prepared), "foldRecommended": true, "summaryModel": "summary-alias"}, []overflowSection{{"m00001", "m00002", "old segment"}})
+	payload, failure := turn.run(context.Background(), nil)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	if got := strings.Join(host.models(), ","); got != "summary-alias,conversation-model" {
+		t.Fatalf("a failed summary was retried or replaced: %s", got)
+	}
+	if ops["tool"] != 0 || ops["overflow"] != 1 {
+		t.Fatalf("a failed summary still folded: %v", ops)
+	}
+	// The worker's prepared body is already the safe request; restoring the
+	// original would revive earlier folded blocks and change the cache identity.
+	if !bytes.Equal(host.requests[1].Body, []byte(prepared)) {
+		t.Fatalf("the conversation model did not receive the prepared safe body: %s", host.requests[1].Body)
+	}
+	if bytes.Contains(payload, []byte("[ACP]")) {
+		t.Fatalf("a failed summary announced a fold: %s", payload)
+	}
+	if len(summaries) != 1 || summaries[0]["outcome"] != "failed" || summaries[0]["model"] != "summary-alias" {
+		t.Fatalf("summary record = %v", summaries)
+	}
+	if !bytes.Contains(payload, []byte("ordinary answer")) {
+		t.Fatalf("answer missing: %s", payload)
+	}
+}
+
+func TestDedicatedModeEndsOnAnUndeclaredCompressWithoutASecondMainCall(t *testing.T) {
+	host := &hostTrace{answer: func(req hostModelRequest) hostModelResponse {
+		if req.Model == "summary-alias" {
+			return chatAnswer("Decisions: keep the fold.")
+		}
+		call := map[string]any{"choices": []any{map[string]any{
+			"message": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{
+				"id":       "own-call",
+				"function": map[string]any{"name": "compress", "arguments": `{"content":[{"startId":"m00001","endId":"m00002","summary":"self summary"}]}`},
+			}}},
+			"finish_reason": "tool_calls",
+		}}}
+		body, _ := json.Marshal(call)
+		return hostModelResponse{StatusCode: http.StatusOK, Body: body}
+	}}
+	ops, summaries := map[string]int{}, []map[string]any{}
+	turn := summaryTurn(t, host, ops, &summaries, map[string]any{"body": json.RawMessage(`{"model":"conversation-model","messages":[{"role":"user","content":"caller-private-turn"}]}`), "summaryModel": "summary-alias"}, []overflowSection{{"m00001", "m00002", "old segment"}})
+	payload, failure := turn.run(context.Background(), nil)
+	if failure == nil || failure.Code != "compression_refused" || failure.HTTPStatus != http.StatusUnprocessableEntity {
+		t.Fatalf("failure = %+v", failure)
+	}
+	// One main request, no worker write, no retry: a second main call would carry
+	// the same prompt without the tool and cost the conversation model again.
+	if got := strings.Join(host.models(), ","); got != "conversation-model" {
+		t.Fatalf("a refused compress caused another model call: %s", got)
+	}
+	if ops["tool"] != 0 || ops["overflow"] != 0 {
+		t.Fatalf("an undeclared compress still wrote through the worker: %v", ops)
+	}
+	if len(summaries) != 0 {
+		t.Fatalf("an undeclared compress claimed a summary attempt: %v", summaries)
+	}
+	if len(payload) != 0 {
+		t.Fatalf("a refused compress leaked a payload: %s", payload)
+	}
+	if strings.Contains(failure.Message, "self summary") {
+		t.Fatalf("the refusal echoed the model's own summary: %s", failure.Message)
+	}
+}
+
+func TestSummaryBodyIsStandaloneInEveryProtocol(t *testing.T) {
+	for _, tc := range []struct {
+		format protocol
+		want   []string
+	}{
+		{chat, []string{`"messages"`, `"role":"system"`, `"role":"user"`}},
+		{claude, []string{`"system"`, `"max_tokens":1600`, `"role":"user"`}},
+		{responses, []string{`"instructions"`, `"max_output_tokens":1600`, `"store":false`, `"input"`}},
+	} {
+		t.Run(string(tc.format), func(t *testing.T) {
+			turn := kernelTurn{req: executorRequest{Model: "conversation-model", Format: tc.format, SourceFormat: tc.format}}
+			body := turn.summaryBody("summary-alias", "old segment", false)
+			for _, want := range append(tc.want, `"model":"summary-alias"`, "old segment") {
+				if !bytes.Contains(body, []byte(want)) {
+					t.Fatalf("%s body lacks %s: %s", tc.format, want, body)
+				}
+			}
+			for _, banned := range []string{`"tools"`, `"stream":true`, `conversation-model`} {
+				if bytes.Contains(body, []byte(banned)) {
+					t.Fatalf("%s body carries %s: %s", tc.format, banned, body)
+				}
+			}
+		})
+	}
+}
+
+func TestRealOverflowWithoutADedicatedFoldRefusesWithoutRetrying(t *testing.T) {
+	host := &hostTrace{answer: func(req hostModelRequest) hostModelResponse {
+		if req.Model == "summary-alias" {
+			return hostModelResponse{StatusCode: http.StatusBadGateway, Body: []byte(`{"error":{"message":"synthetic"}}`)}
+		}
+		return hostModelResponse{StatusCode: http.StatusBadRequest, Body: []byte(`{"error":{"code":"context_length_exceeded","message":"prompt is too long"}}`)}
+	}}
+	ops, summaries := map[string]int{}, []map[string]any{}
+	turn := summaryTurn(t, host, ops, &summaries, map[string]any{"body": json.RawMessage(`{"model":"conversation-model","messages":[{"role":"user","content":"hi"}]}`), "foldRecommended": false, "summaryModel": "summary-alias"}, []overflowSection{{"m00001", "m00002", "old segment"}})
+	_, failure := turn.run(context.Background(), nil)
+	if failure == nil || failure.HTTPStatus != http.StatusRequestEntityTooLarge || failure.Code != "summary_unavailable" {
+		t.Fatalf("failure = %+v", failure)
+	}
+	if got := strings.Join(host.models(), ","); got != "conversation-model,summary-alias" {
+		t.Fatalf("an overflow retried summary or substituted the model: %s", got)
+	}
+	if ops["tool"] != 0 {
+		t.Fatalf("a refused summary recorded a block: %v", ops)
+	}
+	if len(summaries) != 1 || summaries[0]["outcome"] != "failed" {
+		t.Fatalf("summary record = %v", summaries)
+	}
+}

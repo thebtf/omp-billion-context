@@ -38,6 +38,21 @@ let requestedFold = false;
 let repair;
 let streamTail;
 let preambleProbe = false;
+let dedicatedOverflow = false, declineSummary = false;
+const summaryAlias = 'synthetic-summary-alias', summaryTarget = 'synthetic-fast-target';
+const decision = 'Release on Friday only after both required checks pass.';
+const summaryReceipt = 'SUMMARY_FROM_B: ' + decision + ' The later task is still open.';
+const auxiliary = [];
+const summaryProvider = createServer(async (req, res) => {
+	const chunks = []; for await (const chunk of req) chunks.push(chunk);
+	const body = JSON.parse(Buffer.concat(chunks)); auxiliary.push(body);
+	res.writeHead(declineSummary ? 429 : 200, { 'content-type': 'application/json' });
+	return res.end(JSON.stringify(declineSummary ? { error: { code: 'rate_limit_error', message: 'Synthetic refusal' } } : {
+		id: 'synthetic-summary', object: 'chat.completion', model: body.model,
+		choices: [{ index: 0, message: { role: 'assistant', content: JSON.stringify(body.messages).includes(decision) ? summaryReceipt : 'The older synthetic work is complete. The latest user request must still be checked separately.' }, finish_reason: 'stop' }],
+		usage: { prompt_tokens: 500, completion_tokens: 24, total_tokens: 524 },
+	}));
+});
 
 const upstream = createServer(async (req, res) => {
 	try {
@@ -49,6 +64,10 @@ const upstream = createServer(async (req, res) => {
 			const status = refusalStatus;
 			res.writeHead(status, { 'content-type': 'application/json' });
 			return res.end(JSON.stringify({ error: { code: status === 429 ? 'rate_limit_error' : 'gateway_error', message: 'Unavailable for this synthetic request' } }));
+		}
+		if (dedicatedOverflow && !JSON.stringify(body.messages).includes('SUMMARY_FROM_B')) {
+			res.writeHead(400, { 'content-type': 'application/json' });
+			return res.end(JSON.stringify({ error: { code: 'context_length_exceeded', message: 'The synthetic context window is full' } }));
 		}
 		const base = { id: 'chatcmpl-smoke', created: 1, model: body.model };
 		if (body.stream && JSON.stringify(body.messages).includes('TWO_NATIVE_CHOICES')) {
@@ -238,6 +257,7 @@ async function ready(url, record, headers) {
 
 try {
 	const upstreamUrl = `http://127.0.0.1:${await listen(upstream)}`;
+	const summaryUrl = `http://127.0.0.1:${await listen(summaryProvider)}`;
 	const pluginDir = join(scratch, 'custom-native-store');
 	const dataRoot = join(pluginDir, 'omp-billion-context');
 	const cpaPort = await freePort();
@@ -255,7 +275,7 @@ try {
 		};
 		assert.notEqual(await digest(pluginPath), await digest(replacementLibrary), 'Replacement must be a distinct native image built from the same source');
 	}
-	await writeFile(cpaConfig, `host: 127.0.0.1\nport: ${cpaPort}\nauth-dir: ${JSON.stringify(join(scratch, 'auth'))}\napi-keys: [${clientKey}, synthetic-other-client]\nrouting:\n  strategy: fill-first\nremote-management:\n  secret-key: ${managementKey}\n  disable-control-panel: true\nplugins:\n  enabled: true\n  dir: ${JSON.stringify(pluginDir)}\n  configs:\n    omp-billion-context:\n      enabled: true\nopenai-compatibility:\n  - name: fake\n    base-url: ${upstreamUrl}/v1\n    api-key-entries:\n      - api-key: ${upstreamKey}\n      - api-key: synthetic-cpa-backup\n    models:\n      - name: ${target}\n        alias: ${model}\n      - name: ${preflightModel}\n`);
+	await writeFile(cpaConfig, `host: 127.0.0.1\nport: ${cpaPort}\nauth-dir: ${JSON.stringify(join(scratch, 'auth'))}\napi-keys: [${clientKey}, synthetic-other-client]\nrouting:\n  strategy: fill-first\nremote-management:\n  secret-key: ${managementKey}\n  disable-control-panel: true\nplugins:\n  enabled: true\n  dir: ${JSON.stringify(pluginDir)}\n  configs:\n    omp-billion-context:\n      enabled: true\nopenai-compatibility:\n  - name: fake\n    base-url: ${upstreamUrl}/v1\n    api-key-entries:\n      - api-key: ${upstreamKey}\n      - api-key: synthetic-cpa-backup\n    models:\n      - name: ${target}\n        alias: ${model}\n      - name: ${preflightModel}\n  - name: summary-fixture\n    base-url: ${summaryUrl}/v1\n    api-key-entries:\n      - api-key: synthetic-summary-provider\n    models:\n      - name: ${summaryTarget}\n        alias: ${summaryAlias}\n`);
 	const cpa = start(cpaPath, ['-config', cpaConfig, '-local-model', '-password', localPassword], {});
 	await startHeartbeat(cpa, cpaUrl);
 	const managementHeaders = { 'x-management-key': managementKey };
@@ -311,6 +331,12 @@ try {
 	assert.deepEqual(await engineDirs(), [], 'Reading the shell and making denied requests must not start bili');
 	await assert.rejects(stat(join(dataRoot, 'runtime')), { code: 'ENOENT' });
 
+	const saveSummary = summaryModel => bridge(bridgeTarget('/__bili/settings'), { method: 'PUT', headers: { ...managementHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ summaryModel }) });
+	const catalog = await readWebUI('/__bili/summary-models'); assert.equal(catalog.status, 200);
+	const models = await catalog.json(); assert.deepEqual(Object.keys(models), ['models']); assert(models.models.includes(model) && models.models.includes(summaryAlias), JSON.stringify(models));
+	assert.deepEqual(models.models, [...new Set(models.models)].sort());
+	assert.equal((await bridge(bridgeTarget('/__bili/summary-models'), { headers: { authorization: `Bearer ${clientKey}` } })).status, 401);
+	assert.equal((await saveSummary('bad\nname')).status, 400);
 	const savedMarkers = async () => {
 		const response = await readWebUI('/__bili/settings');
 		assert.equal(response.status, 200, await response.clone().text());
@@ -759,6 +785,7 @@ try {
 	assert.deepEqual(await runtimeSnapshot(runtimeParent), originalRuntime, 'Real requests must not modify the installed runtime');
 	const savingsBeforeImport = (await (await readWebUI('/__bili/overview')).json()).tokensSaved;
 	assert(Number.isFinite(savingsBeforeImport));
+	assert.equal((await saveSummary(summaryAlias)).status, 200);
 	await stopCPA(cpa, dataRoot);
 	assert.deepEqual(await runtimeSnapshot(runtimeParent), originalRuntime, 'Shutdown must retain the immutable runtime and stable lock');
 
@@ -806,6 +833,8 @@ try {
 	const restartedListing = await ready(`${cpaUrl}/v0/management/plugins`, restarted, managementHeaders);
 	assert.equal(restartedListing.plugins.find(plugin => plugin.id === 'omp-billion-context')?.registered, true);
 	assert.deepEqual(await engineDirs(), [], 'Restart must not start an engine before its first supported request');
+	assert.equal((await (await readWebUI('/__bili/settings')).json()).summaryModel, summaryAlias);
+	assert.equal((await saveSummary('')).status, 200);
 	const imported = await (await readWebUI('/__bili/overview')).json();
 	assert.equal(imported.tokensSaved, savingsBeforeImport + 1014, 'Archive must contribute 1024 input tokens minus 10 summary tokens despite the stale session zero');
 	assert.equal(await readFile(archive, 'utf8'), legacyBody, 'Import is read-only');
@@ -891,6 +920,35 @@ try {
 	summaryMode = undefined;
 	console.log('Preflight accepted visible summary text and refused the reasoning-only response without forwarding the original history');
 	assert.deepEqual(await runtimeSnapshot(runtimeParent), originalRuntime, 'Warm requests must leave installed runtime files unchanged');
+	assert.equal((await saveSummary(summaryAlias)).status, 200);
+	for (const mode of ['proactive', 'overflow', 'refused']) {
+		const old = Array.from({ length: mode === 'proactive' ? 37 : 21 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${decision} Trace ${i}. ` + (`archive_${i}_ `).repeat(mode === 'proactive' ? 2700 : 260) }));
+		const history = [{ role: 'system', content: 'PRIVATE_SYSTEM_SENTINEL' }, ...old, { role: 'user', content: 'RECENT_USER_SENTINEL: what remains open?' }];
+		const mainStart = requests.length, auxStart = auxiliary.length;
+		dedicatedOverflow = mode !== 'proactive'; declineSummary = mode === 'refused';
+		const result = await call('chat/completions', { model, messages: history, prompt_cache_key: 'MAIN_CACHE_SENTINEL', reasoning_effort: 'high' }, { 'x-acp-session': 'dedicated-' + mode });
+		const text = await result.text(); const main = requests.slice(mainStart).map(r => r.body), aux = auxiliary.slice(auxStart);
+		assert(aux.length > 0, mode + ' did not reach the selected summary provider');
+		assert(aux.every(b => b.model === summaryTarget && !JSON.stringify(b).includes('RECENT_USER_SENTINEL') && !JSON.stringify(b).includes('PRIVATE_SYSTEM_SENTINEL') && !JSON.stringify(b).includes('MAIN_CACHE_SENTINEL') && !b.reasoning_effort));
+		assert(main.every(b => b.model === target && !(b.tools ?? []).some(t => ['compress', 'acp_status'].includes(t.function?.name))));
+		if (declineSummary) {
+			assert(result.status >= 400, text); assert(main.every(b => !JSON.stringify(b.messages).includes('SUMMARY_FROM_B')));
+		} else {
+			assert.equal(result.status, 200, text); assert.match(text, /smoke-ok/);
+			assert(JSON.stringify(main.at(-1).messages).includes(summaryReceipt));
+			assert(JSON.stringify(main.at(-1).messages).includes('RECENT_USER_SENTINEL') && main.at(-1).prompt_cache_key === 'MAIN_CACHE_SENTINEL');
+			if (mode === 'proactive') assert.equal(main.length, 1, 'Main model must not write even the first draft');
+		}
+		const observation = (await (await readWebUI('/__bili/overview')).json()).lastSummary;
+		assert.equal(observation?.model, summaryAlias); assert.equal(observation.outcome, declineSummary ? 'failed' : 'saved');
+		console.log(`Dedicated summary ${mode}: received by auxiliary ${summaryTarget}; ${aux.length} summary calls, ${main.length} main calls`);
+	}
+	dedicatedOverflow = false; declineSummary = false;
+	const lanes = (await (await readWebUI('/__bili/overview')).json()).cache;
+	assert(lanes.chat.requests > 0 && lanes.auxiliary.requests > 0 && lanes.chat.reported > 0);
+	assert.equal(lanes.requests, lanes.chat.requests + lanes.auxiliary.requests);
+	assert.equal((await saveSummary('')).status, 200);
+
 	for (const [status, chosen] of [[502, model], [429, preflightModel]]) {
 		const before = requests.length;
 		refusalStatus = status;
@@ -914,8 +972,10 @@ try {
 		if (record.child.exitCode === null && record.child.signalCode === null) record.child.kill('SIGKILL');
 		await waitForExit(record, 5000);
 	}));
-	upstream.closeAllConnections();
-	if (upstream.listening) await new Promise(done => upstream.close(done));
+	for (const provider of [upstream, summaryProvider]) {
+		provider.closeAllConnections();
+		if (provider.listening) await new Promise(done => provider.close(done));
+	}
 	await rm(scratch, { recursive: true, force: true, maxRetries: 4 });
 	for (const result of cleanup) if (result.status === 'rejected') throw result.reason;
 }
