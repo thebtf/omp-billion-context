@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdir, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { defaultCountTokens } from 'acp-kernel';
 import { createHost } from '../kernel/host.mjs';
 
 const root = resolve(process.env.BILI_TEST_TMP ?? '.work/tmp');
@@ -38,6 +39,80 @@ test('legacy session appears in the archive but is never rewritten', async t => 
 	await mkdir(join(dir, 'anthropic')); const path = join(dir, 'anthropic', 'loopback_00112233445566778899aabb.json');
 	const old = JSON.stringify({ version: 1, id: 'synthetic-old', savedAt: '2026-01-01T12:00:00Z', meta: { hostTitle: 'Original work', protocol: 'anthropic' }, state: { blocks: [{ blockId: 'b2', active: true, summary }] } }); await writeFile(path, old);
 	const api = createHost(dir); const page = await api({ op: 'dashboard', target: '/__bili/sessions?q=Original' }); assert.equal(page.total, 1); assert(page.sessions[0].legacy); assert.equal((await api({ op: 'dashboard', target: `/__bili/sessions/${page.sessions[0].id}/detail` })).blocks[0].summary, summary); assert.equal(await readFile(path, 'utf8'), old);
+});
+
+// The archived build stored a zero aggregate even with four active folds, so the figure has to come from the folds.
+const archive = (dir, name, record) => writeFile(join(dir, 'anthropic', name), JSON.stringify(record)).then(() => dir);
+const active = (id, compressedTokens, text, extra = {}) => ({ blockId: id, active: true, summary: text, compressedTokens, ...extra });
+
+test('legacy folds report an estimate from their block accounting instead of the stored zero', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-legacy-savings-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	await mkdir(join(dir, 'anthropic'));
+	await archive(dir, 'loopback_aa.json', {
+		version: 1, id: 'inherited', savedAt: '2026-01-02T00:00:00Z', meta: { hostTitle: 'Inherited zero', protocol: 'anthropic' }, stats: { requests: 9, tokensSaved: 0 }, state: {
+			blocks: [
+				active('b1', 40000, summary),
+				active('b2', 20000, summary),
+			]
+		}
+	});
+	const api = createHost(dir); const page = await api({ op: 'dashboard', target: '/__bili/sessions?q=Inherited' }); assert.equal(page.total, 1);
+	const expected = 40000 - defaultCountTokens(summary) + 20000 - defaultCountTokens(summary);
+	assert.equal(page.sessions[0].tokensSaved, expected); assert(expected > 0);
+	assert.equal(page.sessions[0].savingsCoverage.knownTokens, expected);
+	assert.equal(page.sessions[0].savingsCoverage.estimatedBlocks, 2); assert.equal(page.sessions[0].savingsCoverage.totalBlocks, 2);
+	const overview = await api({ op: 'dashboard', target: '/__bili/overview' });
+	assert.equal(overview.tokensSaved, expected); assert.equal(overview.savingsCoverage, undefined);
+});
+
+test('a real zero stays zero and a fold without accounting stays unknown', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-legacy-unknown-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	await mkdir(join(dir, 'anthropic'));
+	await archive(dir, 'loopback_zero.json', { version: 1, id: 'quiet', savedAt: '2026-01-03T00:00:00Z', meta: { hostTitle: 'No folds', protocol: 'anthropic' }, stats: { requests: 4, tokensSaved: 0 }, state: { blocks: [] } });
+	await archive(dir, 'loopback_unknown.json', { version: 1, id: 'unmeasured', savedAt: '2026-01-04T00:00:00Z', meta: { hostTitle: 'Unmeasured fold', protocol: 'anthropic' }, stats: { requests: 7, tokensSaved: 0 }, state: { blocks: [active('b1', 30000, summary), { blockId: 'b2', active: true }] } });
+	await archive(dir, 'loopback_partial.json', { version: 1, id: 'partial', savedAt: '2026-01-05T00:00:00Z', meta: { hostTitle: 'Half known', protocol: 'anthropic' }, stats: { requests: 2, tokensSaved: 0 }, state: { blocks: [active('b1', 12000, summary), { blockId: 'b2', active: true, summary }] } });
+	const api = createHost(dir);
+	const quiet = (await api({ op: 'dashboard', target: '/__bili/sessions?q=No folds' })).sessions[0];
+	assert.equal(quiet.tokensSaved, 0, 'No fold means nothing was saved; that is a real zero, not an unknown');
+	const unmeasured = (await api({ op: 'dashboard', target: '/__bili/sessions?q=Unmeasured' })).sessions[0];
+	assert.equal(unmeasured.tokensSaved, null); assert.equal(unmeasured.savingsCoverage.estimatedBlocks, 1); assert.equal(unmeasured.savingsCoverage.totalBlocks, 2);
+	const partial = (await api({ op: 'dashboard', target: '/__bili/sessions?q=Half known' })).sessions[0];
+	assert.equal(partial.tokensSaved, null); assert.equal(partial.savingsCoverage.knownTokens, 12000 - defaultCountTokens(summary));
+	const overview = await api({ op: 'dashboard', target: '/__bili/overview' });
+	assert.equal(overview.tokensSaved, null, 'One unknown session makes the total unknown rather than a partial sum');
+	assert.deepEqual(overview.savingsCoverage, { knownTokens: quiet.savingsCoverage.knownTokens + unmeasured.savingsCoverage.knownTokens + partial.savingsCoverage.knownTokens, estimatedBlocks: 2, totalBlocks: 4 });
+});
+
+test('an absorbed fold is counted once and a missing ancestor leaves the lineage incomplete', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-legacy-lineage-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	await mkdir(join(dir, 'anthropic'));
+	// b1 absorbed nothing but 40000 tokens of messages; b2 then folded b1's summary together with 25000 more tokens.
+	const lineage = [
+		{ blockId: 'b1', active: false, summary, compressedTokens: 40000 },
+		{ blockId: 'b2', active: true, summary, compressedTokens: 25000 + defaultCountTokens(summary), directBlockIds: ['b1'] },
+	];
+	await archive(dir, 'loopback_lineage.json', { version: 1, id: 'nested', savedAt: '2026-01-06T00:00:00Z', meta: { hostTitle: 'Nested folds', protocol: 'anthropic' }, stats: { requests: 5, tokensSaved: 0 }, state: { blocks: lineage } });
+	await archive(dir, 'loopback_gap.json', { version: 1, id: 'gapped', savedAt: '2026-01-07T00:00:00Z', meta: { hostTitle: 'Gapped lineage', protocol: 'anthropic' }, stats: { requests: 5, tokensSaved: 0 }, state: { blocks: [{ blockId: 'b5', active: true, summary, compressedTokens: 30000, directBlockIds: ['b4'] }] } });
+	const api = createHost(dir);
+	const nested = (await api({ op: 'dashboard', target: '/__bili/sessions?q=Nested' })).sessions[0];
+	assert.equal(nested.tokensSaved, 40000 - defaultCountTokens(summary) + 25000); assert.equal(nested.savingsCoverage.totalBlocks, 2); assert.equal(nested.savingsCoverage.estimatedBlocks, 2);
+	assert.equal(nested.blocks, 1, 'The absorbed fold is not an active block');
+	const gapped = (await api({ op: 'dashboard', target: '/__bili/sessions?q=Gapped' })).sessions[0];
+	assert.equal(gapped.tokensSaved, null); assert.equal(gapped.savingsCoverage.estimatedBlocks, 1); assert.equal(gapped.savingsCoverage.totalBlocks, 2, 'A referenced fold the record lost still belongs in the denominator');
+});
+
+test('a mixed archive and native overview counts folds the same way', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-mixed-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	await mkdir(join(dir, 'anthropic'));
+	await archive(dir, 'loopback_mixed.json', { version: 1, id: 'mixed', savedAt: '2026-01-08T00:00:00Z', meta: { hostTitle: 'Mixed archive', protocol: 'anthropic' }, stats: { requests: 3, tokensSaved: 0 }, state: { blocks: [active('b1', 50000, summary), { blockId: 'b9', active: true }] } });
+	const host = createHost(dir); const native = { session: other, format: 'openai', body: makeBody('openai') };
+	await host({ ...native, op: 'prepare' }); const fold = await host({ ...native, op: 'tool', name: 'compress', args: { content: [{ startId: 'm00002', endId: 'm00009', summary }] } }); assert(fold.ok, fold.feedback);
+	const overview = await host({ op: 'dashboard', target: '/__bili/overview' });
+	assert.equal(overview.sessions, 2); assert.equal(overview.tokensSaved, null, 'The archived session has one fold without accounting, so no total exists');
+	const nativeRow = overview.recent.find(row => row.id === other); assert(Number.isFinite(nativeRow.tokensSaved)); assert(nativeRow.blocks > 0);
+	// Two archived folds, one of them unmeasured, plus the one native fold: one denominator across both formats.
+	assert.equal(overview.savingsCoverage.totalBlocks, 3); assert.equal(overview.savingsCoverage.estimatedBlocks, 2);
+	assert.equal(overview.savingsCoverage.knownTokens, 50000 - defaultCountTokens(summary) + nativeRow.tokensSaved);
 });
 
 
