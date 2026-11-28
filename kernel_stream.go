@@ -415,6 +415,7 @@ func (s *kernelStream) chatEvent(o map[string]any) *rpcError {
 	visible := wireText(delta, "content") != "" || wireText(delta, "refusal") != ""
 	if s.capture {
 		s.answer.add(wireText(delta, "content"))
+		s.answer.add(wireText(delta, "refusal"))
 	}
 	b, _ := json.Marshal(o)
 	return s.send(b, visible)

@@ -98,6 +98,22 @@ func handoffStream(t *testing.T, format protocol, frames ...string) (kernelRound
 	}, "fixture", func([]byte) error { return nil }, true)
 }
 
+func TestHandoffIncludesTheVisibleRefusal(t *testing.T) {
+	for protocol, body := range map[protocol]string{
+		chat:      `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","refusal":"Cannot proceed"}}]}`,
+		responses: `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":"Cannot proceed"}]}]}`,
+	} {
+		round, _, err := kernelJSON(protocol, []byte(body), nil, "", true)
+		if err != nil || !round.Answer.Reportable() || round.Answer.String() != "Cannot proceed" {
+			t.Fatalf("%s: %+v %v", protocol, round.Answer, err)
+		}
+	}
+	round, failure := handoffStream(t, chat, `{"choices":[{"index":0,"delta":{"refusal":"Cannot proceed"}}]}`, `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`, `[DONE]`)
+	if failure != nil || !round.Answer.Reportable() || round.Answer.String() != "Cannot proceed" {
+		t.Fatalf("stream: %+v %v", round.Answer, failure)
+	}
+}
+
 func TestHandoffRejectsUnfinishedExternalCalls(t *testing.T) {
 	body := []byte(`{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"prelude","tool_calls":[{"id":"c","function":{"name":"lookup","arguments":"{}"}}]}}]}`)
 	round, _, err := kernelJSON(chat, body, nil, "", true)

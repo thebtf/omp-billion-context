@@ -108,9 +108,10 @@ func (a *handoffAnswer) readChat(msg map[string]any) {
 	}
 	if text, ok := message["content"].(string); ok {
 		a.add(text)
-		return
+	} else {
+		a.readParts(message["content"], "text")
 	}
-	a.readParts(message["content"], "text")
+	a.add(wireText(message, "refusal"))
 }
 
 func (a *handoffAnswer) readClaude(msg map[string]any) {
@@ -150,10 +151,11 @@ func (a *handoffAnswer) readParts(raw any, kind string) {
 	parts, _ := raw.([]any)
 	for _, part := range parts {
 		p, _ := part.(map[string]any)
-		if wireText(p, "type") != kind {
-			continue
+		if wireText(p, "type") == kind {
+			a.add(wireText(p, "text"))
+		} else if kind == "output_text" && wireText(p, "type") == "refusal" {
+			a.add(wireText(p, "refusal"))
 		}
-		a.add(wireText(p, "text"))
 	}
 }
 
