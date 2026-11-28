@@ -162,10 +162,9 @@ func summaryText(text string) (string, *rpcError) {
 // dedicated summarizer names itself so the worker can apply the stricter fold
 // rule to a block that another model wrote.
 func (t *kernelTurn) overflowFields() map[string]any {
-	fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original}
+	fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original, "summaryModel": t.summaryModel}
 	if t.summaryModel != "" {
 		fields["dedicated"] = true
-		fields["summaryModel"] = t.summaryModel
 	}
 	return fields
 }

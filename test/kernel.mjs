@@ -574,6 +574,28 @@ test('a dedicated fold that does not shrink the context is refused and records n
 	assert.equal(offPlan.ok, false);
 });
 
+test('an oversized tool exchange cannot be absorbed by an adjacent delegated fold', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-expanded-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '6'.repeat(64);
+	const req = {
+		session, format: 'openai', body: {
+			model: 'main', messages: [
+				{ role: 'user', content: 'start' },
+				{ role: 'assistant', reasoning_content: 'private', content: 'VISIBLE_DECISION '.repeat(475), tool_calls: [{ id: 'c1', type: 'function', function: { name: 'lookup', arguments: 'x'.repeat(8000) } }] },
+				{ role: 'tool', tool_call_id: 'c1', content: 'TOOL_PAYLOAD '.repeat(12000) },
+				...Array.from({ length: 30 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `Note ${i} ` + 'b'.repeat(800) })),
+			]
+		}
+	};
+	await api({ op: 'configure', summaryModel: 'small' }); await api({ ...req, op: 'prepare' });
+	const { segments } = await api({ ...req, op: 'overflow' });
+	const part = segments.find(s => s.content.includes('VISIBLE_DECISION'));
+	assert(part && !part.content.includes('TOOL_PAYLOAD'));
+	const attempt = await api({ ...req, op: 'tool', name: 'compress', args: { content: [{ startId: part.startId, endId: part.endId, summary: auxSummary }] } });
+	assert.equal(attempt.ok, false); assert.equal(attempt.marker, undefined);
+	assert.equal((await api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` })).blocks.length, 0);
+});
+
 test('delegated segments keep the recent turn, the system text, reasoning and open calls behind', async t => {
 	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-segments-')); t.after(() => rm(dir, { recursive: true, force: true }));
 	const pad = text => text + ' ' + 'pad detail here. '.repeat(400);

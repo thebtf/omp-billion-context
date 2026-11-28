@@ -167,12 +167,20 @@ export function createHost(directory) {
 		for (const range of ranges) {
 			if (range.summary.length > config.compress.maxSummaryLength) return reject(`Summary has ${range.summary.length} characters; limit ${config.compress.maxSummaryLength}. Shorten it or split the range.`);
 		}
+		let planned;
 		if (dedicated) {
-			const planned = new Set(summarySegments(record, messages, config).map(s => s.startId + ':' + s.endId));
+			planned = new Map(summarySegments(record, messages, config, true).map(s => [s.startId + ':' + s.endId, s.ids]));
 			if (!ranges.every(r => planned.has(r.startRef + ':' + r.endRef))) return reject('The proposed fold no longer matches the safe segments for this turn.');
 		}
 		const folded = core.applyCompression({ messages, state: structuredClone(record.state), config, ranges });
 		if (folded.result.errors.length || !folded.result.blocksCreated) return reject(folded.result.errors[0] ?? 'No eligible messages in this range. Use acp_status for current references.');
+		if (planned) {
+			const additions = folded.state.blocks.slice(record.state.blocks.length);
+			if (additions.length !== ranges.length || additions.some(b => {
+				const supplied = planned.get(b.startRef + ':' + b.endRef);
+				return !supplied || b.directBlockIds.length || b.effectiveMessageIds.some(id => !supplied.has(id));
+			})) return reject('The kernel expanded a fold beyond the messages supplied to the summarizer. No fold was saved.');
+		}
 		const before = foldSavings(record.state.blocks), after = foldSavings(folded.state.blocks);
 		const delta = before.complete && after.complete ? after.coverage.knownTokens - before.coverage.knownTokens : null;
 		if (dedicated && (delta === null || delta <= 0)) return reject('The proposed summary did not reduce the measured context. No fold was saved.');

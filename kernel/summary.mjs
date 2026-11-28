@@ -27,7 +27,7 @@ function toolExchangeEnd(messages, start, stop) {
 	return pending.size ? -1 : i - 1;
 }
 
-export function summarySegments(record, messages, config) {
+export function summarySegments(record, messages, config, collectIds = false) {
 	const state = record.state, refs = state.messageRefs.byRaw;
 	const last = state.lastPassIds;
 	if (!Array.isArray(last) || last.length !== messages.length || last.some((id, i) => id !== messages[i].id)) return [];
@@ -64,7 +64,8 @@ export function summarySegments(record, messages, config) {
 			const size = Buffer.byteLength(line);
 			if (size > segmentBytes) { flush(); continue; }
 			if (bytes + size > segmentBytes) flush();
-			if (!current) current = { startId: refs[m.id], endId: refs[m.id], content: '' };
+			if (!current) current = { startId: refs[m.id], endId: refs[m.id], content: '', ...(collectIds ? { ids: new Set() } : {}) };
+			if (collectIds) for (const item of group) current.ids.add(item.id);
 			current.endId = refs[messages[to].id]; current.content += line; bytes += size;
 		}
 		flush();

@@ -2343,6 +2343,7 @@
 			// conversation's own model writes the summaries. A catalog read never
 			// changes it, and each of the two reads keeps its own token so a late
 			// answer cannot paint over a newer state or another route.
+			let summaryEpoch = 0;
 			const summaryRecord = {
 				value: null, last: null, token: 0, saving: null, status: null,
 				open: false, draft: '', catalog: {phase: 'idle', models: []}, catalogToken: 0,
@@ -3062,7 +3063,7 @@
 
 			function adoptSummary(data) {
 				if (summaryRecord.saving) return;
-				if (typeof data.summaryModel === 'string') summaryRecord.value = data.summaryModel;
+				if (viewState.summaryEpoch === summaryEpoch && typeof data.summaryModel === 'string') summaryRecord.value = data.summaryModel;
 				if (!('lastSummary' in data)) return;
 				const last = data.lastSummary;
 				summaryRecord.last = last && typeof last === 'object' && typeof last.model === 'string' && last.model
@@ -3145,6 +3146,7 @@
 				}
 				const confirmed = body && typeof body === 'object' ? body.summaryModel : undefined;
 				if (typeof confirmed === 'string') {
+					summaryEpoch++;
 					summaryRecord.value = confirmed;
 					if (viewState.phase === 'ready' && viewState.data && typeof viewState.data === 'object') viewState.data.summaryModel = confirmed;
 				}
@@ -3747,7 +3749,7 @@
 				if (generation !== openGeneration) return;
 				try {localStorage.setItem(savedKey, candidate);} catch { }
 				key = candidate;
-				viewState = {phase: 'ready', view: {kind: 'overview'}, data};
+				viewState = {phase: 'ready', view: {kind: 'overview'}, data, summaryEpoch};
 				render();
 				await load(location.hash, data);
 			}
@@ -3760,6 +3762,7 @@
 				// A payload is adopted only if no newer confirmation landed while
 				// the read was in flight.
 				const epoch = settingsEpoch;
+				const readSummaryEpoch = summaryEpoch;
 				const view = parseView(hash);
 				if (!view) {
 					history.replaceState(null, '', '#/overview');
@@ -3785,7 +3788,7 @@
 				} else if (handoffState) resetHandoff();
 				if (view.kind === 'overview' && preload && typeof preload === 'object') {
 					adoptSettings(preload, epoch);
-					viewState = {phase: 'ready', view, data: preload};
+					viewState = {phase: 'ready', view, data: preload, summaryEpoch: readSummaryEpoch};
 					render();
 					return;
 				}
@@ -3822,7 +3825,7 @@
 					return;
 				}
 				adoptSettings(data, epoch);
-				viewState = {phase: 'ready', view, data};
+				viewState = {phase: 'ready', view, data, summaryEpoch: readSummaryEpoch};
 				render();
 				if (view.kind !== 'overview') focusView();
 			}

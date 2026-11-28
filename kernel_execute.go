@@ -405,12 +405,11 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 				// the tool, so the refusal itself is the error.
 				return nil, kernelError("compression_refused", "A separate summary model is configured; compression from the conversation model is not applied", 422)
 			}
-			fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original, "name": cmd.Name, "args": cmd.Args}
+			fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original, "name": cmd.Name, "args": cmd.Args, "summaryModel": t.summaryModel}
 			// The selected summarizer is named on every fold call so the core can
 			// require a net-positive, structurally valid fold of its summary.
 			if dedicated {
 				fields["dedicated"] = true
-				fields["summaryModel"] = t.summaryModel
 			}
 			var reply struct {
 				OK               bool

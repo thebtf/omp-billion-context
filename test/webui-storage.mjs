@@ -444,6 +444,20 @@ const summaryScreen = overrides => tab(async (url, init) => {
 	return response(200, { visibilityMarkers: true, handoffHistory: false });
 }, new Map([[keyName, fixtureKey]]));
 
+let holdingOverview = false, acceptModel, returnOverview;
+const racingModel = tab(async (url, init) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (init.method === 'PUT') return new Promise(resolve => { acceptModel = resolve });
+	if (target === '/__bili/summary-models') return response(200, { models: ['new-alias'] });
+	if (holdingOverview) return new Promise(resolve => { returnOverview = resolve });
+	return response(200, { ...overview, summaryModel: '' });
+}, new Map([[keyName, fixtureKey]]));
+await tick(); racingModel.click('summary-model-edit'); await tick();
+const choice = racingModel.item('summary-model-select'); choice.value = 'new-alias'; choice.events.change(); racingModel.click('summary-model-save'); await tick();
+holdingOverview = true; racingModel.click('refresh'); await tick();
+acceptModel(response(200, { summaryModel: 'new-alias' })); await tick(); returnOverview(response(200, { ...overview, summaryModel: '' })); await tick();
+assert.equal(racingModel.item('summary-model-value').textContent, 'new-alias', 'A read started before the save cannot undo a confirmed model');
+
 const pickerTab = summaryScreen({ overview: { summaryModel: '' } });
 await tick();
 assert(summaryCatalogSignal === null, 'The overview does not read the catalog on its own');
