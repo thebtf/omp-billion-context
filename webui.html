@@ -15,44 +15,47 @@
 
 		:root {
 			color-scheme: light dark;
-			--plane: #f5f7f8;
-			--plane-2: #e9edef;
-			--plane-3: #dfe4e7;
-			--ink: #14181b;
-			--ink-2: #49525a;
-			--ink-3: #667079;
-			--rule: #d7dde1;
-			--rule-strong: #b4bec6;
-			--accent: #1d5f8a;
-			--accent-2: #174c6e;
-			--accent-soft: #d3e5ef;
-			--on-accent: #ffffff;
-			--ok: #1c6a4c;
-			--bad: #a2272b;
-			--ring: #1d5f8a;
-			--shadow: 0 10px 28px rgba(16, 24, 30, .16);
+			--plane: light-dark(#f2f5f1, #18191b);
+			--plane-2: light-dark(#e8efec, #242629);
+			--plane-3: light-dark(#dfe4e7, #33363a);
+			--ink: light-dark(#1c302e, #f1f1ee);
+			--ink-2: light-dark(#495f5f, #c4c5c8);
+			--ink-3: light-dark(#495f5f, #a6a8ae);
+			--rule: light-dark(#bbc9ca, #414348);
+			--rule-strong: light-dark(#9fb2ad, #62656c);
+			--control-line: light-dark(#667e79, #81848c);
+			--accent: light-dark(#18665e, #8bcfce);
+			--accent-2: light-dark(#104c46, #b1e2e0);
+			--accent-soft: light-dark(#d5e8dd, #344447);
+			--on-accent: light-dark(#ffffff, #142324);
+			--ok: light-dark(#184e37, #a5d6ac);
+			--bad: light-dark(#a2272b, #ffaaaa);
+			--warn: light-dark(#725311, #e7c27c);
+			--ring: light-dark(#17655c, #b9caff);
+			--shell: light-dark(#18665e, #232528);
+			--shell-ink: light-dark(#ffffff, #f4f3f0);
+			--nav-mark: light-dark(#b7d7cf, #8bcfce);
+			--shell-focus: light-dark(#ffffff, #b9caff);
+			--table-plane: light-dark(#ffffff65, #202123);
+			--table-head: light-dark(#d9e3e06b, #2b2d30);
+			--success-plane: light-dark(#d5e8dd, #26382b);
+			--control: light-dark(#f2f5f1, #2b2d30);
+			--input: light-dark(#ffffff, #1c1d20);
+			--raised: light-dark(#f2f5f1, #303236);
+			--disabled-ink: light-dark(#53625d, #a6a8ad);
+			--disabled-plane: light-dark(#e8efec, #242528);
+			--shadow: 0 10px 28px light-dark(rgb(16 24 30 / 16%), rgb(0 0 0 / 48%));
+			--gutter: clamp(1rem, 3.75vw, 4.5rem);
 			--sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 			--mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 		}
 
-		@media (prefers-color-scheme: dark) {
-			:root {
-				--plane: #13171a;
-				--plane-2: #1b2125;
-				--plane-3: #232b30;
-				--ink: #e7ecef;
-				--ink-2: #b0bac2;
-				--ink-3: #8b959e;
-				--rule: #2a3339;
-				--rule-strong: #3b474f;
-				--accent: #3d8fbf;
-				--accent-2: #57a3cf;
-				--accent-soft: #17303d;
-				--ok: #6cc59c;
-				--bad: #e8908c;
-				--ring: #9ccbe8;
-				--shadow: 0 10px 28px rgba(0, 0, 0, .5);
-			}
+		:root[data-theme="light"] {
+			color-scheme: light;
+		}
+
+		:root[data-theme="dark"] {
+			color-scheme: dark;
 		}
 
 		html {
@@ -164,10 +167,10 @@
 
 		.lang {
 			display: inline-flex;
-			border: 1px solid var(--rule-strong);
+			border: 1px solid var(--control-line);
 			border-radius: 2px;
 			overflow: hidden;
-			background: var(--plane);
+			background: var(--control);
 		}
 
 		.lang button {
@@ -182,6 +185,14 @@
 			letter-spacing: .04em;
 			cursor: pointer;
 			transition: background-color .15s ease, color .15s ease;
+		}
+
+		.lang button:focus-visible {
+			outline-offset: -3px;
+		}
+
+		.lang button[aria-pressed="true"]:focus-visible {
+			outline-color: var(--on-accent);
 		}
 
 		.lang button:first-child {
@@ -204,9 +215,9 @@
 			justify-content: center;
 			min-height: 2.25rem;
 			padding: .45rem .85rem;
-			border: 1px solid var(--rule-strong);
+			border: 1px solid var(--control-line);
 			border-radius: 2px;
-			background: var(--plane);
+			background: var(--control);
 			color: var(--ink);
 			font: 550 .875rem/1.3 var(--sans);
 			text-decoration: none;
@@ -225,7 +236,9 @@
 
 		.btn[disabled],
 		.btn[aria-disabled="true"] {
-			opacity: .5;
+			background: var(--disabled-plane);
+			color: var(--disabled-ink);
+			border-style: dashed;
 			cursor: not-allowed;
 			pointer-events: none;
 		}
@@ -261,7 +274,7 @@
 			max-width: min(23rem, calc(100vw - 2rem));
 			padding: .6rem .7rem;
 			border: 1px solid var(--rule-strong);
-			background: var(--plane);
+			background: var(--raised);
 			color: var(--ink);
 			box-shadow: var(--shadow);
 			font-size: .8125rem;
@@ -478,9 +491,9 @@
 			min-width: 0;
 			min-height: 2.25rem;
 			padding: .4rem .6rem;
-			border: 1px solid var(--rule-strong);
+			border: 1px solid var(--control-line);
 			border-radius: 2px;
-			background: var(--plane);
+			background: var(--input);
 			color: var(--ink);
 			font: inherit;
 		}
@@ -643,6 +656,51 @@
 			overflow-wrap: anywhere;
 		}
 
+		.appearance {
+			display: flex;
+			align-items: center;
+			flex-wrap: wrap;
+			gap: .5rem 1rem;
+			margin: 1.5rem 0;
+		}
+
+		.appearance label {
+			font-weight: 600;
+		}
+
+		.appearance select {
+			background: var(--control);
+			color: var(--ink);
+			border: 1px solid var(--control-line);
+			border-radius: 2px;
+			font: inherit;
+			padding: .4rem .6rem;
+			min-height: 2.5rem;
+		}
+
+		.outcome[data-tone="ok"],
+		.event-kind[data-tone="ok"] {
+			color: var(--ok);
+		}
+
+		[data-tone="warn"] {
+			color: var(--warn);
+		}
+
+		[data-tone="bad"] {
+			color: var(--bad);
+		}
+
+		.recent-table tbody tr:focus-within {
+			background: var(--plane-2);
+		}
+
+		@media (hover: hover) {
+			.recent-table tbody tr:hover {
+				background: var(--plane-2);
+			}
+		}
+
 		.settings {
 			margin-top: 2.5rem;
 			padding-top: 1.1rem;
@@ -735,9 +793,9 @@
 			min-height: 2.5rem;
 			margin-top: .3rem;
 			padding: .45rem .6rem;
-			border: 1px solid var(--rule-strong);
+			border: 1px solid var(--control-line);
 			border-radius: 2px;
-			background: var(--plane);
+			background: var(--input);
 			color: var(--ink);
 			font: inherit;
 			font-weight: 400;
@@ -876,46 +934,6 @@
 			margin: 0;
 		}
 
-		:root {
-			--plane: #f2f5f1;
-			--plane-2: #e8efec;
-			--ink: #1c302e;
-			--ink-2: #495f5f;
-			--ink-3: #495f5f;
-			--accent: #18665e;
-			--accent-2: #104c46;
-			--accent-soft: #d5e8dd;
-			--rule: #bbc9ca;
-			--rule-strong: #9fb2ad;
-			--shell: #18665e;
-			--table-plane: #ffffff65;
-			--table-head: #d9e3e06b;
-			--success-plane: #d5e8dd;
-			--ok: #184e37;
-			--gutter: clamp(1rem, 3.75vw, 4.5rem);
-		}
-
-		@media (prefers-color-scheme: dark) {
-			:root {
-				--plane: #141e1c;
-				--plane-2: #20312d;
-				--ink: #e4eee9;
-				--ink-2: #b4c6bd;
-				--ink-3: #a2b6ab;
-				--accent: #7dc8af;
-				--accent-2: #a7dfcb;
-				--accent-soft: #29433b;
-				--rule: #354a40;
-				--rule-strong: #647c6e;
-				--shell: #194c44;
-				--table-plane: #192622;
-				--table-head: #21332d;
-				--success-plane: #284139;
-				--ok: #a7dfbf;
-				--on-accent: #10231b;
-			}
-		}
-
 		.app {
 			max-width: none;
 			padding: 0;
@@ -928,7 +946,7 @@
 			gap: .6rem 2.875rem;
 			padding: 1.25rem max(var(--gutter), 18.75rem) 1.25rem var(--gutter);
 			background: var(--shell);
-			color: #fff;
+			color: var(--shell-ink);
 			border: 0;
 		}
 
@@ -952,7 +970,7 @@
 		}
 
 		.journal-nav a {
-			color: #fff;
+			color: var(--shell-ink);
 			font: 400 1.25rem/1.45 system-ui, sans-serif;
 			text-decoration: none;
 			text-underline-offset: .36em;
@@ -965,11 +983,11 @@
 		.journal-nav a[aria-current=page] {
 			text-decoration: underline;
 			text-decoration-thickness: 1px;
-			text-decoration-color: #b7d7cf;
+			text-decoration-color: var(--nav-mark);
 		}
 
-		.masthead :focus-visible {
-			outline-color: white;
+		.masthead :not(.lang button):focus-visible {
+			outline-color: var(--shell-focus);
 		}
 
 		.masthead .controls {
@@ -1283,7 +1301,7 @@
 			}
 
 			/* The embedding CPA toolbar occupies the upper right down to about 116px. */
-			.masthead .brand {
+			:root[data-embedded] .masthead .brand {
 				margin-bottom: 5rem;
 			}
 
@@ -1408,6 +1426,7 @@
 			const route = '/v0/management/plugins/omp-billion-context/webui-data';
 			const savedKey = 'omp-billion-context.management-key';
 			const savedLanguage = 'omp-billion-context.language';
+			const savedTheme = 'omp-billion-context.theme';
 			const savedNotice = 'omp-billion-context.priority-notice';
 			const languages = ['en', 'ru', 'zh'];
 			const localeTags = {en: 'en', ru: 'ru', zh: 'zh-CN'};
@@ -1417,6 +1436,10 @@
 
 			const messages = {
 				en: {
+					'theme.label': 'Appearance',
+					'theme.system': 'System',
+					'theme.light': 'Light',
+					'theme.dark': 'Dark',
 					'overview.title': 'Context savings',
 					'overview.unit': 'tokens saved (estimated)',
 					'overview.blockUnit': 'Active blocks',
@@ -1524,6 +1547,10 @@
 					'credit.link': 'acp-kernel on GitHub',
 				},
 				ru: {
+					'theme.label': 'Оформление',
+					'theme.system': 'Как в системе',
+					'theme.light': 'Светлое',
+					'theme.dark': 'Тёмное',
 					'overview.title': 'Экономия контекста',
 					'overview.unit': 'токенов сохранено по оценке',
 					'overview.blockUnit': 'Активные блоки',
@@ -1631,6 +1658,10 @@
 					'credit.link': 'acp-kernel на GitHub',
 				},
 				zh: {
+					'theme.label': '外观',
+					'theme.system': '跟随系统',
+					'theme.light': '浅色',
+					'theme.dark': '深色',
 					'overview.title': '上下文节省量',
 					'overview.unit': '个 token（估算）',
 					'overview.blockUnit': '活跃压缩块',
@@ -1740,6 +1771,9 @@
 			};
 
 			let language = detectLanguage();
+			let theme = themeName(storeGet(savedTheme));
+			document.documentElement.setAttribute('data-theme', theme);
+			if (window.parent !== window.self) document.documentElement.setAttribute('data-embedded', '');
 			let key = '';
 			let openGeneration = 0;
 			let viewToken = 0;
@@ -1845,6 +1879,12 @@
 
 			function text(value) {
 				return typeof value === 'string' ? value : '';
+			}
+
+			function eventTone(kind) {
+				if (['compressed', 'compress', 'fold'].includes(kind)) return 'ok';
+				if (['rejected', 'reject', 'skipped', 'skip'].includes(kind)) return 'warn';
+				return kind === 'error' ? 'bad' : null;
 			}
 
 			function eventLabel(kind) {
@@ -1990,8 +2030,31 @@
 					})));
 			}
 
+			function themeName(value) {
+				return value === 'dark' || value === 'light' ? value : 'system';
+			}
+
+			function applyTheme(value) {
+				theme = themeName(value);
+				document.documentElement.setAttribute('data-theme', theme);
+				const control = byID(mount, 'appearance');
+				if (control) control.value = theme;
+			}
+
+			function appearanceView() {
+				const options = ['system', 'light', 'dark'].map(k => h('option', {value: k, text: t('theme.' + k)}));
+				const control = h('select', {id: 'appearance'}, options);
+				control.value = theme;
+				control.addEventListener('change', () => {
+					applyTheme(control.value);
+					try {localStorage.setItem(savedTheme, theme);} catch { }
+				});
+				return h('div', {class: 'appearance'}, h('label', {for: 'appearance', text: t('theme.label')}), control);
+			}
+
 			function mainView() {
-				return h('main', {}, viewBody(), noticeView());
+				const showAppearance = !key || parseView(location.hash)?.kind === 'settings';
+				return h('main', {}, viewBody(), showAppearance ? appearanceView() : null, noticeView());
 			}
 
 			function noticeView() {
@@ -2128,7 +2191,7 @@
 						h('strong', {class: 'latest-value', text: formatSavings(fold.block.tokensSaved)}),
 						h('p', {text: t('overview.kernelEstimate')}));
 					if (Array.isArray(fold.events) && fold.events.length) body.push(h('ol', {class: 'latest-events'}, fold.events.map(e => h('li', {},
-						h('time', {datetime: e.at, title: formatDate(e.at), text: formatDate(e.at, true)}), h('span', {text: eventLabel(e.kind)})))));
+						h('time', {datetime: e.at, title: formatDate(e.at), text: formatDate(e.at, true)}), h('span', {class: 'event-kind', 'data-tone': eventTone(e.kind), text: eventLabel(e.kind)})))));
 					body.push(h('a', {class: 'link', href: '#/sessions/' + fold.session.id, text: c.inspect + ' · ' + text(fold.block.id)}));
 				} else body.push(h('p', {class: 'muted', text: c.empty}));
 				return h('aside', {class: 'fold-receipt'}, h('h2', {text: c.last}), body);
@@ -2143,7 +2206,7 @@
 						const protocol = ({claude: 'Claude', anthropic: 'Claude', openai: 'Chat', 'openai-response': 'Responses', responses: 'Responses'})[row.protocol] || text(row.protocol) || text(row.model);
 						const outcome = row.lastEvent === 'compressed' ? t('overview.done') : row.lastEvent ? eventLabel(row.lastEvent) : row.blocks === 0 ? t('overview.noFolds') : t('overview.reported');
 						return h('tr', {}, h('td', {class: 'cell-title'}, name, h('small', {class: 'session-context', title: formatDate(row.updatedAt), text: [row.legacy ? t('session.legacy') : '', protocol, formatDate(row.updatedAt, true)].filter(Boolean).join(' · ')})),
-							h('td', {class: 'outcome', text: outcome}), h('td', {class: 'num', text: formatSavings(row.tokensSaved, '—')}));
+							h('td', {class: 'outcome', 'data-tone': eventTone(row.lastEvent), text: outcome}), h('td', {class: 'num', text: formatSavings(row.tokensSaved, '—')}));
 					})));
 			}
 
@@ -2249,7 +2312,7 @@
 							const message = text(event.message);
 							return h('li', {},
 								h('div', {class: 'event-head'},
-									h('span', {class: 'event-kind', text: eventLabel(event.kind)}),
+									h('span', {class: 'event-kind', 'data-tone': eventTone(event.kind), text: eventLabel(event.kind)}),
 									at ? h('time', {class: 'event-time', datetime: event.at, text: at}) : null),
 								message ? h('details', {class: 'diag'},
 									h('summary', {text: t('detail.eventDetails')}),
@@ -2426,6 +2489,7 @@
 			// open that is still awaiting CPA. This listener is installed before any
 			// open starts, so a pending request cannot restore the key afterwards.
 			window.addEventListener('storage', event => {
+				if (event.key === savedTheme) {applyTheme(event.newValue); return;}
 				if (event.key !== savedKey || event.newValue !== null) return;
 				openGeneration++;
 				key = '';

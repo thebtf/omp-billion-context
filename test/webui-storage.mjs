@@ -25,7 +25,7 @@ function tab(fetch, persisted = new Map()) {
 	const window = { fetch, addEventListener: (k, fn) => listeners.set(k, fn) };
 	const session = new Map(); runInNewContext(source, { document, window, location, history: { replaceState() { } }, localStorage: storage(persisted), sessionStorage: storage(session), navigator: { language: 'en' }, URLSearchParams, AbortSignal, Intl, console });
 	return {
-		persisted, session, item, get reloaded() { return reloaded }, storageEvent: (key, newValue) => listeners.get('storage')({ key, newValue }),
+		persisted, session, item, get theme() { return document.documentElement.attrs['data-theme'] }, get reloaded() { return reloaded }, storageEvent: (key, newValue) => listeners.get('storage')({ key, newValue }),
 		login(value) { item('management-key').value = value; find(n => n.tag === 'form').events.submit({ preventDefault() { } }) },
 		click(id) { item(id).events.click({ preventDefault() { } }) },
 		go(hash) { location.hash = hash; listeners.get('hashchange')?.() },
@@ -74,3 +74,19 @@ for (const { total, coverage, shown, partial } of [
 	if (partial) assert.match(note.textContent, /2 of 3 folds.*unknown/);
 	else assert.equal(note, undefined);
 }
+
+const localTheme = 'omp-billion-context.theme';
+let writes = 0;
+const appearanceTab = tab(async (url, init) => { if (init.method === 'PUT') writes++; return auth(url, init) });
+const changeAppearance = (tab, value) => { const select = tab.item('appearance'); select.value = value; select.events.change() };
+changeAppearance(appearanceTab, 'light');
+assert.equal(appearanceTab.theme, 'light');
+appearanceTab.login(fixtureKey); await tick(); appearanceTab.go('#/settings'); await tick();
+assert.equal(appearanceTab.item('appearance').value, 'light');
+changeAppearance(appearanceTab, 'dark');
+assert.equal(appearanceTab.persisted.get(localTheme), 'dark');
+const restoredTheme = tab(auth, appearanceTab.persisted); await tick();
+assert.equal(restoredTheme.theme, 'dark');
+appearanceTab.storageEvent(localTheme, 'system'); assert.equal(appearanceTab.theme, 'system');
+assert.equal(appearanceTab.item('appearance').value, 'system');
+assert.equal(writes, 0, 'Appearance changes cannot change server settings');
