@@ -30,11 +30,14 @@ type kernelStream struct {
 	stopReason          string
 	tailBytes           int
 	tail                [][]byte
-	base, chatEnd       map[string]any
+	base                map[string]any
+	chatEnd             map[string]any
+	capture             bool
+	answer              handoffAnswer
 }
 
-func readKernelStream(ctx context.Context, format protocol, clientTools map[string]bool, call hostCall, streamID string, emit func([]byte) error) (kernelRound, *rpcError) {
-	s := kernelStream{format: format, client: clientTools, emit: emit, tools: map[int]*streamedTool{}, hidden: map[int]bool{}}
+func readKernelStream(ctx context.Context, format protocol, clientTools map[string]bool, call hostCall, streamID string, emit func([]byte) error, opt ...bool) (kernelRound, *rpcError) {
+	s := kernelStream{format: format, client: clientTools, emit: emit, tools: map[int]*streamedTool{}, hidden: map[int]bool{}, capture: len(opt) > 0 && opt[0]}
 	ref := hostModelStreamRequest{StreamID: streamID}
 	var once sync.Once
 	closed := make(chan struct{})
@@ -115,6 +118,23 @@ func readKernelStream(ctx context.Context, format protocol, clientTools map[stri
 			}
 		}
 	}
+	if !s.capture {
+		return s.round, nil
+	}
+	answer := s.answer
+	switch format {
+	case chat:
+		answer.Settled = s.finished && s.stopReason == "stop"
+	case claude:
+		answer.Settled = s.stopReason == "end_turn" || s.stopReason == "stop_sequence"
+	case responses:
+		answer.Settled = s.terminal && !s.incomplete
+	}
+	// A turn that hands work to client tools has not finished; it is stored as
+	// pending so the export can say the outcome was never confirmed.
+	answer.Settled = answer.Settled && !s.round.External
+	answer.Pending = s.round.External
+	s.round.Answer = &answer
 	return s.round, nil
 }
 
@@ -201,14 +221,22 @@ func (s *kernelStream) event(data []byte) *rpcError {
 					visible = true
 				}
 			case "text":
-				visible = wireText(b, "text") != ""
+				text := wireText(b, "text")
+				visible = text != ""
+				if !s.hidden[idx] && s.capture {
+					s.answer.add(text)
+				}
 			}
 		case "content_block_delta":
 			delta := wireObject(o, "delta")
 			if s.hidden[idx] {
 				s.tool(idx).args.WriteString(wireText(delta, "partial_json"))
 			} else if wireText(delta, "type") == "text_delta" {
-				visible = wireText(delta, "text") != ""
+				text := wireText(delta, "text")
+				visible = text != ""
+				if s.capture {
+					s.answer.add(text)
+				}
 			}
 		case "message_delta":
 			if reason := wireText(wireObject(o, "delta"), "stop_reason"); reason != "" {
@@ -261,12 +289,23 @@ func (s *kernelStream) event(data []byte) *rpcError {
 			if s.hidden[idx] {
 				s.tool(idx).complete = wireText(o, "arguments")
 			}
-		case "response.output_text.delta", "response.refusal.delta":
+		case "response.output_text.delta":
+			delta := wireText(o, "delta")
+			visible = delta != ""
+			if s.capture {
+				s.answer.add(delta)
+			}
+		case "response.refusal.delta":
 			visible = wireText(o, "delta") != ""
 		case "response.completed", "response.incomplete":
 			s.incomplete = kind == "response.incomplete"
 			terminal = true
 			res := wireObject(o, "response")
+			// A client can take the whole item list from this event only, so a turn
+			// without streamed text still has a visible answer here.
+			if s.capture && len(s.answer.text) == 0 && kind == "response.completed" {
+				s.answer.read(responses, res)
+			}
 			if a, ok := res["output"].([]any); ok {
 				out := make([]any, 0, len(a))
 				for index, v := range a {
@@ -342,6 +381,10 @@ func (s *kernelStream) chatEvent(o map[string]any) *rpcError {
 		return s.send(data, false)
 	}
 	choice, _ := choices[0].(map[string]any)
+	// Several choices are alternative branches; none of them may become the export.
+	if s.capture && (len(choices) != 1 || wireIndex(choice, "index") != 0) {
+		s.answer.mixed = true
+	}
 	delta := wireObject(choice, "delta")
 	s.chatBase(o)
 	if calls, ok := delta["tool_calls"].([]any); ok {
@@ -374,6 +417,9 @@ func (s *kernelStream) chatEvent(o map[string]any) *rpcError {
 		return nil
 	}
 	visible := wireText(delta, "content") != "" || wireText(delta, "refusal") != ""
+	if s.capture {
+		s.answer.add(wireText(delta, "content"))
+	}
 	b, _ := json.Marshal(o)
 	return s.send(b, visible)
 }

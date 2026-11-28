@@ -1,3 +1,4 @@
+import { prepareHandoff, finishHandoff } from './handoff.mjs';
 import { markFold, observeCache } from './cache.mjs';
 import { createCore, createInitialState, defaultConfig, defaultCountTokens, coveredMessageIds, parseCompressArgs, COMPRESS_TOOL, COMPRESS_TOOL_OPENAI, COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL, ACP_STATUS_TOOL_OPENAI, ACP_STATUS_TOOL_RESPONSES } from 'acp-kernel';
 import { openaiToCore, coreToOpenai, responsesToCore, patchResponsesInput, anthropicToCore, coreToAnthropic } from 'acp-kernel/wire';
@@ -54,8 +55,16 @@ export function createHost(directory) {
 	const store = createStore(directory);
 	async function perform(request) {
 		if (request.op === 'dashboard') return store.dashboard(request.target);
-		if (request.op === 'configure') return store.configure(request.visibilityMarkers);
+		if (request.op === 'configure') {
+			const name = Object.hasOwn(request, 'handoffHistory') ? 'handoffHistory' : 'visibilityMarkers';
+			return store.configure(name, request[name]);
+		}
 		if (!/^[0-9a-f]{64}$/.test(request.session)) throw new Error('Invalid session ID');
+		if (request.op === 'handoffReply') {
+			const record = await store.get(request.session);
+			if (finishHandoff(record, request, store.handoffConsent)) await store.put(record);
+			return {};
+		}
 		if (request.op === 'cache') {
 			const record = await store.get(request.session);
 			if (record) { observeCache(record, request.phase, request.usage ?? {}); await store.put(record); }
@@ -85,17 +94,25 @@ export function createHost(directory) {
 			return { segments: segments.filter(s => s.content.length >= config.compress.minCompressRange) };
 		}
 		if (request.op === 'prepare') {
-			if (!tools.length) return { body: request.body };
+			async function untracked(result) {
+				if (record.handoff && !record.handoff.stale) {
+					prepareHandoff(record, [], null);
+					await store.put(record);
+				}
+				return result;
+			}
+			if (!tools.length) return untracked({ body: request.body });
 			if (request.singleResponse && record.state.blocks.some(block => block.active)) {
 				const previous = record.state.lastPassIds ?? [];
 				const covered = coveredMessageIds(record.state);
 				// A stored response can resume through CPA. Never attach a different history to its folds.
 				if (!previous.length || previous.some((id, i) => messages[i]?.id !== id) || messages.slice(previous.length).some(m => covered.has(m.id))) {
-					return { body: request.body, untrackedReplay: true };
+					return untracked({ body: request.body, untrackedReplay: true });
 				}
 			}
 			const turn = core.processTurn({ messages, state: record.state, config, tokenCount: tokens, renderTags: request.singleResponse ? 'none' : 'text-only' });
 			record.state = turn.state;
+			const handoffTurn = prepareHandoff(record, messages, store.handoffConsent);
 			record.updatedAt = now;
 			await store.put(record);
 			// The kernel marks summaries as system for its internal pruning pipeline. On the wire they carry conversation data, not instructions.
@@ -103,9 +120,9 @@ export function createHost(directory) {
 			const projected = turn.messages.map(m => m.role === 'system' && summaryIds.has(m.id) ? { ...m, role: 'user' } : m);
 			if (request.singleResponse && request.format === 'openai-response') {
 				const body = turn.state.blocks.some(b => b.active) ? { ...request.body, input: patchResponsesInput(decoded, projected) } : request.body;
-				return { body, foldRecommended: turn.nudge?.shouldInject === true && turn.nudge.compressibleRanges?.length > 0 };
+				return { body, ...(handoffTurn ? { handoffTurn } : {}), foldRecommended: turn.nudge?.shouldInject === true && turn.nudge.compressibleRanges?.length > 0 };
 			}
-			return { body: encode(request.format, request.body, decoded, projected, request.feedback, tools) };
+			return { body: encode(request.format, request.body, decoded, projected, request.feedback, tools), ...(handoffTurn ? { handoffTurn } : {}) };
 		}
 		if (!tools.some(t => nameOf(t) === request.name)) throw new Error('Tool belongs to the calling client');
 		if (request.name === 'acp_status') {

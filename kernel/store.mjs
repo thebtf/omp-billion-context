@@ -1,3 +1,4 @@
+import { sessionHandoff } from './handoff.mjs';
 import { cacheView } from './cache.mjs';
 import { defaultCountTokens } from 'acp-kernel';
 import { createHash, randomUUID } from 'node:crypto';
@@ -118,6 +119,7 @@ export function createStore(root) {
 	let loaded;
 	let indexed;
 	let visibility = true;
+	let consent = null;
 	let configWrites = Promise.resolve();
 
 	async function scanLegacy(parent, depth = 0) {
@@ -128,7 +130,7 @@ export function createStore(root) {
 			if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name.endsWith('.content-store.json')) continue;
 			try {
 				const view = legacyView(JSON.parse(await readFile(path)));
-				if (view) { rows.set(view.session.id, view.session); archives.set(view.session.id, path); }
+				if (view) { rows.set(view.session.id, view.session); archives.set(view.session.id, archives.has(view.session.id) && archives.get(view.session.id) !== path ? null : path); }
 			} catch (error) { if (!['ENOENT'].includes(error.code) && !(error instanceof SyntaxError) && error.message !== 'Unsupported session file') throw error; }
 		}
 	}
@@ -138,6 +140,7 @@ export function createStore(root) {
 			const config = JSON.parse(await readFile(join(dir, 'settings.json')));
 			if (typeof config.visibilityMarkers !== 'boolean') throw new Error('Invalid notification settings');
 			visibility = config.visibilityMarkers;
+			consent = typeof config.handoffConsent === 'string' ? config.handoffConsent : null;
 		} catch (error) { if (error.code !== 'ENOENT') throw error; }
 	}
 	async function buildIndex() {
@@ -179,12 +182,15 @@ export function createStore(root) {
 		rows.set(record.id, meta);
 		if (record.cacheStats) caches.set(record.id, record.cacheStats);
 	}
-	async function settings() { await ready(); return { visibilityMarkers: visibility }; }
-	function configure(value) {
-		if (typeof value !== 'boolean') throw new Error('Expected boolean');
+	async function settings() { await ready(); return { visibilityMarkers: visibility, handoffHistory: Boolean(consent) }; }
+	function configure(name, value) {
+		if (!['visibilityMarkers', 'handoffHistory'].includes(name) || typeof value !== 'boolean') throw new Error('Expected boolean');
 		const pending = configWrites.then(async () => {
-			await ready(); await save(join(dir, 'settings.json'), JSON.stringify({ visibilityMarkers: value }));
-			visibility = value; return { visibilityMarkers: value };
+			await ready();
+			const next = name === 'visibilityMarkers' ? value : visibility;
+			const generation = name === 'handoffHistory' ? (value ? consent ?? randomUUID() : null) : consent;
+			await save(join(dir, 'settings.json'), JSON.stringify({ visibilityMarkers: next, handoffConsent: generation }));
+			visibility = next; consent = generation; return settings();
 		});
 		configWrites = pending.catch(() => { }); return pending;
 	}
@@ -194,11 +200,20 @@ export function createStore(root) {
 		if (url.pathname === '/__bili/settings') return settings();
 		// Serving a model turn must never depend on scanning unrelated archives.
 		await (indexed ??= buildIndex().catch(error => { indexed = undefined; throw error }));
-		const detail = /^\/__bili\/sessions\/((?:legacy-)?[a-f0-9]{64})\/detail$/.exec(url.pathname);
+		const detail = /^\/__bili\/sessions\/((?:legacy-)?[a-f0-9]{64})\/(detail|handoff)$/.exec(url.pathname);
 		if (detail) {
 			const id = detail[1]; if (!rows.has(id)) return null;
-			if (archives.has(id)) return legacyView(JSON.parse(await readFile(archives.get(id))));
+			if (archives.has(id)) {
+				const path = archives.get(id);
+				if (!path) return null;
+				const source = JSON.parse(await readFile(path));
+				const view = legacyView(source);
+				if (view?.session.id !== id) return null;
+				return detail[2] === 'handoff' ? sessionHandoff(source.payload ?? source, true) : view;
+			}
 			const record = await get(id);
+			if (!record) return null;
+			if (detail[2] === 'handoff') return sessionHandoff(record);
 			return { session: row(record), cache: cacheView([record.cacheStats]), blocks: record.blockList ?? [], events: record.events ?? [] };
 		}
 		const list = [...rows.values()].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '') || a.id.localeCompare(b.id));
@@ -238,5 +253,5 @@ export function createStore(root) {
 		}
 		return coverage;
 	}
-	return { get, put, dashboard, configure, settings };
+	return { get, put, dashboard, configure, settings, get handoffConsent() { return consent; } };
 }

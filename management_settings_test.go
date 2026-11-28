@@ -23,6 +23,10 @@ func TestDashboardWritesAreLimitedToAuthenticatedMarkerSettings(t *testing.T) {
 		{http.MethodPut, api, "/__bili/settings", `{"visibilityMarkers":"false"}`, 400},
 		{http.MethodPut, api, "/__bili/settings", `{"visibilityMarkers":false,"visibilityMarkers":true}`, 400},
 		{http.MethodPut, api, "/__bili/settings", `{"visibilityMarkers":false,"priority":100}`, 400},
+		{http.MethodPut, api, "/__bili/settings", `{"handoffHistory":"false"}`, 400},
+		{http.MethodPut, api, "/__bili/settings", `{"handoffHistory":false,"visibilityMarkers":true}`, 400},
+		{http.MethodPut, api, "/__bili/sessions/test/handoff", `{}`, 405},
+		{http.MethodGet, api, "/__bili/sessions/test/handoff?full=1", "", 400},
 		{http.MethodGet, api, "/__bili/sessions/%2e%2e/detail", "", 400},
 		{http.MethodGet, api, "/__bili/sessions?page=1&page=2", "", 400},
 	} {
