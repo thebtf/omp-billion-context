@@ -6,6 +6,7 @@ import { join } from 'node:path';
 
 const keyPattern = /^[a-f0-9]{64}$/;
 const maximumBytes = 64 * 1024 * 1024;
+const signed = value => Number.isFinite(value) ? value : null;
 const number = value => Number.isFinite(value) && value >= 0 ? value : null;
 const text = value => typeof value === 'string' ? value : '';
 const blockId = block => text(block?.blockId ?? block?.id);
@@ -90,7 +91,7 @@ async function save(path, data) {
 }
 
 function row(record) {
-	return { id: record.id, title: text(record.title).slice(0, 400), model: text(record.model).slice(0, 256), protocol: text(record.protocol).slice(0, 64), updatedAt: date(record.updatedAt), lastFoldAt: record.lastFoldAt ?? null, lastEvent: record.events?.at(-1)?.kind ?? null, blocks: number(record.blocks), tokensSaved: Number.isFinite(record.tokensSaved) ? record.tokensSaved : null, savingsCoverage: record.savingsCoverage };
+	return { id: record.id, title: text(record.title).slice(0, 400), model: text(record.model).slice(0, 256), protocol: text(record.protocol).slice(0, 64), updatedAt: date(record.updatedAt), lastFoldAt: record.lastFoldAt ?? null, lastEvent: record.events?.at(-1)?.kind ?? null, blocks: number(record.blocks), tokensSaved: signed(record.tokensSaved), savingsCoverage: record.savingsCoverage };
 }
 
 function legacyView(source) {
@@ -101,7 +102,7 @@ function legacyView(source) {
 	updateSavings(projected);
 	// With no fold records, retain any aggregate the archive actually reported.
 	if (!projected.savingsCoverage.totalBlocks) {
-		projected.tokensSaved = number(record.stats?.tokensSaved) ?? number(source?.stats?.tokensSaved) ?? 0;
+		projected.tokensSaved = signed(record.stats?.tokensSaved) ?? signed(source?.stats?.tokensSaved) ?? 0;
 		projected.savingsCoverage.knownTokens = projected.tokensSaved;
 	}
 	const id = 'legacy-' + createHash('sha256').update(record.id).digest('hex');
@@ -229,7 +230,7 @@ export function createStore(root) {
 				continue;
 			}
 			const blocks = item.blocks ?? 0;
-			const saved = Number.isFinite(item.tokensSaved) ? item.tokensSaved : null;
+			const saved = signed(item.tokensSaved);
 			coverage.totalBlocks += blocks;
 			if (saved === null) continue;
 			coverage.knownTokens += saved;

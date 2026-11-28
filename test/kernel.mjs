@@ -168,3 +168,12 @@ test('a native 0.3.0 header is corrected without rewriting it on a dashboard rea
 	assert.equal(overview.tokensSaved, 56); const detail = await host({ op: 'dashboard', target: '/__bili/sessions/' + session + '/detail' });
 	assert.equal(detail.session.tokensSaved, 56); assert.equal(detail.blocks[0].tokensSaved, -18); assert.equal(await readFile(path, 'utf8'), snapshot);
 });
+
+test('an archive with only a recorded loss retains its sign across the overview and session', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-recorded-loss-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	await mkdir(join(dir, 'anthropic'));
+	await archive(dir, 'recorded.json', { id: 'recorded', stats: { tokensSaved: -18 }, state: { blocks: [] } });
+	const api = createHost(dir); const data = await api({ op: 'dashboard', target: '/__bili/overview' });
+	assert.equal(data.tokensSaved, -18); assert.equal(data.recent[0].tokensSaved, -18);
+	assert.equal((await api({ op: 'dashboard', target: '/__bili/sessions/' + data.recent[0].id + '/detail' })).session.tokensSaved, -18);
+});
