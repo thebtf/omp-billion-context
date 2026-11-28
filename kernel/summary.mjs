@@ -1,0 +1,75 @@
+import { coveredMessageIds, hasMediaPayload } from 'acp-kernel';
+
+const segmentBytes = 128000;
+const maxSegments = 8;
+const injected = /^\s*<(?:system[-_](?:reminder|notice|instruction)|developer[-_](?:message|instruction)|environment_context|permissions instructions|turn_aborted|subagent_notification)(?:\s|>)/im;
+
+function eligible(m, covered) {
+	if (!m || !m.text || typeof m.text !== 'string' || covered.has(m.id) || hasMediaPayload(m)) return false;
+	if (m.rawAnthropicBlock || m.rawOpenaiContent || m.rawOpenaiContentParts || m.encrypted_content || m.summaryOfBlockId || m.id.startsWith('acp_summary_')) return false;
+	if (injected.test(m.text)) return false;
+	return (m.contentType === 'text' && (m.role === 'user' || m.role === 'assistant')) ||
+		(m.contentType === 'tool-call' && m.role === 'assistant') || (m.contentType === 'tool-result' && m.role === 'tool');
+}
+
+// A tool exchange is indivisible. A call with no matching result in the allowed range stays on the original route.
+function toolExchangeEnd(messages, start, stop) {
+	const pending = new Set();
+	let i = start;
+	while (i <= stop && messages[i].contentType === 'tool-call') {
+		const id = messages[i++].toolCallId;
+		if (!id || pending.has(id)) return -1;
+		pending.add(id);
+	}
+	while (i <= stop && pending.size && messages[i].contentType === 'tool-result') {
+		if (!pending.delete(messages[i++].toolCallId)) return -1;
+	}
+	return pending.size ? -1 : i - 1;
+}
+
+export function summarySegments(record, messages, config, collectIds = false) {
+	const state = record.state, refs = state.messageRefs.byRaw;
+	const last = state.lastPassIds;
+	if (!Array.isArray(last) || last.length !== messages.length || last.some((id, i) => id !== messages[i].id)) return [];
+	const covered = coveredMessageIds(state);
+	const indexes = new Map(messages.map((m, i) => [refs[m.id], i]));
+	const lastUser = messages.findLastIndex(m => m.role === 'user');
+	const stop = Math.min(messages.length - config.preserveRecentMessages - 1, lastUser === -1 ? messages.length - 1 : lastUser - 1);
+	const intervals = [];
+	for (const [first, last] of record.summaryRanges ?? []) {
+		const start = indexes.get(first), lastIndex = indexes.get(last);
+		if (start === undefined || lastIndex === undefined || start > stop) continue;
+		const end = Math.min(stop, lastIndex), previous = intervals.at(-1);
+		if (previous && previous.end + 1 === start) previous.end = end;
+		else intervals.push({ start, end });
+	}
+	const segments = [];
+	for (const { start, end } of intervals) {
+		let current, bytes = 0;
+		const flush = () => {
+			if (current && current.content.length >= config.compress.minCompressRange && segments.length < maxSegments) segments.push(current);
+			current = null; bytes = 0;
+		};
+		for (let i = start; i <= end && segments.length < maxSegments; i++) {
+			const m = messages[i];
+			if (!eligible(m, covered) || m.contentType === 'tool-result') { flush(); continue; }
+			let to = i;
+			if (m.contentType === 'tool-call') {
+				to = toolExchangeEnd(messages, i, end);
+				if (to < i) { flush(); while (i < end && messages[i + 1].contentType === 'tool-call') i++; continue; }
+			}
+			const group = messages.slice(i, to + 1); i = to;
+			if (group.some(item => !eligible(item, covered) || !/^m\d+$/.test(refs[item.id])) || group.reduce((n, item) => n + item.text.length, 0) > segmentBytes) { flush(); continue; }
+			const line = group.map(item => `${refs[item.id]} ${item.role}${item.toolName ? ` (${item.toolName})` : ''}: ${item.text}\n`).join('');
+			const size = Buffer.byteLength(line);
+			if (size > segmentBytes) { flush(); continue; }
+			if (bytes + size > segmentBytes) flush();
+			if (!current) current = { startId: refs[m.id], endId: refs[m.id], content: '', ...(collectIds ? { ids: new Set() } : {}) };
+			if (collectIds) for (const item of group) current.ids.add(item.id);
+			current.endId = refs[messages[to].id]; current.content += line; bytes += size;
+		}
+		flush();
+		if (segments.length === maxSegments) break;
+	}
+	return segments;
+}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 )
 
@@ -189,6 +190,11 @@ type kernelTurn struct {
 	groups   protectedGroups
 	client   map[string]bool
 	original json.RawMessage
+	// summaryModel is the alias the worker reports for the summary, empty when
+	// the conversation's own model writes it. marker is the worker's own
+	// confirmation of a fold it just applied.
+	summaryModel string
+	marker       string
 }
 
 func (t *kernelTurn) request(body []byte, stream bool) hostModelRequest {
@@ -197,11 +203,44 @@ func (t *kernelTurn) request(body []byte, stream bool) hostModelRequest {
 	return hostModelRequest{EntryProtocol: t.req.SourceFormat, ExitProtocol: t.req.Format, Model: t.req.Model, Headers: t.req.Headers, Query: t.req.Query, Alt: t.req.Alt, Path: path, CallerScope: scope, HostCallbackID: t.req.HostCallbackID, Body: body, Stream: stream}
 }
 
+// auxiliaryHeaders are the only caller headers an auxiliary model call keeps.
+// CPA chooses the provider and its credentials for every requested model
+// (docs/UPSTREAM.md), so the caller's own key, provider hints, session identity
+// and hardening headers stay with the conversation's model and never follow the
+// summary alias to another provider.
+var auxiliaryHeaders = []string{"Content-Type", "Accept", "Anthropic-Version", "Anthropic-Beta"}
+
+// auxiliaryRequest retargets one call to another model while keeping the
+// conversation's protocol, endpoint and caller scope. The query and the
+// alternate selector are dropped so provider targeting and cache identity stay
+// with the caller's own model.
+func (t *kernelTurn) auxiliaryRequest(body []byte, model string, stream bool) hostModelRequest {
+	req := t.request(body, stream)
+	req.Model = model
+	req.Query = nil
+	req.Alt = ""
+	headers := make(http.Header, len(auxiliaryHeaders))
+	for name, values := range t.req.Headers {
+		for _, allowed := range auxiliaryHeaders {
+			if strings.EqualFold(name, allowed) && len(values) > 0 {
+				headers[allowed] = append([]string(nil), values...)
+			}
+		}
+	}
+	req.Headers = headers
+	return req
+}
+
 func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, *rpcError) {
 	output := continuationStream{format: t.req.Format, emit: emit}
 	feedback, marker, phase := "", "", "turn"
 	failures := map[string]bool{}
-	preflight := false
+	// One fold attempt per turn: a proactive recommendation and a real context
+	// rejection share it, so neither retries the summary.
+	foldTried := false
+	// summaryLost records that the selected summarizer produced no fold, so a
+	// later real overflow is answered without asking the conversation model.
+	summaryLost := false
 	turn := ""
 	var options struct {
 		Store *bool `json:"store"`
@@ -220,6 +259,9 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			return nil, sidecarFailure(ctx.Err())
 		}
 		fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original, "feedback": feedback}
+		if loop > 0 {
+			fields["summaryModel"] = t.summaryModel
+		}
 		if singleResponse {
 			fields["singleResponse"] = true
 		}
@@ -228,6 +270,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			FoldRecommended bool
 			UntrackedReplay bool
 			HandoffTurn     string
+			SummaryModel    string
 		}
 		if err := t.p.kernelCall(ctx, "prepare", fields, &prepared); err != nil {
 			return nil, engineFailure(err)
@@ -236,14 +279,32 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		// request; a round without one copies nothing and keeps no earlier text.
 		turn = prepared.HandoffTurn
 		capture := turn != ""
-		if singleResponse && prepared.FoldRecommended && !preflight && len(t.groups) == 0 && !t.client["compress"] {
-			preflight = true
-			if f := t.recoverOverflow(ctx); f == nil {
+		t.summaryModel = strings.TrimSpace(prepared.SummaryModel)
+		dedicated := t.summaryModel != ""
+		// A dedicated summarizer folds before the conversation model is asked for
+		// a draft, so the expensive model never writes the summary itself.
+		if prepared.FoldRecommended && !foldTried && len(t.groups) == 0 && !t.client["compress"] && (singleResponse || dedicated) {
+			foldTried = true
+			applied, f := t.recoverOverflow(ctx, false)
+			switch {
+			case applied:
 				phase = "after_fold"
+				if dedicated {
+					marker = t.marker
+				}
 				continue
-			} else if f.Code != noSafeRange {
+			case f == nil && dedicated:
+				// The selected summarizer folded nothing. The worker's own prepared
+				// body is already the safe request without private tools, so it stays
+				// as it is: restoring the original would bring back earlier folded
+				// blocks and change the conversation's cache identity. No fold is
+				// claimed and the summary is not retried.
+				summaryLost = true
+			case f != nil && f.Code != noSafeRange:
 				return nil, f
 			}
+			// noSafeRange leaves the round ordinary: nothing safe existed to fold,
+			// which is not a summarizer failure and must not block a later attempt.
 		}
 		fallback := len(t.groups) > 0 && !t.groups.intact(prepared.Body)
 		if fallback {
@@ -297,14 +358,24 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			}
 		}
 		if failure != nil {
-			if !preflight && !prepared.UntrackedReplay && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
-				preflight = true
-				if f := t.recoverOverflow(ctx); f != nil {
+			if !foldTried && !summaryLost && !prepared.UntrackedReplay && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
+				foldTried = true
+				applied, f := t.recoverOverflow(ctx, true)
+				if f != nil {
 					return nil, f
+				}
+				if !applied {
+					return nil, failure
 				}
 				feedback = "Continue the user's task using the saved context."
 				phase = "after_fold"
+				if dedicated {
+					marker = t.marker
+				}
 				continue
+			}
+			if summaryLost && isOverflow(failure) {
+				return nil, kernelError("summary_unavailable", "The conversation did not fit and the selected summary model produced no fold; no fallback summarizer was used", 413)
 			}
 			return nil, failure
 		}
@@ -327,7 +398,19 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		var receipts []string
 		phase = "turn"
 		for _, cmd := range round.Calls {
-			fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original, "name": cmd.Name, "args": cmd.Args}
+			if dedicated && cmd.Name == "compress" {
+				// The conversation model is not the summarizer here. Its compress
+				// never reaches the worker, no fold is announced, and the turn ends
+				// now: a second main call would only resend the same prompt without
+				// the tool, so the refusal itself is the error.
+				return nil, kernelError("compression_refused", "A separate summary model is configured; compression from the conversation model is not applied", 422)
+			}
+			fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original, "name": cmd.Name, "args": cmd.Args, "summaryModel": t.summaryModel}
+			// The selected summarizer is named on every fold call so the core can
+			// require a net-positive, structurally valid fold of its summary.
+			if dedicated {
+				fields["dedicated"] = true
+			}
 			var reply struct {
 				OK               bool
 				Feedback, Marker string

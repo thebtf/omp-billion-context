@@ -13,6 +13,8 @@ function add(total, sample) {
 export function observeCache(record, phase, sample) {
 	const stats = record.cacheStats ??= { total: empty(), before: empty(), after: empty() };
 	add(stats.total, sample);
+	const lane = phase === 'auxiliary' ? 'auxiliary' : 'chat';
+	add(stats[lane] ??= empty(), sample);
 	if (phase === 'after_fold') add(stats.after, sample);
 	if (phase !== 'auxiliary') stats.last = sample;
 }
@@ -29,12 +31,17 @@ function display(s) {
 }
 
 export function cacheView(records) {
-	const merged = { total: empty(), before: empty(), after: empty() };
+	const merged = { total: empty(), before: empty(), after: empty(), chat: empty(), auxiliary: empty() };
 	for (const s of records) {
 		if (!s) continue;
 		for (const part of Object.keys(merged)) {
 			for (const key of Object.keys(merged[part])) merged[part][key] += s[part]?.[key] ?? 0;
 		}
 	}
-	return { ...display(merged.total), beforeFold: merged.before.requests ? display(merged.before) : null, afterFold: merged.after.requests ? display(merged.after) : null };
+	return {
+		...display(merged.total),
+		chat: merged.chat.requests ? display(merged.chat) : null,
+		auxiliary: merged.auxiliary.requests ? display(merged.auxiliary) : null,
+		beforeFold: merged.before.requests ? display(merged.before) : null, afterFold: merged.after.requests ? display(merged.after) : null
+	};
 }

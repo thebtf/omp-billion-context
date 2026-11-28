@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -87,13 +89,21 @@ func (p *plugin) handleManagement(raw []byte) managementResponse {
 		return managementError(http.StatusBadRequest, "Unknown dashboard resource")
 	}
 	if req.Method == http.MethodGet {
+		if target.Path == biliWebUIRoot+"summary-models" {
+			models, failure := p.summaryModels()
+			if failure != nil {
+				return *failure
+			}
+			body, _ := json.Marshal(map[string][]string{"models": models})
+			return newManagementResponse(http.StatusOK, "application/json", body)
+		}
 		return p.readWebUI(target)
 	}
 	if req.Method != http.MethodPut || target.Path != biliWebUIRoot+"settings" {
 		return managementError(http.StatusMethodNotAllowed, "Only dashboard settings can be changed here")
 	}
-	const expected = "Expected one boolean: visibilityMarkers or handoffHistory"
-	if len(req.Body) > 256 || !json.Valid(req.Body) {
+	const expected = "Expected one dashboard setting with its documented type"
+	if len(req.Body) > 2048 || !json.Valid(req.Body) {
 		return managementError(http.StatusBadRequest, expected)
 	}
 	settings := json.NewDecoder(bytes.NewReader(req.Body))
@@ -101,11 +111,47 @@ func (p *plugin) handleManagement(raw []byte) managementResponse {
 	key, _ := settings.Token()
 	value, _ := settings.Token()
 	name, _ := key.(string)
+	if opening != json.Delim('{') || settings.More() {
+		return managementError(http.StatusBadRequest, expected)
+	}
+	if name == "summaryModel" {
+		alias, ok := value.(string)
+		if !ok || alias != "" && !validSummaryAlias(alias) {
+			return managementError(http.StatusBadRequest, expected)
+		}
+		// Virtual router aliases can exist only in the caller-scoped /v1/models catalog.
+		// CPA resolves the selected ID and enforces that caller’s access at execution.
+		return p.dashboardOperation("configure", map[string]any{name: alias}, nil)
+	}
 	enabled, boolean := value.(bool)
-	if opening != json.Delim('{') || (name != "visibilityMarkers" && name != "handoffHistory") || !boolean || settings.More() {
+	if (name != "visibilityMarkers" && name != "handoffHistory") || !boolean {
 		return managementError(http.StatusBadRequest, expected)
 	}
 	return p.dashboardOperation("configure", map[string]any{name: enabled}, nil)
+}
+
+func validSummaryAlias(id string) bool {
+	return id != "" && len(id) <= 256 && strings.TrimSpace(id) == id && strings.IndexFunc(id, unicode.IsControl) < 0
+}
+
+func (p *plugin) summaryModels() ([]string, *managementResponse) {
+	var catalog struct{ Credentials []struct{ Models []string } }
+	if p.call == nil || p.call("host.auth.models", struct{}{}, &catalog) != nil {
+		result := managementError(http.StatusServiceUnavailable, "CPA model catalog is unavailable")
+		return nil, &result
+	}
+	seen := make(map[string]bool)
+	models := make([]string, 0)
+	for _, credential := range catalog.Credentials {
+		for _, id := range credential.Models {
+			if validSummaryAlias(id) && !seen[id] {
+				seen[id] = true
+				models = append(models, id)
+			}
+		}
+	}
+	slices.Sort(models)
+	return models, nil
 }
 
 var webUIName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$`)
@@ -124,7 +170,7 @@ func webUITarget(query url.Values) (*url.URL, bool) {
 		return nil, false
 	}
 	switch name := strings.TrimPrefix(target.Path, biliWebUIRoot); name {
-	case "overview", "settings":
+	case "overview", "settings", "summary-models":
 		return target, target.RawQuery == ""
 	case "sessions":
 		params, err := url.ParseQuery(target.RawQuery)

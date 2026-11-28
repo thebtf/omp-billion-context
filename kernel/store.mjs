@@ -51,6 +51,16 @@ export function foldSavings(blocks) {
 }
 
 const date = value => value != null && value !== '' && Number.isFinite(new Date(value).valueOf()) ? new Date(value).toISOString() : null;
+const outcomes = ['saved', 'failed', 'skipped'];
+// The alias an operator picked, not the deployment that answered it: only the
+// requested id is recorded, so the dashboard never claims a physical backend.
+const validAlias = value => typeof value === 'string' && Buffer.byteLength(value) <= 256 && value.trim() === value && !/\p{Cc}/u.test(value);
+
+function summaryView(value) {
+	if (!value || !validAlias(value.model) || !value.model || !outcomes.includes(value.outcome)) return null;
+	const at = date(value.at);
+	return at ? { model: value.model, outcome: value.outcome, at } : null;
+}
 
 export function updateSavings(record) {
 	const blocks = record.state.blocks;
@@ -92,7 +102,7 @@ async function save(path, data) {
 }
 
 function row(record) {
-	return { id: record.id, title: text(record.title).slice(0, 400), model: text(record.model).slice(0, 256), protocol: text(record.protocol).slice(0, 64), updatedAt: date(record.updatedAt), lastFoldAt: record.lastFoldAt ?? null, lastEvent: record.events?.at(-1)?.kind ?? null, blocks: number(record.blocks), tokensSaved: signed(record.tokensSaved), savingsCoverage: record.savingsCoverage };
+	return { id: record.id, title: text(record.title).slice(0, 400), model: text(record.model).slice(0, 256), protocol: text(record.protocol).slice(0, 64), updatedAt: date(record.updatedAt), lastFoldAt: record.lastFoldAt ?? null, lastEvent: record.events?.at(-1)?.kind ?? null, blocks: number(record.blocks), tokensSaved: signed(record.tokensSaved), savingsCoverage: record.savingsCoverage, ...(record.lastSummary ? { lastSummary: summaryView(record.lastSummary) } : {}) };
 }
 
 function legacyView(source) {
@@ -120,6 +130,7 @@ export function createStore(root) {
 	let indexed;
 	let visibility = true;
 	let consent = null;
+	let summaryModel = '';
 	let configWrites = Promise.resolve();
 
 	async function scanLegacy(parent, depth = 0) {
@@ -141,6 +152,8 @@ export function createStore(root) {
 			if (typeof config.visibilityMarkers !== 'boolean') throw new Error('Invalid notification settings');
 			visibility = config.visibilityMarkers;
 			consent = typeof config.handoffConsent === 'string' ? config.handoffConsent : null;
+			if (config.summaryModel !== undefined && !validAlias(config.summaryModel)) throw new Error('Invalid summary model setting');
+			summaryModel = config.summaryModel ?? '';
 		} catch (error) { if (error.code !== 'ENOENT') throw error; }
 	}
 	async function buildIndex() {
@@ -182,17 +195,27 @@ export function createStore(root) {
 		rows.set(record.id, meta);
 		if (record.cacheStats) caches.set(record.id, record.cacheStats);
 	}
-	async function settings() { await ready(); return { visibilityMarkers: visibility, handoffHistory: Boolean(consent) }; }
+	async function settings() { await ready(); return { visibilityMarkers: visibility, handoffHistory: Boolean(consent), summaryModel }; }
 	function configure(name, value) {
-		if (!['visibilityMarkers', 'handoffHistory'].includes(name) || typeof value !== 'boolean') throw new Error('Expected boolean');
+		if (name === 'summaryModel') {
+			if (!validAlias(value)) throw new Error('Invalid summary model');
+		} else if (!['visibilityMarkers', 'handoffHistory'].includes(name) || typeof value !== 'boolean') throw new Error('Expected boolean');
 		const pending = configWrites.then(async () => {
 			await ready();
 			const next = name === 'visibilityMarkers' ? value : visibility;
 			const generation = name === 'handoffHistory' ? (value ? consent ?? randomUUID() : null) : consent;
-			await save(join(dir, 'settings.json'), JSON.stringify({ visibilityMarkers: next, handoffConsent: generation }));
-			visibility = next; consent = generation; return settings();
+			const model = name === 'summaryModel' ? value : summaryModel;
+			await save(join(dir, 'settings.json'), JSON.stringify({ visibilityMarkers: next, handoffConsent: generation, summaryModel: model }));
+			visibility = next; consent = generation; summaryModel = model; return settings();
 		});
 		configWrites = pending.catch(() => { }); return pending;
+	}
+	async function summaryAttempt(id, model, outcome) {
+		const entry = summaryView({ model, outcome, at: new Date().toISOString() });
+		if (!entry) throw new Error('Invalid summary attempt');
+		const record = await get(id);
+		if (record) { record.lastSummary = entry; await put(record); }
+		return {};
 	}
 	async function dashboard(target) {
 		await ready();
@@ -223,7 +246,8 @@ export function createStore(root) {
 			const recentFold = latest ? await get(latest.id) : null;
 			const latestFold = recentFold ? { session: latest, block: recentFold.blockList.at(-1) ?? null, events: recentFold.events.slice(-3).reverse() } : null;
 			const tokensSaved = total('tokensSaved');
-			return { latestFold, cache: cacheView(caches.values()), sessions: list.length, blocks: total('blocks'), tokensSaved, ...(tokensSaved === null ? { savingsCoverage: knownPart(list) } : {}), recent: list.slice(0, 12), visibilityMarkers: visibility };
+			const lastSummary = list.reduce((latest, item) => item.lastSummary && (!latest || item.lastSummary.at > latest.at) ? item.lastSummary : latest, null);
+			return { summaryModel, lastSummary, latestFold, cache: cacheView(caches.values()), sessions: list.length, blocks: total('blocks'), tokensSaved, ...(tokensSaved === null ? { savingsCoverage: knownPart(list) } : {}), recent: list.slice(0, 12), visibilityMarkers: visibility };
 		}
 		if (url.pathname !== '/__bili/sessions') return null;
 		const needle = (url.searchParams.get('q') ?? '').slice(0, 200).toLowerCase();
@@ -253,5 +277,5 @@ export function createStore(root) {
 		}
 		return coverage;
 	}
-	return { get, put, dashboard, configure, settings, get handoffConsent() { return consent; } };
+	return { get, put, dashboard, configure, settings, summaryAttempt, get handoffConsent() { return consent; } };
 }
