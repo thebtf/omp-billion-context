@@ -724,6 +724,13 @@
 			margin: 0;
 		}
 
+		.setting-copy h3 {
+			margin: 0 0 .2rem;
+			font-size: .9375rem;
+			font-weight: 650;
+			letter-spacing: -.008em;
+		}
+
 		.setting-copy .help {
 			margin-top: .2rem;
 			color: var(--ink-2);
@@ -1253,6 +1260,222 @@
 			margin-bottom: 1rem;
 		}
 
+		/* A quiet handoff block: it sits under the session facts and before the
+		   cache reading, reads as one row of the page, and never competes. */
+		.handoff {
+			margin: 1.5rem 0 0;
+			padding: 1.1rem 0 1.25rem;
+			border-block: 1px solid var(--rule);
+		}
+
+		.handoff-head {
+			display: flex;
+			align-items: baseline;
+			flex-wrap: wrap;
+			gap: .5rem 1.25rem;
+		}
+
+		.handoff h2 {
+			margin: 0;
+			font-size: 1.0625rem;
+			font-weight: 650;
+			letter-spacing: -.012em;
+		}
+
+		.handoff-help {
+			max-width: 68ch;
+			margin: .35rem 0 .9rem;
+			color: var(--ink-2);
+			font-size: .875rem;
+		}
+
+		.handoff-actions {
+			display: flex;
+			align-items: center;
+			flex-wrap: wrap;
+			gap: .6rem 1rem;
+		}
+
+		.handoff-warnings {
+			margin: .9rem 0 0;
+			padding: 0;
+			list-style: none;
+			display: grid;
+			gap: .35rem;
+			max-width: 68ch;
+		}
+
+		.handoff-warnings li {
+			position: relative;
+			padding-inline-start: 1.1rem;
+			color: var(--ink-2);
+			font-size: .875rem;
+			line-height: 1.5;
+		}
+
+		.handoff-warnings li::before {
+			content: "";
+			position: absolute;
+			inset-inline-start: 0;
+			inset-block-start: .55em;
+			width: .45rem;
+			height: .45rem;
+			border-radius: 50%;
+			background: currentColor;
+			opacity: .55;
+		}
+
+		.handoff-warnings li[data-tone="warn"] {
+			color: var(--warn);
+		}
+
+		.handoff-warnings li[data-tone="bad"] {
+			color: var(--bad);
+		}
+
+		.handoff-warnings li[data-tone="warn"]::before,
+		.handoff-warnings li[data-tone="bad"]::before {
+			opacity: 1;
+		}
+
+		.handoff-preview {
+			display: block;
+			width: 100%;
+			max-height: 28rem;
+			margin: .9rem 0 0;
+			padding: .8rem .9rem;
+			border: 1px solid var(--control-line);
+			background: var(--input);
+			color: var(--ink);
+			font: .8125rem/1.6 var(--mono);
+			white-space: pre-wrap;
+			overflow-wrap: anywhere;
+			overflow: auto;
+			resize: vertical;
+			tab-size: 4;
+			border-radius: 2px;
+		}
+
+		.handoff-preview + .handoff-actions {
+			margin-top: .65rem;
+		}
+
+		.handoff-preview:focus-visible {
+			outline: 2px solid var(--ring);
+			outline-offset: 1px;
+		}
+
+		.handoff-foot {
+			display: flex;
+			align-items: center;
+			flex-wrap: wrap;
+			gap: .5rem 1.1rem;
+			margin-top: .7rem;
+			color: var(--ink-2);
+			font-size: .8125rem;
+		}
+
+		.handoff-foot p {
+			flex: 1 1 18rem;
+			margin: 0;
+			max-width: 60ch;
+		}
+
+		.handoff-status {
+			margin: .5rem 0 0;
+			min-height: 1.3rem;
+			color: var(--ink-2);
+			font-size: .875rem;
+		}
+
+		.handoff-status[data-tone="ok"] {
+			color: var(--ok);
+		}
+
+		.handoff-status[data-tone="bad"] {
+			color: var(--bad);
+		}
+
+		.setting-group+.setting-group {
+			margin-top: 1.5rem;
+			padding-top: 1.25rem;
+			border-top: 1px solid var(--rule);
+		}
+
+		.setting-group h3 {
+			margin: 0 0 .35rem;
+			font-size: 1rem;
+			font-weight: 650;
+			letter-spacing: -.01em;
+		}
+
+		.settings-lead {
+			max-width: 68ch;
+			margin: 0 0 1.25rem;
+			color: var(--ink-2);
+			font-size: .875rem;
+		}
+
+		.setting-state {
+			color: var(--ink-2);
+			font-size: .8125rem;
+			font-weight: 400;
+		}
+
+		.setting-confirm {
+			max-width: 68ch;
+			margin: .9rem 0 .2rem;
+			padding: .9rem 1rem;
+			border: 1px solid var(--control-line);
+			background: var(--plane-2);
+			border-radius: 2px;
+		}
+
+		.setting-confirm p {
+			margin: 0 0 .5rem;
+			color: var(--ink-2);
+			font-size: .875rem;
+			line-height: 1.55;
+		}
+
+		.setting-confirm .setting-confirm-title {
+			margin-bottom: .45rem;
+			color: var(--ink);
+			font-size: .9375rem;
+			font-weight: 650;
+		}
+
+		.setting-confirm .setting-confirm-audience {
+			color: var(--ink);
+		}
+
+		.setting-confirm-actions {
+			display: flex;
+			align-items: center;
+			flex-wrap: wrap;
+			gap: .5rem;
+			margin-top: .8rem;
+		}
+
+		@media (max-width: 45rem) {
+
+			.setting-confirm-actions .btn {
+				flex: 1 1 auto;
+			}
+		}
+
+		@media (max-width: 48rem) {
+
+			.handoff-preview {
+				max-height: 18rem;
+				font-size: .78rem;
+			}
+
+			.handoff .btn {
+				flex: 1 1 auto;
+			}
+		}
+
 		.notice {
 			margin-top: 2rem;
 		}
@@ -1499,6 +1722,24 @@
 					'detail.blocksCount': '{n} saved blocks',
 					'detail.unknown': 'Not reported',
 					'detail.disclosure': 'Expanded diagnostics may repeat conversation text. They are shown only when opened here.',
+					'handoff.heading': 'Continue in a new chat',
+					'handoff.help': 'Preview the saved context, then paste it into a new chat. No model call is needed.',
+					'handoff.prepare': 'Prepare text',
+					'handoff.preparing': 'Preparing…',
+					'handoff.summaries': 'Only saved block summaries survived for this conversation. The recent messages are missing, so the preview cannot carry the last exchange.',
+					'handoff.empty': 'No saved blocks and no recent messages for this conversation. To keep recent messages for later handoffs, turn on “Save recent messages for handoff” in Settings.',
+					'handoff.truncated': 'The handoff was cut to a size limit. Older or longer parts are marked in the text and are not included.',
+					'handoff.pending': 'The latest exchange is not confirmed yet: the reply may not have finished. The text may stop before it.',
+					'handoff.label.conversation': 'Handoff text',
+					'handoff.label.summaries': 'Handoff text from block summaries',
+					'handoff.copy': 'Copy text',
+					'handoff.copySummaries': 'Copy summary text',
+					'handoff.copied': 'Copied to the clipboard.',
+					'handoff.copyFailed': 'The browser did not allow the copy. Select the text above and copy it yourself.',
+					'handoff.copyUnavailable': 'This browser cannot copy automatically. Select the text above and copy it yourself.',
+					'handoff.loadFailed': 'Could not prepare the handoff. Try again.',
+					'handoff.manual': 'If copying does not work, select the text above with the keyboard and copy it with your usual shortcut.',
+					'handoff.private': 'This text is not stored in the browser: it disappears from the dashboard when you leave this conversation. A copy you made stays in your system clipboard until you replace or clear it.',
 					'event.fold': 'Fold saved',
 					'event.compress': 'Compression run',
 					'event.reject': 'Compression rejected',
@@ -1507,7 +1748,8 @@
 					'event.restore': 'Fold restored',
 					'event.configure': 'Setting changed',
 					'event.other': 'Event',
-					'settings.heading': 'Chat notifications',
+					'settings.heading': 'Settings',
+					'settings.installation': 'These settings apply to this CPA installation. Changing them needs the management key and affects every client of this installation.',
 					'settings.label': 'Compression markers',
 					'settings.help': 'Hides compression markers in model conversations for every client of this installation. Folding, storage and this dashboard keep working.',
 					'settings.shown': 'Markers shown',
@@ -1516,6 +1758,17 @@
 					'settings.saved': 'Saved on the server.',
 					'settings.failed': 'The server did not confirm the change. Try again.',
 					'settings.unreported': 'The server did not report this setting. Reload the dashboard to read it again.',
+					'settings.history.label': 'Save recent messages for handoff',
+					'settings.history.help': 'Off by default. Only an administrator can turn it on, and it applies to this whole CPA installation. When on, the installation keeps a bounded excerpt of recent visible messages so a later chat can be continued from this dashboard. Messages hidden by the protocol and raw tool output are never kept. Anyone with the management key can read the saved excerpts.',
+					'settings.history.offNote': 'While this is off, no new excerpt is recorded. Data already saved by an earlier switch stays on disk until it is removed outside this dashboard.',
+					'settings.history.onNote': 'Message saving is on. Turning it off later stops new excerpts but does not erase what is already saved: that data stays on disk until it is removed outside this dashboard.',
+					'settings.history.on': 'Excerpts are recorded',
+					'settings.history.off': 'Excerpts are not recorded',
+					'settings.history.confirmTitle': 'Turn on message saving for this whole installation?',
+					'settings.history.confirmBody': 'From now on, this installation keeps a bounded excerpt of the recent visible messages of every conversation. Messages hidden by the protocol and raw tool output are still never kept, and older conversations do not regain their recent messages.',
+					'settings.history.confirmAudience': 'Anyone who can open this dashboard with the management key can read the saved excerpts, including other operators of this installation.',
+					'settings.history.confirmAccept': 'Turn on saving',
+					'settings.history.confirmCancel': 'Cancel',
 					'settings.showNotice': 'Show the priority reminder again',
 					'notice.body': 'Router priority: if you use other model routers, set this plugin’s priority higher than theirs. Equal or unset priorities can let another router handle a request before compression.',
 					'notice.dismiss': 'Dismiss',
@@ -1610,6 +1863,24 @@
 					'detail.blocksCount': 'Сохранённых блоков: {n}',
 					'detail.unknown': 'Нет данных',
 					'detail.disclosure': 'Развёрнутая диагностика может повторять текст разговора. Она показывается только когда вы её раскрыли.',
+					'handoff.heading': 'Продолжить в новом чате',
+					'handoff.help': 'Проверьте сохранённый контекст и вставьте его в новый чат. Запрос к модели не нужен.',
+					'handoff.prepare': 'Подготовить текст',
+					'handoff.preparing': 'Готовим…',
+					'handoff.summaries': 'Для этого разговора сохранились только пересказы блоков. Последних реплик нет, поэтому предпросмотр не передаст последний обмен.',
+					'handoff.empty': 'Для этого разговора нет ни сохранённых блоков, ни последних реплик. Чтобы сохранять реплики для следующих сессий, включите запись в Настройках.',
+					'handoff.truncated': 'Handoff обрезан по лимиту размера. Пропущенные части помечены в тексте и не вошли.',
+					'handoff.pending': 'Последний обмен ещё не подтверждён: ответ мог не завершиться. Текст может обрываться до него.',
+					'handoff.label.conversation': 'Текст для продолжения',
+					'handoff.label.summaries': 'Текст для продолжения по пересказам блоков',
+					'handoff.copy': 'Скопировать текст',
+					'handoff.copySummaries': 'Скопировать пересказы',
+					'handoff.copied': 'Скопировано в буфер обмена.',
+					'handoff.copyFailed': 'Браузер не разрешил копирование. Выделите текст выше и скопируйте его сами.',
+					'handoff.copyUnavailable': 'Этот браузер не умеет копировать автоматически. Выделите текст выше и скопируйте его сами.',
+					'handoff.loadFailed': 'Не удалось подготовить handoff. Повторите попытку.',
+					'handoff.manual': 'Если копирование не сработало, выделите текст выше с клавиатуры и скопируйте обычным сочетанием клавиш.',
+					'handoff.private': 'Этот текст не сохраняется в браузере: он исчезнет из панели, когда вы уйдёте из разговора. Копия остаётся в системном буфере обмена, пока вы её не замените или не очистите.',
 					'event.fold': 'Блок сохранён',
 					'event.compress': 'Запуск сжатия',
 					'event.reject': 'Сжатие отклонено',
@@ -1618,7 +1889,8 @@
 					'event.restore': 'Блок восстановлен',
 					'event.configure': 'Настройка изменена',
 					'event.other': 'Событие',
-					'settings.heading': 'Уведомления в чате',
+					'settings.heading': 'Настройки',
+					'settings.installation': 'Эти настройки действуют на всю установку CPA. Для изменения нужен ключ управления; они влияют на всех клиентов этой установки.',
 					'settings.label': 'Метки сжатия',
 					'settings.help': 'Скрывает метки сжатия в диалогах с моделью для всех клиентов этой установки. Свёртка, хранение и эта панель продолжают работать.',
 					'settings.shown': 'Метки показываются',
@@ -1627,6 +1899,17 @@
 					'settings.saved': 'Сохранено на сервере.',
 					'settings.failed': 'Сервер не подтвердил изменение. Повторите попытку.',
 					'settings.unreported': 'Сервер не сообщил эту настройку. Перезагрузите панель, чтобы прочитать её снова.',
+					'settings.history.label': 'Сохранять последние реплики для продолжения',
+					'settings.history.help': 'По умолчанию выключено. Когда включено, установка хранит ограниченный отрывок последних видимых реплик, чтобы разговор можно было продолжить из этой панели. Скрытые протоколом сообщения и сырые ответы инструментов не сохраняются. Сохранённые отрывки может прочитать любой, у кого есть ключ управления этой панели.',
+					'settings.history.offNote': 'Пока выключено, новые отрывки не записываются. Уже сохранённые данные предыдущего включения остаются на диске, пока их не удалят вне этой панели.',
+					'settings.history.onNote': 'Запись реплик включена. Если выключить её позже, новые отрывки перестанут записываться, но сохранённое не сотрётся: эти данные останутся на диске, пока их не удалят вне этой панели.',
+					'settings.history.on': 'Отрывки записываются',
+					'settings.history.off': 'Отрывки не записываются',
+					'settings.history.confirmTitle': 'Включить сохранение реплик для всей установки?',
+					'settings.history.confirmBody': 'С этого момента установка хранит ограниченный отрывок последних видимых реплик каждого разговора. Скрытые протоколом сообщения и сырые ответы инструментов по-прежнему не сохраняются, а прошедшие разговоры не получат реплики задним числом.',
+					'settings.history.confirmAudience': 'Сохранённые отрывки сможет прочитать любой, у кого есть ключ управления этой панели, включая других операторов установки.',
+					'settings.history.confirmAccept': 'Включить запись',
+					'settings.history.confirmCancel': 'Отмена',
 					'settings.showNotice': 'Показать напоминание о приоритете снова',
 					'notice.body': 'Приоритет роутера: если вы используете другие роутеры моделей, задайте приоритет этого плагина выше их. Равные или незаданные приоритеты позволяют другому роутеру обработать запрос до сжатия.',
 					'notice.dismiss': 'Скрыть',
@@ -1721,6 +2004,24 @@
 					'detail.blocksCount': '已保存的块：{n}',
 					'detail.unknown': '无数据',
 					'detail.disclosure': '展开的诊断可能包含对话文本。只有在这里展开时才会显示。',
+					'handoff.heading': '在新对话中继续',
+					'handoff.help': '预览已保存的上下文，再将文本粘贴到新对话中。无需调用模型。',
+					'handoff.prepare': '生成文本',
+					'handoff.preparing': '正在生成…',
+					'handoff.summaries': '此对话只保留了压缩块摘要。最近的消息已缺失，因此预览无法包含最后一次交流。',
+					'handoff.empty': '此对话既没有保存的压缩块，也没有最近的消息。若要为后续会话保留最近消息，请在设置中开启记录。',
+					'handoff.truncated': '延续稿已按大小上限截断。未包含的部分在文本中已标注。',
+					'handoff.pending': '最后一次交流尚未确认：回复可能还没有结束，文本可能在其中途结束。',
+					'handoff.label.conversation': '延续文本',
+					'handoff.label.summaries': '来自压缩块摘要的延续文本',
+					'handoff.copy': '复制文本',
+					'handoff.copySummaries': '复制摘要文本',
+					'handoff.copied': '已复制到剪贴板。',
+					'handoff.copyFailed': '浏览器不允许自动复制。请选中上方文本自行复制。',
+					'handoff.copyUnavailable': '此浏览器无法自动复制。请选中上方文本自行复制。',
+					'handoff.loadFailed': '无法生成延续稿，请重试。',
+					'handoff.manual': '如果复制没有生效，请用键盘选中上方文本，再用常用快捷键复制。',
+					'handoff.private': '这段文本不会保存在浏览器中：离开此对话后它就会从面板消失。复制出的内容会留在系统剪贴板中，直到你覆盖或清空它。',
 					'event.fold': '已保存压缩块',
 					'event.compress': '压缩已运行',
 					'event.reject': '压缩被拒绝',
@@ -1729,7 +2030,8 @@
 					'event.restore': '压缩块已恢复',
 					'event.configure': '设置已更改',
 					'event.other': '事件',
-					'settings.heading': '聊天通知',
+					'settings.heading': '设置',
+					'settings.installation': '这些设置作用于整个 CPA 安装。修改需要管理密钥，并影响此安装的所有客户端。',
 					'settings.label': '压缩标记',
 					'settings.help': '为此安装的所有客户端隐藏模型对话中的压缩标记。压缩、存储和此面板继续工作。',
 					'settings.shown': '显示标记',
@@ -1738,6 +2040,17 @@
 					'settings.saved': '已保存到服务器。',
 					'settings.failed': '服务器未确认更改，请重试。',
 					'settings.unreported': '服务器未报告此设置，请重新加载面板。',
+					'settings.history.label': '保存最近的消息以便继续',
+					'settings.history.help': '默认关闭。开启后，此安装会保留最近可见消息的有限片段，以便之后从此面板继续对话。协议隐藏的消息和工具原始输出不会保存。任何持有此面板管理密钥的人都能读取这些片段。',
+					'settings.history.offNote': '关闭期间不会记录新的片段。此前开启时已保存的数据会留在磁盘上，直到在此面板之外删除。',
+					'settings.history.onNote': '消息保存已开启。之后关闭会停止记录新片段，但不会删除已保存的内容：这些数据会留在磁盘上，直到在此面板之外删除。',
+					'settings.history.on': '已记录片段',
+					'settings.history.off': '未记录片段',
+					'settings.history.confirmTitle': '为整个安装开启消息保存？',
+					'settings.history.confirmBody': '从现在起，此安装会为每个对话保留最近可见消息的有限片段。协议隐藏的消息和工具原始输出仍然不会保存，过去已结束的对话也不会补回最近消息。',
+					'settings.history.confirmAudience': '任何持有此面板管理密钥的人（包括此安装的其他操作者）都能读取已保存的片段。',
+					'settings.history.confirmAccept': '开启记录',
+					'settings.history.confirmCancel': '取消',
 					'settings.showNotice': '再次显示优先级提醒',
 					'notice.body': '路由优先级：如果您使用其他模型路由，请把此插件的优先级设得更高。优先级相同或未设置时，其他路由可能先处理请求而跳过压缩。',
 					'notice.dismiss': '关闭',
@@ -1777,11 +2090,15 @@
 			let key = '';
 			let openGeneration = 0;
 			let viewToken = 0;
-			let markerToken = 0;
-			let markerEpoch = 0;
-			let markers = null;
-			let markerSaving = null;
-			let markerStatus = null;
+			let settingsEpoch = 0;
+			let handoffToken = 0;
+			let handoffState = null;
+			// Both switches write one boolean each through the same endpoint. Each
+			// keeps its own token so a slow save cannot paint over a newer one.
+			const settingFields = {
+				visibilityMarkers: {token: 0, saving: null, status: null, value: null},
+				handoffHistory: {token: 0, saving: null, status: null, value: null},
+			};
 			let lastSessionsHash = '#/sessions';
 			let viewState = {phase: 'login', message: ''};
 			let noticeDismissed = storeGet(savedNotice) === 'dismissed';
@@ -1981,7 +2298,8 @@
 				key = '';
 				openGeneration++;
 				viewToken++;
-				resetMarkers();
+				resetSettings();
+				resetHandoff();
 				clearSavedKey();
 				viewState = {phase: 'login', message};
 				render();
@@ -2086,7 +2404,9 @@
 
 			function focusByID(id) {
 				const node = byID(mount, id);
-				if (node && typeof node.focus === 'function') node.focus();
+				if (!node || typeof node.focus !== 'function') return false;
+				node.focus();
+				return true;
 			}
 
 			function viewBody() {
@@ -2328,6 +2648,7 @@
 						: null,
 					h('p', {class: 'muted', text: t('detail.blocksCount', {n: formatNumber(blocks.length)})}),
 					facts,
+					handoffView(view.id),
 					providerCacheView(data),
 					h('section', {class: 'section', 'aria-labelledby': 'blocks-heading'},
 						h('div', {class: 'section-head'}, h('h2', {id: 'blocks-heading', text: t('detail.blocks')})),
@@ -2371,75 +2692,309 @@
 					h('td', {class: 'num', text: formatSavings(session.tokensSaved)}));
 			}
 
-			function settingsView() {
-				const pending = markerSaving;
-				const reported = typeof markers === 'boolean';
-				const shown = pending ? pending.wanted : markers === true;
+			// A settings switch keeps one boolean. When a change has consequences for
+			// everyone on the installation, `confirm` makes the reader pass one
+			// inline step first: nothing is sent until that step is answered.
+			function settingSwitch(field, id, label, help, onNote, offNote, stateId, statusId, confirm) {
+				const record = settingFields[field];
+				const pending = record.saving;
+				const reported = typeof record.value === 'boolean';
+				const shown = pending ? pending.wanted : record.value === true;
 				const input = h('input', {
-					type: 'checkbox', id: 'markers', role: 'switch', checked: shown, disabled: Boolean(pending) || !reported,
+					type: 'checkbox', id, role: 'switch', checked: shown, disabled: Boolean(pending) || !reported,
+					'aria-labelledby': id + '-title', 'aria-describedby': id + '-help',
 				});
-				const state = h('span', {
-					id: 'marker-state',
-					text: pending ? (pending.wanted ? t('settings.shown') : t('settings.hidden'))
-						: reported ? (markers ? t('settings.shown') : t('settings.hidden')) : t('settings.unreported'),
-				});
+				const stateText = pending
+					? (pending.wanted ? onNote : offNote)
+					: reported ? (record.value ? onNote : offNote) : t('settings.unreported');
+				const state = h('span', {id: stateId, class: 'setting-state', text: stateText});
 				const status = h('p', {
-					class: 'status', id: 'marker-status', role: 'status',
-					'data-tone': markerStatus ? markerStatus.tone : null,
-					text: markerStatus ? t(markerStatus.key, markerStatus.vars) : '',
+					class: 'status', id: statusId, role: 'status',
+					'data-tone': record.status ? record.status.tone : null,
+					text: record.status ? t(record.status.key, record.status.vars) : '',
 				});
-				input.addEventListener('change', () => saveMarkers(input));
-
-				return h('section', {class: 'settings', 'aria-labelledby': 'settings-heading'},
-					h('div', {class: 'section-head'}, h('h2', {id: 'settings-heading', text: t('settings.heading')})),
+				const ask = () => {
+					record.asking = true;
+					render();
+					if (!focusByID(id + '-accept')) focusByID(id + '-confirm');
+				};
+				const dismiss = () => {
+					record.asking = false;
+					render();
+					focusByID(id);
+				};
+				input.addEventListener('change', () => {
+					if (confirm && input.checked && record.value !== true) {
+						input.checked = false;
+						ask();
+						return;
+					}
+					saveSetting(field, input.checked === true);
+				});
+				const dialog = confirm && record.asking
+					? h('div', {
+						class: 'setting-confirm', id: id + '-confirm', role: 'group',
+						'aria-labelledby': id + '-confirm-title',
+						onkeydown: event => {
+							if (event.key !== 'Escape') return;
+							event.preventDefault();
+							dismiss();
+						},
+					},
+						h('p', {class: 'setting-confirm-title', id: id + '-confirm-title', text: t(confirm.title)}),
+						h('p', {text: t(confirm.body)}),
+						h('p', {class: 'setting-confirm-audience', text: t(confirm.audience)}),
+						h('div', {class: 'setting-confirm-actions'},
+							h('button', {
+								type: 'button', id: id + '-accept', class: 'btn small primary', text: t(confirm.accept),
+								onclick: () => {
+									record.asking = false;
+									saveSetting(field, true);
+								},
+							}),
+							h('button', {
+								type: 'button', id: id + '-cancel', class: 'btn small', text: t(confirm.cancel),
+								onclick: dismiss,
+							})))
+					: null;
+				return h('div', {class: 'setting-group'},
 					h('div', {class: 'setting-row'},
 						h('div', {class: 'setting-copy'},
-							h('p', {}, h('strong', {text: t('settings.label')})),
-							h('p', {class: 'help', text: t('settings.help')})),
+							h('h3', {id: id + '-title', text: label}),
+							h('p', {class: 'help', id: id + '-help', text: help})),
 						h('label', {class: 'switch'}, input, state)),
-					status,
+					dialog,
+					status);
+			}
+
+			// A handoff preview never outlives its request: switching session,
+			// switching route or locking the dashboard drops it, so a slow answer
+			// from A can never paint into B. The text stays in memory only.
+			function resetHandoff() {
+				handoffToken++;
+				handoffState = null;
+			}
+
+			function handoffKind(value) {
+				return value === 'conversation' || value === 'summaries' || value === 'empty' ? value : null;
+			}
+
+			async function prepareHandoff(sessionId) {
+				if (handoffState && handoffState.phase === 'loading') return;
+				const token = ++handoffToken;
+				handoffState = {phase: 'loading', sessionId};
+				render();
+				let response = null;
+				let failed = false;
+				try {
+					response = await read('/__bili/sessions/' + sessionId + '/handoff', {signal: AbortSignal.timeout(20000)});
+				} catch {
+					failed = true;
+				}
+				if (token !== handoffToken) return;
+				const settle = result => {
+					handoffState = {phase: 'ready', sessionId, ...result};
+					render();
+					if (!focusByID('handoff-copy')) focusByID('handoff-heading');
+				};
+				const fail = message => {
+					handoffState = {phase: 'error', sessionId, message};
+					render();
+					if (!focusByID('handoff-prepare')) focusByID('handoff-heading');
+				};
+				if (failed) {
+					fail(t('handoff.loadFailed'));
+					return;
+				}
+				if (response.status === 401 || response.status === 403) {
+					lockOut(t('error.rejected'));
+					return;
+				}
+				if (!response.ok) {
+					fail(failureMessage(response.status));
+					return;
+				}
+				let data = null;
+				try {data = await response.json();} catch {data = null;}
+				if (token !== handoffToken) return;
+				const payload = data && typeof data === 'object' && !Array.isArray(data) ? data : null;
+				const kind = handoffKind(payload ? payload.kind : null);
+				if (!payload || kind === null || typeof payload.markdown !== 'string') {
+					fail(t('error.read'));
+					return;
+				}
+				if (kind === 'empty' || !payload.markdown.trim()) {
+					settle({kind: 'empty', markdown: '', truncated: false, pending: false});
+					return;
+				}
+				settle({kind, markdown: payload.markdown, truncated: payload.truncated === true, pending: payload.pending === true});
+			}
+
+			function handoffWarnings(state) {
+				const items = [];
+				if (state.kind === 'summaries') items.push({tone: null, key: 'handoff.summaries'});
+				if (state.truncated) items.push({tone: 'warn', key: 'handoff.truncated'});
+				if (state.pending) items.push({tone: 'warn', key: 'handoff.pending'});
+				return items;
+			}
+
+			// The clipboard is written from the preview element itself, never from a
+			// second copy of the text, so what is copied cannot drift from what is
+			// shown. The fallback selects that same visible node, so no private DOM
+			// node is created and nothing can outlive a route change.
+			async function copyHandoff(preview, status) {
+				const value = preview.value;
+				let copied = false;
+				try {
+					if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+						await navigator.clipboard.writeText(value);
+						copied = true;
+					}
+				} catch {
+					copied = false;
+				}
+				if (!copied && typeof document.execCommand === 'function' && typeof preview.select === 'function') {
+					try {
+						preview.focus();
+						preview.select();
+						copied = document.execCommand('copy') === true;
+					} catch {
+						copied = false;
+					}
+				}
+				if (!status) return;
+				status.setAttribute('data-tone', copied ? 'ok' : 'bad');
+				status.textContent = copied ? t('handoff.copied') : (navigator.clipboard ? t('handoff.copyFailed') : t('handoff.copyUnavailable'));
+			}
+
+			// A preview holds a whole conversation, so its height follows the text up
+			// to a limit that the reader can scroll.
+			function previewRows(markdown) {
+				return Math.min(30, Math.max(6, markdown.split('\n').length + 1));
+			}
+
+			function handoffView(sessionId) {
+				const state = handoffState && handoffState.sessionId === sessionId ? handoffState : null;
+				const phase = state ? state.phase : 'idle';
+				const prepare = h('button', {
+					type: 'button', id: 'handoff-prepare',
+					class: phase === 'ready' ? 'btn small' : 'btn small primary',
+					disabled: phase === 'loading',
+					text: phase === 'loading' ? t('handoff.preparing') : t('handoff.prepare'),
+					onclick: () => prepareHandoff(sessionId),
+				});
+				const children = [
+					h('div', {class: 'handoff-head'},
+						h('h2', {id: 'handoff-heading', tabindex: '-1', text: t('handoff.heading')})),
+					h('p', {class: 'handoff-help', text: t('handoff.help')}),
+				];
+				if (!state || phase === 'idle') {
+					children.push(h('div', {class: 'handoff-actions'}, prepare));
+				}
+				if (state && phase === 'loading') {
+					children.push(h('div', {class: 'handoff-actions'}, prepare, h('span', {class: 'muted', role: 'status', text: t('handoff.preparing')})));
+				}
+				if (state && phase === 'error') {
+					children.push(
+						h('div', {class: 'handoff-actions'}, prepare),
+						h('p', {class: 'handoff-status', role: 'alert', 'data-tone': 'bad', text: state.message}));
+				}
+				if (state && phase === 'ready') {
+					if (state.kind === 'empty') {
+						children.push(
+							h('div', {class: 'handoff-actions'}, prepare),
+							h('p', {class: 'handoff-status', id: 'handoff-empty', role: 'status', text: t('handoff.empty')}));
+						return h('section', {class: 'handoff', id: 'handoff', 'aria-labelledby': 'handoff-heading'}, children);
+					}
+					const status = h('p', {class: 'handoff-status', id: 'handoff-status', role: 'status'});
+					const label = state.kind === 'summaries' ? t('handoff.label.summaries') : t('handoff.label.conversation');
+					const preview = h('textarea', {
+						class: 'handoff-preview', id: 'handoff-preview', readonly: true, spellcheck: 'false',
+						rows: String(previewRows(state.markdown)), value: state.markdown,
+						'aria-label': label, 'aria-describedby': 'handoff-manual',
+					});
+					const copy = h('button', {
+						type: 'button', id: 'handoff-copy', class: 'btn small',
+						text: state.kind === 'summaries' ? t('handoff.copySummaries') : t('handoff.copy'),
+						onclick: () => copyHandoff(preview, status),
+					});
+					const warnings = handoffWarnings(state);
+					children.push(
+						warnings.length
+							? h('ul', {class: 'handoff-warnings', id: 'handoff-warnings'}, warnings.map(item =>
+								h('li', {'data-tone': item.tone, text: t(item.key)})))
+							: null,
+						preview,
+						h('div', {class: 'handoff-actions'}, copy, prepare),
+						status,
+						h('div', {class: 'handoff-foot'},
+							h('p', {id: 'handoff-manual', text: t('handoff.manual')}),
+							h('p', {text: t('handoff.private')})));
+				}
+				return h('section', {class: 'handoff', id: 'handoff', 'aria-labelledby': 'handoff-heading'}, children);
+			}
+
+			function settingsView() {
+				return h('section', {class: 'settings', 'aria-labelledby': 'settings-heading'},
+					h('div', {class: 'section-head'}, h('h2', {id: 'settings-heading', text: t('settings.heading')})),
+					h('p', {class: 'settings-lead', text: t('settings.installation')}),
+					settingSwitch('visibilityMarkers', 'markers', t('settings.label'), t('settings.help'),
+						t('settings.shown'), t('settings.hidden'), 'marker-state', 'marker-status', null),
+					settingSwitch('handoffHistory', 'handoff-history', t('settings.history.label'), t('settings.history.help'),
+						t('settings.history.on'), t('settings.history.off'), 'handoff-history-state', 'handoff-history-status',
+						{title: 'settings.history.confirmTitle', body: 'settings.history.confirmBody', audience: 'settings.history.confirmAudience', accept: 'settings.history.confirmAccept', cancel: 'settings.history.confirmCancel'}),
+					h('p', {class: 'totals-note', id: 'handoff-history-note', text: t(settingFields.handoffHistory.value === true ? 'settings.history.onNote' : 'settings.history.offNote')}),
 					noticeDismissed
-						? h('button', {
+						? h('p', {}, h('button', {
 							type: 'button', id: 'restore-notice', class: 'btn small', text: t('settings.showNotice'),
 							onclick: restoreNotice,
-						})
+						}))
 						: null);
 			}
 
 			// The server-confirmed value is the only source of truth. A render, a
 			// language change or a failed save never replaces it. A payload read
 			// before a newer confirmation is not adopted over that confirmation.
-			function adoptMarkers(data, epoch) {
-				if (markerSaving || epoch !== markerEpoch) return;
-				markers = typeof data.visibilityMarkers === 'boolean' ? data.visibilityMarkers : null;
-			}
-
-			function confirmMarkers(value) {
-				markerEpoch++;
-				markers = value;
-				if (viewState.phase === 'ready' && viewState.view && viewState.view.kind === 'settings' && viewState.data && typeof viewState.data === 'object') {
-					viewState.data.visibilityMarkers = value;
+			function adoptSettings(data, epoch) {
+				if (epoch !== settingsEpoch) return;
+				for (const field of Object.keys(settingFields)) {
+					if (settingFields[field].saving) continue;
+					settingFields[field].value = typeof data[field] === 'boolean' ? data[field] : null;
 				}
 			}
 
-			function resetMarkers() {
-				markerToken++;
-				markerSaving = null;
-				markerStatus = null;
-				markers = null;
+			function confirmSetting(field, value) {
+				settingsEpoch++;
+				settingFields[field].value = value;
+				if (viewState.phase === 'ready' && viewState.view && viewState.view.kind === 'settings' && viewState.data && typeof viewState.data === 'object') {
+					viewState.data[field] = value;
+				}
 			}
 
-			async function saveMarkers(input) {
-				if (markerSaving) return;
-				const wanted = input.checked === true;
-				const token = ++markerToken;
-				markerSaving = {wanted};
-				markerStatus = {tone: null, key: 'settings.saving'};
+			function resetSettings() {
+				settingsEpoch++;
+				for (const field of Object.keys(settingFields)) {
+					const record = settingFields[field];
+					record.token++;
+					record.saving = null;
+					record.status = null;
+					record.value = null;
+					record.asking = false;
+				}
+			}
+
+			async function saveSetting(field, wanted) {
+				const record = settingFields[field];
+				if (record.saving || typeof wanted !== 'boolean') return;
+				const token = ++record.token;
+				record.saving = {wanted};
+				record.asking = false;
+				record.status = {tone: null, key: 'settings.saving'};
 				render();
 				let response = null;
 				let body = null;
 				try {
-					response = await read('/__bili/settings', {method: 'PUT', body: {visibilityMarkers: wanted}, signal: AbortSignal.timeout(20000)});
+					response = await read('/__bili/settings', {method: 'PUT', body: {[field]: wanted}, signal: AbortSignal.timeout(20000)});
 					if (response.ok) body = await response.json();
 				} catch {
 					response = null;
@@ -2447,22 +3002,22 @@
 				}
 				// A newer save, a lock or a logout owns the state now; only the
 				// request that still holds the token is allowed to clear pending.
-				if (token !== markerToken) return;
-				markerSaving = null;
+				if (token !== record.token) return;
+				record.saving = null;
 				if (!response) {
-					markerStatus = {tone: 'bad', key: 'settings.failed'};
+					record.status = {tone: 'bad', key: 'settings.failed'};
 				} else if (response.status === 401 || response.status === 403) {
-					markerStatus = null;
+					record.status = null;
 					lockOut(t('error.rejected'));
 					return;
 				} else if (!response.ok) {
 					// The read copies talk about views; a save failure either means
 					// storage is unavailable or that the change was not confirmed.
-					markerStatus = response.status === 503 ? {tone: 'bad', key: 'error.unavailable'} : {tone: 'bad', key: 'settings.failed'};
+					record.status = response.status === 503 ? {tone: 'bad', key: 'error.unavailable'} : {tone: 'bad', key: 'settings.failed'};
 				} else {
-					const confirmed = body && typeof body === 'object' ? body.visibilityMarkers : undefined;
-					if (typeof confirmed === 'boolean') confirmMarkers(confirmed);
-					markerStatus = confirmed === wanted ? {tone: 'ok', key: 'settings.saved'} : {tone: 'bad', key: 'settings.failed'};
+					const confirmed = body && typeof body === 'object' ? body[field] : undefined;
+					if (typeof confirmed === 'boolean') confirmSetting(field, confirmed);
+					record.status = confirmed === wanted ? {tone: 'ok', key: 'settings.saved'} : {tone: 'bad', key: 'settings.failed'};
 				}
 				render();
 			}
@@ -2478,7 +3033,8 @@
 				key = '';
 				openGeneration++;
 				viewToken++;
-				resetMarkers();
+				resetSettings();
+				resetHandoff();
 				clearSavedKey();
 				viewState = {phase: 'login', message: ''};
 				render();
@@ -2568,7 +3124,7 @@
 				const token = ++viewToken;
 				// A payload is adopted only if no newer confirmation landed while
 				// the read was in flight.
-				const epoch = markerEpoch;
+				const epoch = settingsEpoch;
 				const view = parseView(hash);
 				if (!view) {
 					history.replaceState(null, '', '#/overview');
@@ -2585,8 +3141,13 @@
 					render();
 					return;
 				}
+				// A prepared handoff belongs to one session and one moment. Another
+				// route, or another session, drops it instead of showing old text.
+				if (view.kind === 'detail') {
+					if (handoffState && handoffState.sessionId !== view.id) resetHandoff();
+				} else if (handoffState) resetHandoff();
 				if (view.kind === 'overview' && preload && typeof preload === 'object') {
-					adoptMarkers(preload, epoch);
+					adoptSettings(preload, epoch);
 					viewState = {phase: 'ready', view, data: preload};
 					render();
 					return;
@@ -2623,7 +3184,7 @@
 					render();
 					return;
 				}
-				adoptMarkers(data, epoch);
+				adoptSettings(data, epoch);
 				viewState = {phase: 'ready', view, data};
 				render();
 				if (view.kind !== 'overview') focusView();
