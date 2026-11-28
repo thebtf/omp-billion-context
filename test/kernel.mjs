@@ -61,11 +61,22 @@ test('stored Responses recommends a pre-answer fold and preserves the caller’s
 	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-stored-')); t.after(() => rm(dir, { recursive: true, force: true }));
 	const host = createHost(dir);
 	const input = history.map((msg, i) => ({ ...msg, content: i === history.length - 1 ? tail : (`Evidence_${i} `).repeat(2600) }));
+	const developer = { role: 'developer', content: 'Keep the caller instruction in position.' }; input.splice(-1, 0, developer);
 	const body = { ...makeBody('openai-response'), input, stream: true, store: true, tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object', properties: {} } }] };
 	const req = { session, format: 'openai-response', body, singleResponse: true };
 	const first = await host({ ...req, op: 'prepare' }); assert.deepEqual(first.body, body); assert.equal(first.foldRecommended, true);
 	const plan = await host({ ...req, op: 'overflow' }); assert(plan.segments.length > 0); const { startId, endId } = plan.segments[0];
 	const fold = await host({ ...req, op: 'tool', name: 'compress', args: { content: [{ startId, endId, summary }] } }); assert(fold.ok, fold.feedback);
 	const { body: final } = await host({ ...req, op: 'prepare' }); assert.deepEqual({ ...final, input }, body);
-	assert(final.input.some(item => item.role === 'user' && JSON.stringify(item).includes(summary))); assert(JSON.stringify(final.input).includes('Evidence_0 '.repeat(10))); assert(!JSON.stringify(final.input).includes('Evidence_1 '.repeat(10))); assert(JSON.stringify(final.input).includes(tail));
+	assert(final.input.some(item => item.role === 'user' && JSON.stringify(item).includes(summary))); assert(JSON.stringify(final.input).includes('Evidence_0 '.repeat(10))); assert(!JSON.stringify(final.input).includes('Evidence_1 '.repeat(10))); assert(JSON.stringify(final.input).includes(tail)); assert.deepEqual(final.input.at(-2), developer);
+});
+
+test('stored Responses preserves a repeated user message on a branched replay and keeps the original fold resumable', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-replay-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const host = createHost(dir), req = { session, format: 'openai-response', singleResponse: true };
+	const call = (input, op, fields = {}) => host({ ...req, body: { ...makeBody(req.format), input, store: true, stream: true }, op, ...fields });
+	await call(history, 'prepare'); const fold = await call(history, 'tool', { name: 'compress', args: { content: [{ startId: 'm00003', endId: 'm00010', summary }] } }); assert(fold.ok, fold.feedback);
+	const branch = history.filter((_, i) => i !== 4); await call(branch, 'prepare'); branch.push(history[4]);
+	for (let i = 0; i < 2; i++) { const projected = await call(branch, 'prepare'); assert.deepEqual(projected.body.input, branch); assert.equal(projected.untrackedReplay, true); }
+	const resumed = await call([...history, { role: 'user', content: 'Continue the original history.' }], 'prepare'); assert(JSON.stringify(resumed.body.input).includes(summary)); assert(!JSON.stringify(resumed.body.input).includes(history[4].content));
 });

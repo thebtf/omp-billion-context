@@ -1,5 +1,5 @@
 import { markFold, observeCache } from './cache.mjs';
-import { createCore, createInitialState, defaultConfig, defaultCountTokens, prune, parseCompressArgs, COMPRESS_TOOL, COMPRESS_TOOL_OPENAI, COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL, ACP_STATUS_TOOL_OPENAI, ACP_STATUS_TOOL_RESPONSES } from 'acp-kernel';
+import { createCore, createInitialState, defaultConfig, defaultCountTokens, coveredMessageIds, parseCompressArgs, COMPRESS_TOOL, COMPRESS_TOOL_OPENAI, COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL, ACP_STATUS_TOOL_OPENAI, ACP_STATUS_TOOL_RESPONSES } from 'acp-kernel';
 import { openaiToCore, coreToOpenai, responsesToCore, patchResponsesInput, anthropicToCore, coreToAnthropic } from 'acp-kernel/wire';
 import { createStore } from './store.mjs';
 
@@ -7,11 +7,25 @@ const core = createCore();
 const config = defaultConfig(200000);
 const formats = {
 	openai: { decode: openaiToCore, tools: [COMPRESS_TOOL_OPENAI, ACP_STATUS_TOOL_OPENAI] },
-	'openai-response': { decode: responsesToCore, tools: [COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL_RESPONSES] },
+	'openai-response': { decode: decodeResponses, tools: [COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL_RESPONSES] },
 	claude: { decode: anthropicToCore, tools: [COMPRESS_TOOL, ACP_STATUS_TOOL] },
 };
 const nameOf = tool => tool.function?.name ?? tool.name;
 const guidance = 'ACP context management: when older work can be summarized, call compress with message refs and a faithful summary. Keep decisions, constraints, and unresolved work. Use acp_status to inspect the current ranges. Continue the original task after compression.';
+
+function decodeResponses(body) {
+	const view = responsesToCore(body);
+	const instruction = item => (item?.type === 'message' || !item?.type) && (item?.role === 'system' || item?.role === 'developer');
+	if (!Array.isArray(body.input) || !body.input.some(instruction)) return view;
+	// The wire codec consumes inline instructions into systemParts, but patchResponsesInput preserves original positions through layout.
+	let index = 0;
+	const layout = [];
+	for (const item of body.input) {
+		if (instruction(item)) layout.push({ original: item });
+		else if (!(view.droppedReasoning && item.type === 'reasoning')) layout.push(view.layout[index++]);
+	}
+	return { ...view, layout };
+}
 
 function encode(format, original, decoded, messages, feedback, tools) {
 	const body = { ...original, tools: [...(original.tools ?? []), ...tools] };
@@ -72,14 +86,21 @@ export function createHost(directory) {
 		}
 		if (request.op === 'prepare') {
 			if (!tools.length) return { body: request.body };
-			const turn = core.processTurn({ messages, state: record.state, config, tokenCount: tokens, renderTags: 'text-only' });
+			if (request.singleResponse && record.state.blocks.some(block => block.active)) {
+				const previous = record.state.lastPassIds ?? [];
+				const covered = coveredMessageIds(record.state);
+				// A stored response can resume through CPA. Never attach a different history to its folds.
+				if (!previous.length || previous.some((id, i) => messages[i]?.id !== id) || messages.slice(previous.length).some(m => covered.has(m.id))) {
+					return { body: request.body, untrackedReplay: true };
+				}
+			}
+			const turn = core.processTurn({ messages, state: record.state, config, tokenCount: tokens, renderTags: request.singleResponse ? 'none' : 'text-only' });
 			record.state = turn.state;
 			record.updatedAt = now;
 			await store.put(record);
 			// The kernel marks summaries as system for its internal pruning pipeline. On the wire they carry conversation data, not instructions.
 			const summaryIds = new Set(turn.state.blocks.map(b => 'acp_summary_' + b.blockId));
-			const sourceMessages = request.singleResponse ? prune(messages, turn.state) : turn.messages;
-			const projected = sourceMessages.map(m => m.role === 'system' && summaryIds.has(m.id) ? { ...m, role: 'user' } : m);
+			const projected = turn.messages.map(m => m.role === 'system' && summaryIds.has(m.id) ? { ...m, role: 'user' } : m);
 			if (request.singleResponse && request.format === 'openai-response') {
 				const body = turn.state.blocks.some(b => b.active) ? { ...request.body, input: patchResponsesInput(decoded, projected) } : request.body;
 				return { body, foldRecommended: turn.nudge?.shouldInject === true && turn.nudge.compressibleRanges?.length > 0 };
@@ -113,6 +134,8 @@ export function createHost(directory) {
 		if (folded.result.errors.length || !folded.result.blocksCreated) return reject(folded.result.errors[0] ?? 'No eligible messages in this range. Use acp_status for current references.');
 		markFold(record);
 		record.lastFoldAt = now;
+		// Kernel 0.0.101 clones compression state without the preceding replay identity.
+		folded.state.lastPassIds ??= record.state.lastPassIds;
 		record.state = folded.state;
 		const savedPerBlock = b => Math.max(0, b.compressedTokens - defaultCountTokens(b.summary));
 		record.blockList = folded.state.blocks.filter(b => b.active).map(b => ({ id: b.blockId, summary: b.summary, tokensSaved: savedPerBlock(b) }));

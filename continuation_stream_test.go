@@ -146,3 +146,30 @@ func TestPendingTrailerRemainsBoundedAcrossFlush(t *testing.T) {
 		t.Fatal("exceeded combined trailer limit", f)
 	}
 }
+
+func TestChatVisibleToolIndicesSkipPrivateCalls(t *testing.T) {
+	const delta = `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"private","function":{"name":"compress","arguments":"{}"}},{"index":1,"id":"one","function":{"name":"lookup","arguments":"{}"}},{"index":2,"id":"two","function":{"name":"write_note","arguments":"{}"}}]}}]}`
+	round, frames, f := streamSequence(t, chat, delta, `{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`, `[DONE]`)
+	if f != nil || !round.External || len(round.Calls) != 1 || len(frames) != 3 {
+		t.Fatal(round, frames, f)
+	}
+	for i, id := range []string{"one", "two"} {
+		var frame struct {
+			Choices []struct {
+				Delta struct {
+					Calls []struct {
+						ID    string
+						Index int
+					} `json:"tool_calls"`
+				}
+			}
+		}
+		if err := json.Unmarshal([]byte(frames[i]), &frame); err != nil {
+			t.Fatal(err)
+		}
+		got := frame.Choices[0].Delta.Calls[0]
+		if got.ID != id || got.Index != i {
+			t.Fatalf("visible tool %s got index %d, want %d", got.ID, got.Index, i)
+		}
+	}
+}

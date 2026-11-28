@@ -75,6 +75,7 @@ func readKernelStream(ctx context.Context, format protocol, clientTools map[stri
 		indices = append(indices, index)
 	}
 	sort.Ints(indices)
+	externalIndex := 0
 	for _, i := range indices {
 		t := s.tools[i]
 		args := t.complete
@@ -88,11 +89,12 @@ func readKernelStream(ctx context.Context, format protocol, clientTools map[stri
 			s.round.Calls = append(s.round.Calls, kernelToolCall{t.name, toolArgs(args), t.id})
 		} else if s.format == chat {
 			s.round.External = true
-			tool := map[string]any{"index": i, "id": t.id, "type": "function", "function": map[string]any{"name": t.name, "arguments": args}}
+			tool := map[string]any{"index": externalIndex, "id": t.id, "type": "function", "function": map[string]any{"name": t.name, "arguments": args}}
 			frame := s.chatFrame(map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{tool}}, "finish_reason": nil})
 			if e := s.publish(frame); e != nil {
 				return s.round, e
 			}
+			externalIndex++
 		}
 	}
 	if len(s.round.Calls) == 0 || s.round.External {

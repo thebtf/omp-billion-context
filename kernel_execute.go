@@ -212,6 +212,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		var prepared struct {
 			Body            json.RawMessage
 			FoldRecommended bool
+			UntrackedReplay bool
 		}
 		if err := t.p.kernelCall(ctx, "prepare", fields, &prepared); err != nil {
 			return nil, engineFailure(err)
@@ -277,7 +278,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			}
 		}
 		if failure != nil {
-			if !preflight && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
+			if !preflight && !prepared.UntrackedReplay && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
 				preflight = true
 				if f := t.recoverOverflow(ctx); f != nil {
 					return nil, f
