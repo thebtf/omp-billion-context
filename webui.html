@@ -877,313 +877,521 @@
 		}
 
 		:root {
-			--plane: #f3f6f3;
-			--plane-2: #e7eeea;
-			--ink: #203a36;
-			--ink-2: #445e58;
-			--ink-3: #526962;
-			--accent: #17665e;
+			--plane: #f2f5f1;
+			--plane-2: #e8efec;
+			--ink: #1c302e;
+			--ink-2: #495f5f;
+			--ink-3: #495f5f;
+			--accent: #18665e;
 			--accent-2: #104c46;
-			--rule: #cbd7d0;
-			--rule-strong: #91a79c;
-			--ring: #19766a;
-			--shell: #18574f
+			--accent-soft: #d5e8dd;
+			--rule: #bbc9ca;
+			--rule-strong: #9fb2ad;
+			--shell: #18665e;
+			--table-plane: #ffffff65;
+			--table-head: #d9e3e06b;
+			--success-plane: #d5e8dd;
+			--ok: #184e37;
+			--gutter: clamp(1rem, 3.75vw, 4.5rem);
 		}
 
-		@media(prefers-color-scheme:dark) {
+		@media (prefers-color-scheme: dark) {
 			:root {
 				--plane: #141e1c;
-				--plane-2: #1d2c27;
+				--plane-2: #20312d;
 				--ink: #e4eee9;
 				--ink-2: #b4c6bd;
 				--ink-3: #a2b6ab;
 				--accent: #7dc8af;
 				--accent-2: #a7dfcb;
+				--accent-soft: #29433b;
 				--rule: #354a40;
 				--rule-strong: #647c6e;
-				--ring: #a5ddc4;
 				--shell: #194c44;
-				--on-accent: #10231b
+				--table-plane: #192622;
+				--table-head: #21332d;
+				--success-plane: #284139;
+				--ok: #a7dfbf;
+				--on-accent: #10231b;
 			}
 		}
 
 		.app {
-			max-width: 100rem;
-			padding: 0 clamp(1rem, 3.4vw, 3.5rem) 3rem;
+			max-width: none;
+			padding: 0;
 		}
 
 		.masthead {
-			margin: 0 calc(-1 * clamp(1rem, 3.4vw, 3.5rem));
-			padding: 1.1rem max(20rem, 22%) 1.1rem clamp(1rem, 3.4vw, 3.5rem);
-			background: var(--shell);
-			border: 0;
-			color: #fff;
-			flex-direction: row;
+			display: flex;
+			flex-flow: row wrap;
 			align-items: center;
-			gap: 1.2rem 2.25rem;
-			flex-wrap: wrap;
+			gap: .6rem 2.875rem;
+			padding: 1.25rem max(var(--gutter), 18.75rem) 1.25rem var(--gutter);
+			background: var(--shell);
+			color: #fff;
+			border: 0;
 		}
 
-		.masthead .tagline {
-			color: #d2e4dc
+		.brand {
+			display: flex;
+			align-items: baseline;
+			gap: 1.375rem;
+			margin-right: 1.5625rem;
+			white-space: nowrap;
+			font: 700 1.6875rem/1.45 system-ui, sans-serif;
 		}
 
-		.masthead .tip {
-			color: var(--ink)
-		}
-
-		main {
-			padding-top: 0
+		.brand-mark {
+			font: inherit;
 		}
 
 		.journal-nav {
 			display: flex;
-			gap: 1.5rem;
 			align-items: baseline;
-			border-bottom: 1px solid var(--rule-strong);
-			padding-right: 19rem
+			gap: 2.875rem;
 		}
 
 		.journal-nav a {
-			padding: .65rem 0;
-			color: var(--ink-2);
-			font-weight: 550;
+			color: #fff;
+			font: 400 1.25rem/1.45 system-ui, sans-serif;
 			text-decoration: none;
-			border-bottom: 2px solid transparent
+			text-underline-offset: .36em;
+		}
+
+		.journal-nav a:is(:hover, :focus-visible) {
+			text-decoration: underline;
 		}
 
 		.journal-nav a[aria-current=page] {
-			color: var(--accent);
-			border-color: var(--accent)
+			text-decoration: underline;
+			text-decoration-thickness: 1px;
+			text-decoration-color: #b7d7cf;
+		}
+
+		.masthead :focus-visible {
+			outline-color: white;
+		}
+
+		.masthead .controls {
+			margin-inline-start: auto;
+			gap: .375rem;
+		}
+
+		.masthead .controls :is(.btn, .lang button) {
+			min-height: 2rem;
+			padding: .3rem .45rem;
+			font-size: .8rem;
+		}
+
+		.masthead .lang button {
+			min-width: 1.9rem;
+		}
+
+		.masthead .tip {
+			color: var(--ink);
+		}
+
+		main,
+		.colophon {
+			margin-inline: var(--gutter);
+		}
+
+		main {
+			padding-block-start: clamp(2rem, 4.8vw, 4.3rem);
+		}
+
+		.colophon {
+			margin-block: 2.5rem 2rem;
+		}
+
+		.journal {
+			font: 400 1.25rem/1.45 system-ui, sans-serif;
 		}
 
 		.journal-title {
-			font-size: clamp(1.75rem, 3.2vw, 2.8rem);
-			letter-spacing: -.035em;
+			font-size: 2.8125rem;
+			font-weight: 700;
+			letter-spacing: -.1rem;
 			line-height: 1.12;
-			margin: 1.55rem 0 1rem
+			margin: 0 0 1.375rem;
 		}
 
 		.journal-metrics {
 			display: grid;
-			grid-template-columns: 1fr 1.25fr;
-			gap: 2.5rem;
+			grid-template-columns: minmax(0, 1fr) minmax(18rem, .74fr);
+			align-items: start;
+			gap: 2.25rem;
+			min-height: 10rem;
+			padding: 1.125rem 0;
 			border-top: 2px solid var(--accent);
-			border-bottom: 1px solid var(--rule-strong);
-			padding: 1.1rem 0
 		}
 
-		.journal-savings h3 {
-			margin: 0;
-			font-size: 1rem;
-			font-weight: 550
+		.savings-line {
+			display: flex;
+			align-items: baseline;
+			flex-wrap: wrap;
+			gap: 0 .5rem;
 		}
 
 		.saved-value {
-			font-variant-numeric: tabular-nums;
-			font-size: clamp(2.8rem, 5vw, 4.3rem);
-			letter-spacing: -.035em;
-			line-height: 1.15
+			font-size: 4rem;
+			line-height: 1.45;
+			letter-spacing: -.045em;
+			font-weight: 700;
 		}
 
-		.journal-savings p,
-		.fold-receipt p {
-			margin: .25rem 0
+		.saved-value.unavailable {
+			font-size: 2.25rem;
+			letter-spacing: -.025em;
+		}
+
+		.savings-unit,
+		.session-context {
+			color: var(--ink-2);
+		}
+
+		.savings-counts {
+			display: flex;
+			flex-wrap: wrap;
+			column-gap: .8rem;
+			margin: 0;
+		}
+
+		.savings-coverage {
+			margin: .3rem 0 0;
+			font-size: .875rem;
+			color: var(--ink-2);
 		}
 
 		.journal-metrics .provider-cache {
-			padding: 0;
-			border: 0
+			padding: .3rem 0 0;
+			border: 0;
+			font-size: .95rem;
+		}
+
+		.cache-head h2 {
+			font-size: 1rem;
+		}
+
+		.cache-readings {
+			gap: .35rem 1.4rem;
+			margin: .25rem 0;
 		}
 
 		.journal-body {
 			display: grid;
-			grid-template-columns: minmax(0, 2.25fr) minmax(18rem, 1fr);
-			gap: 2.3rem;
-			margin-top: 1.4rem
+			grid-template-columns: minmax(0, 1fr) 21.25rem;
+			gap: 2.25rem;
+			margin-top: 1.375rem;
 		}
 
 		.journal-body h2 {
-			font-size: 1.12rem;
-			margin: 0 0 .55rem
+			font-size: 1.5rem;
+			font-weight: 700;
+			line-height: 1.45;
+			letter-spacing: -.03125rem;
+			margin: 1.245rem 0;
+		}
+
+		.journal-list,
+		.fold-receipt {
+			min-width: 0;
 		}
 
 		.fold-receipt {
-			padding-left: 1.4rem;
-			border-inline-start: 1px solid var(--rule-strong)
+			border-inline-start: 1px solid var(--rule-strong);
+			padding-inline-start: 1.75rem;
+		}
+
+		.fold-receipt p {
+			margin: 1.0625rem 0;
+			font-size: 1.0625rem;
 		}
 
 		.latest-state {
+			display: inline-block;
+			padding: .25rem .5rem;
 			color: var(--ok);
-			font-weight: 600
+			background: var(--success-plane);
+			font-size: .875rem;
 		}
 
 		.latest-value {
-			font-size: 2.3rem;
-			letter-spacing: -.025em
+			font-size: 2.625rem;
+			line-height: 1.45;
+			letter-spacing: -.04em;
 		}
 
 		.latest-events {
+			border-top: 1px solid var(--rule);
 			list-style: none;
-			padding: 0;
-			margin: 1rem 0
+			margin: 1rem 0;
+			padding: .55rem 0 0;
 		}
 
 		.latest-events li {
-			display: grid;
-			gap: .3rem .85rem;
-			grid-template-columns: minmax(5rem, 1fr) 1.1fr;
-			border-top: 1px solid var(--rule);
-			padding: .4rem 0
+			display: flex;
+			align-items: baseline;
+			gap: .9rem;
+			padding: .5rem 0;
+			font-size: 1.0625rem;
 		}
 
 		.latest-events time {
+			flex: none;
 			color: var(--ink-2);
-			font-size: .8rem
 		}
 
-		.journal .table .col-proto,
-		.journal .table .col-updated {
-			display: none
+		.journal-body .link {
+			display: inline-block;
+			font-size: .9rem;
+			margin-top: .75rem;
 		}
 
-		.journal .table .num {
-			padding-inline: .55rem
+		.recent-table {
+			table-layout: fixed;
+			background: var(--table-plane);
+			font-size: 1.0625rem;
 		}
 
-		.table .col-model {
-			white-space: nowrap
+		.recent-table th,
+		.recent-table td,
+		.recent-table .num {
+			padding: .9375rem .75rem;
+			border-bottom: 1px solid var(--rule);
+			vertical-align: middle;
 		}
 
-		.detail-facts {
-			margin-bottom: 1rem
+		.recent-table th {
+			color: var(--ink);
+			background: var(--table-head);
+			font-size: .875rem;
+			font-weight: 600;
+			letter-spacing: 0;
+			text-transform: none;
+			white-space: normal;
 		}
 
-		.journal-list {
-			min-width: 0
+		.recent-table th:first-child,
+		.recent-table .cell-title {
+			width: 50%;
 		}
 
-		.journal .table tr:last-child td {
-			border-bottom: 1px solid var(--rule)
+		.recent-table th.num {
+			white-space: normal;
 		}
 
-		@media(max-width:59.999rem) {
-			.masthead {
-				padding: 1rem;
-				min-height: 8.4rem;
-				flex-direction: column;
-				align-items: flex-start;
-				gap: .45rem
-			}
+		.recent-table th:last-child {
+			width: 22%;
+		}
 
-			.masthead .controls {
-				margin-top: 4.6rem
-			}
+		.recent-table tr:last-child td {
+			border-bottom: 1px solid var(--rule);
+		}
 
-			.brand .tagline {
-				max-width: 40%
-			}
+		.recent-table .rowlink,
+		.recent-table .session-context {
+			display: block;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+		}
 
-			.journal-nav {
-				padding-right: 0
-			}
+		.recent-table .rowlink {
+			font-weight: 700;
+		}
 
-			.journal-metrics {
-				grid-template-columns: 1fr;
-				gap: .8rem
-			}
+		.session-context {
+			margin-top: .1875rem;
+			font-size: .875rem;
+		}
 
-			.journal-metrics .provider-cache {
-				border-top: 1px solid var(--rule);
-				padding-top: .65rem
-			}
+		.table:not(.recent-table) .col-model {
+			min-width: 6rem;
+		}
 
-			.journal-body {
-				grid-template-columns: 1fr;
-				gap: 1.4rem
-			}
+		.table:not(.recent-table) .num+.num {
+			padding-inline-start: 1rem;
+		}
 
-			.fold-receipt {
-				padding: .85rem 0 0;
-				border-inline-start: 0;
-				border-block-start: 1px solid var(--rule)
-			}
+		.table:not(.recent-table) .cell-title {
+			width: auto;
+		}
 
-			.journal .table .num {
-				padding-inline: .35rem
-			}
-
-			.journal-title {
-				margin: .9rem 0 .6rem
-			}
-
-			.journal-nav a {
-				padding: .6rem 0
-			}
-
-			.journal .col-model {
-				display: none
-			}
-
-			.saved-value {
-				font-size: 2.7rem
-			}
-
-			.brand h1 {
-				max-width: 80vw
-			}
+		.table:not(.recent-table) .rowlink {
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 2;
+			overflow: hidden;
 		}
 
 		.row-outcome {
 			display: block;
-			color: var(--ink-2);
 			font-size: .81rem;
-			line-height: 1.45;
-			margin: .1rem 0
+			color: var(--ink-2);
 		}
 
-		.table .num {
-			padding-inline: .6rem
+		.detail-facts {
+			margin-bottom: 1rem;
 		}
 
-		.table .col-updated {
-			white-space: nowrap
+		.notice {
+			margin-top: 2rem;
 		}
 
-		.table .cell-title {
-			width: auto;
-			min-width: 9rem
-		}
-
-		.table .col-model {
-			min-width: 6rem
-		}
-
-		.table th.num+th.num,
-		.table td.num+td.num {
-			padding-inline-start: 1.1rem
-		}
-
-		.journal-list .cell-title {
-			width: 54%
-		}
-
-		@media(max-width:45rem) {
-			.table .cell-title {
-				min-width: 0
+		@media (max-width: 78rem) {
+			.masthead {
+				gap: .5rem 1.5rem;
 			}
 
-			.table .num {
-				padding-inline: .3rem
+			.brand {
+				gap: .65rem;
+				margin-right: 0;
 			}
 
-			.table th.num+th.num,
-			.table td.num+td.num {
-				padding-inline-start: .7rem
+			.journal-nav {
+				gap: 1.45rem;
+			}
+		}
+
+		@media (max-width: 60rem) {
+			.journal-body {
+				grid-template-columns: minmax(0, 1fr) 16rem;
+				gap: 1.25rem;
 			}
 
-			.journal-list .cell-title {
-				width: auto
+			.fold-receipt {
+				padding-inline-start: 1rem;
+			}
+
+			.journal-metrics {
+				grid-template-columns: 1fr 1fr;
+				gap: 1.25rem;
+			}
+		}
+
+		@media (max-width: 48rem) {
+			.masthead {
+				align-items: flex-start;
+				flex-direction: column;
+				padding: .4rem var(--gutter) .8rem;
+				gap: .45rem;
+			}
+
+			.brand {
+				font-size: 1.375rem;
+			}
+
+			/* The embedding CPA toolbar occupies the upper right down to about 116px. */
+			.masthead .brand {
+				margin-bottom: 5rem;
+			}
+
+			.journal-nav {
+				gap: 1.35rem;
+			}
+
+			.journal-nav a {
+				padding: .35rem 0;
+				font-size: 1.0625rem;
+			}
+
+			.masthead .controls {
+				margin-inline-start: 0;
+			}
+
+			main {
+				padding-block-start: 1.65rem;
+			}
+
+			.journal {
+				font-size: 1.0625rem;
+			}
+
+			.journal-title {
+				font-size: 2.125rem;
+				margin-bottom: .9rem;
+			}
+
+			.journal-metrics,
+			.journal-body {
+				grid-template-columns: minmax(0, 1fr);
+				gap: .9rem;
+			}
+
+			.journal-body {
+				margin-top: .5rem;
+			}
+
+			.journal-metrics .provider-cache {
+				padding-block-start: .75rem;
+				border-top: 1px solid var(--rule);
+			}
+
+			.saved-value {
+				font-size: 3.25rem;
+				line-height: 1.15;
+			}
+
+			.journal .cache-readings {
+				display: grid;
+				grid-template-columns: repeat(3, minmax(0, 1fr));
+				gap: .5rem;
+			}
+
+			.savings-unit {
+				font-size: .95rem;
+			}
+
+			.savings-counts {
+				margin-top: .5rem;
+				font-size: .95rem;
+			}
+
+			.journal-body h2 {
+				margin: .8rem 0;
+				font-size: 1.25rem;
+			}
+
+			.fold-receipt {
+				padding: .5rem 0 0;
+				border-inline-start: 0;
+				border-block-start: 1px solid var(--rule-strong);
+			}
+
+			.recent-table {
+				font-size: .9375rem;
+			}
+
+			.recent-table th,
+			.recent-table td,
+			.recent-table .num {
+				padding: .75rem .4rem;
+			}
+
+			.recent-table th {
+				font-size: .75rem;
+			}
+
+			.recent-table .rowlink {
+				display: -webkit-box;
+				-webkit-box-orient: vertical;
+				-webkit-line-clamp: 4;
+				white-space: normal;
+				overflow-wrap: anywhere;
+			}
+
+			.session-context {
+				font-size: .78rem;
+			}
+
+			.recent-table th:first-child,
+			.recent-table .cell-title {
+				width: 43%;
+			}
+
+			.recent-table th:last-child {
+				width: 24%;
 			}
 		}
 	</style>
@@ -1209,6 +1417,20 @@
 
 			const messages = {
 				en: {
+					'overview.title': 'Context savings',
+					'overview.unit': 'tokens saved (estimated)',
+					'overview.blockUnit': 'Active blocks',
+					'overview.sessionUnit': 'Sessions',
+					'overview.session': 'Session',
+					'overview.outcome': 'Latest outcome',
+					'overview.savingsColumn': 'Savings, tokens',
+					'overview.done': 'Folded',
+					'overview.noFolds': 'No folds',
+					'overview.completed': 'Completed',
+					'overview.kernelEstimate': 'tokens saved, estimated by the kernel',
+					'overview.partial': 'Estimate available for {known} of {total} folds. Total savings are unknown.',
+					'overview.partialUnit': 'tokens saved in counted folds',
+					'overview.unknownSavings': 'No estimate available',
 					'app.tagline': 'Compression ledger for this CPA installation',
 					'lang.group': 'Language',
 					'refresh': 'Refresh',
@@ -1302,6 +1524,20 @@
 					'credit.link': 'acp-kernel on GitHub',
 				},
 				ru: {
+					'overview.title': 'Экономия контекста',
+					'overview.unit': 'токенов сохранено по оценке',
+					'overview.blockUnit': 'Активные блоки',
+					'overview.sessionUnit': 'Сессии',
+					'overview.session': 'Сессия',
+					'overview.outcome': 'Последний результат',
+					'overview.savingsColumn': 'Экономия, токены',
+					'overview.done': 'Свёрнуто',
+					'overview.noFolds': 'Без свёрток',
+					'overview.completed': 'Завершена',
+					'overview.kernelEstimate': 'токенов сохранено по оценке ядра',
+					'overview.partial': 'Оценены свёртки: {known} из {total}. Полная экономия неизвестна.',
+					'overview.partialUnit': 'токенов по учтённым свёрткам',
+					'overview.unknownSavings': 'Нет оценки',
 					'app.tagline': 'Журнал сжатия для этой установки CPA',
 					'lang.group': 'Язык',
 					'refresh': 'Обновить',
@@ -1312,10 +1548,10 @@
 					'overview.sessions': 'Разговоры',
 					'overview.blocks': 'Сжатые блоки',
 					'overview.reported': 'Нет данных',
-					'overview.recent': 'Последние разговоры',
-					'overview.all': 'Все разговоры',
+					'overview.recent': 'Последние сессии',
+					'overview.all': 'Все сессии',
 					'overview.empty': 'Пока ни один разговор не сжат. Первый сохранённый блок появится здесь.',
-					'sessions.heading': 'Разговоры',
+					'sessions.heading': 'Сессии',
 					'sessions.search': 'Поиск по названию или ID',
 					'sessions.searchButton': 'Найти',
 					'sessions.clear': 'Сбросить поиск',
@@ -1325,7 +1561,7 @@
 					'sessions.page': 'Страница {page} из {pages}',
 					'sessions.prev': 'Назад',
 					'sessions.next': 'Вперёд',
-					'table.session': 'Разговор',
+					'table.session': 'Сессия',
 					'table.model': 'Модель',
 					'table.protocol': 'Протокол',
 					'table.updated': 'Обновлён',
@@ -1395,6 +1631,20 @@
 					'credit.link': 'acp-kernel на GitHub',
 				},
 				zh: {
+					'overview.title': '上下文节省量',
+					'overview.unit': '个 token（估算）',
+					'overview.blockUnit': '活跃压缩块',
+					'overview.sessionUnit': '会话',
+					'overview.session': '会话',
+					'overview.outcome': '最近结果',
+					'overview.savingsColumn': '节省的 token',
+					'overview.done': '已压缩',
+					'overview.noFolds': '尚未压缩',
+					'overview.completed': '已完成',
+					'overview.kernelEstimate': '个 token（内核估算）',
+					'overview.partial': '{total} 次压缩中有 {known} 次可估算。总节省量未知。',
+					'overview.partialUnit': '个 token（仅计可估算的压缩）',
+					'overview.unknownSavings': '暂无估算',
 					'app.tagline': '此 CPA 安装的压缩记录',
 					'lang.group': '语言',
 					'refresh': '刷新',
@@ -1578,12 +1828,16 @@
 				return formatNumber(Math.round(number));
 			}
 
-			function formatDate(value) {
+			function formatSavings(value, fallback = t('overview.reported')) {
+				return Number.isFinite(value) ? formatNumber(Math.round(value)) : fallback;
+			}
+
+			function formatDate(value, timeOnly = false) {
 				if (typeof value !== 'string' || !value) return '';
 				const date = new Date(value);
 				if (Number.isNaN(date.getTime())) return '';
 				try {
-					return new Intl.DateTimeFormat(locale(), {dateStyle: 'medium', timeStyle: 'short'}).format(date);
+					return new Intl.DateTimeFormat(locale(), timeOnly ? {timeStyle: 'short'} : {dateStyle: 'medium', timeStyle: 'short'}).format(date);
 				} catch {
 					return '';
 				}
@@ -1723,8 +1977,8 @@
 						lockButton,
 						h('span', {class: 'tip', id: 'lock-help', role: 'tooltip', text: t('lock.help')})) : null);
 				return h('header', {class: 'masthead'},
-					h('div', {class: 'brand'}, h('h1', {text: 'Billion Context'}), h('span', {class: 'tagline', text: t('app.tagline')})),
-					controls);
+					h('div', {class: 'brand'}, h('span', {'aria-hidden': 'true', class: 'brand-mark', text: '∞'}), 'Billion Context'),
+					key ? journalNav() : null, controls);
 			}
 
 			function colophon() {
@@ -1737,7 +1991,7 @@
 			}
 
 			function mainView() {
-				return h('main', {}, key ? journalNav() : null, noticeView(), viewBody());
+				return h('main', {}, viewBody(), noticeView());
 			}
 
 			function noticeView() {
@@ -1867,25 +2121,48 @@
 			}
 
 			function latestFoldView(fold) {
-				const c = ledgerCopy(); const body = [];
+				const c = ledgerCopy();
+				const body = [];
 				if (fold?.session && safeID.test(fold.session.id) && fold.block) {
-					body.push(h('p', {class: 'latest-state', text: c.saved + ' · ' + c.block + ' ' + text(fold.block.id)}), h('strong', {class: 'latest-value', text: formatMetric(fold.block.tokensSaved)}), h('p', {class: 'muted', text: t('overview.saved')}));
-					if (Array.isArray(fold.events)) body.push(h('ol', {class: 'latest-events'}, fold.events.map(e => h('li', {}, h('time', {datetime: e.at, text: formatDate(e.at)}), h('span', {text: eventLabel(e.kind)})))));
-					body.push(h('a', {class: 'link', href: '#/sessions/' + fold.session.id, text: c.inspect}));
+					body.push(h('p', {}, h('span', {class: 'latest-state', text: t('overview.completed')})),
+						h('strong', {class: 'latest-value', text: formatSavings(fold.block.tokensSaved)}),
+						h('p', {text: t('overview.kernelEstimate')}));
+					if (Array.isArray(fold.events) && fold.events.length) body.push(h('ol', {class: 'latest-events'}, fold.events.map(e => h('li', {},
+						h('time', {datetime: e.at, title: formatDate(e.at), text: formatDate(e.at, true)}), h('span', {text: eventLabel(e.kind)})))));
+					body.push(h('a', {class: 'link', href: '#/sessions/' + fold.session.id, text: c.inspect + ' · ' + text(fold.block.id)}));
 				} else body.push(h('p', {class: 'muted', text: c.empty}));
 				return h('aside', {class: 'fold-receipt'}, h('h2', {text: c.last}), body);
 			}
 
+			function recentTable(rows) {
+				return h('table', {class: 'table recent-table'}, h('caption', {class: 'sr-only', text: t('overview.recent')}),
+					h('thead', {}, h('tr', {}, h('th', {scope: 'col', text: t('overview.session')}), h('th', {scope: 'col', text: t('overview.outcome')}), h('th', {scope: 'col', class: 'num', text: t('overview.savingsColumn')}))),
+					h('tbody', {}, rows.map(row => {
+						const title = text(row.title).trim() || t('session.untitled');
+						const name = safeID.test(row.id) ? h('a', {class: 'rowlink', href: '#/sessions/' + encodeURIComponent(row.id), title, text: title}) : h('span', {class: 'rowlink', title, text: title});
+						const protocol = ({claude: 'Claude', anthropic: 'Claude', openai: 'Chat', 'openai-response': 'Responses', responses: 'Responses'})[row.protocol] || text(row.protocol) || text(row.model);
+						const outcome = row.lastEvent === 'compressed' ? t('overview.done') : row.lastEvent ? eventLabel(row.lastEvent) : row.blocks === 0 ? t('overview.noFolds') : t('overview.reported');
+						return h('tr', {}, h('td', {class: 'cell-title'}, name, h('small', {class: 'session-context', title: formatDate(row.updatedAt), text: [row.legacy ? t('session.legacy') : '', protocol, formatDate(row.updatedAt, true)].filter(Boolean).join(' · ')})),
+							h('td', {class: 'outcome', text: outcome}), h('td', {class: 'num', text: formatSavings(row.tokensSaved, '—')}));
+					})));
+			}
+
 			function overviewView(data) {
-				const c = ledgerCopy(); const recent = Array.isArray(data.recent) ? data.recent.filter(item => item && typeof item === 'object') : [];
+				const recent = Array.isArray(data.recent) ? data.recent.filter(item => item && typeof item === 'object').slice(0, 4) : [];
+				const total = Number.isFinite(data.tokensSaved) ? data.tokensSaved : null;
+				const coverage = data.savingsCoverage;
+				const partial = total === null && finite(coverage?.estimatedBlocks) > 0 && coverage.estimatedBlocks < coverage.totalBlocks && Number.isFinite(coverage.knownTokens);
+				const saved = partial ? coverage.knownTokens : total;
 				return h('div', {class: 'journal'},
-					h('h2', {class: 'journal-title', id: 'view-heading', tabindex: '-1', text: c.journal}),
-					h('div', {class: 'journal-metrics'}, h('section', {class: 'journal-savings'},
-						h('h3', {text: t('overview.saved')}), h('strong', {class: 'saved-value', text: formatMetric(data.tokensSaved)}),
-						h('p', {class: 'muted', text: c.sessions + ': ' + formatMetric(data.sessions) + ' · ' + t('overview.blocks') + ': ' + formatMetric(data.blocks)})), providerCacheView(data)),
+					h('h1', {class: 'journal-title', id: 'view-heading', tabindex: '-1', text: t('overview.title')}),
+					h('div', {class: 'journal-metrics'}, h('section', {class: 'journal-savings', 'aria-label': t('overview.saved')},
+						h('div', {class: 'savings-line'}, h('strong', {id: 'saved-estimate', 'aria-describedby': partial ? 'savings-coverage' : null, class: saved === null ? 'saved-value unavailable' : 'saved-value', text: formatSavings(saved, t('overview.unknownSavings'))}), saved !== null ? h('span', {class: 'savings-unit', text: t(partial ? 'overview.partialUnit' : 'overview.unit')}) : null),
+						h('p', {class: 'savings-counts'}, t('overview.blockUnit') + ': ' + formatMetric(data.blocks), h('span', {'aria-hidden': 'true', text: '·'}), t('overview.sessionUnit') + ': ' + formatMetric(data.sessions)),
+						partial ? h('p', {id: 'savings-coverage', class: 'savings-coverage', text: t('overview.partial', {known: formatNumber(coverage.estimatedBlocks), total: formatNumber(coverage.totalBlocks)})}) : null), providerCacheView(data)),
 					h('div', {class: 'journal-body'}, h('section', {class: 'journal-list', 'aria-labelledby': 'recent-heading'},
-						h('div', {class: 'section-head'}, h('h2', {id: 'recent-heading', text: t('overview.recent')}), h('a', {class: 'link', id: 'all-sessions', href: '#/sessions', text: t('overview.all')})),
-						recent.length ? sessionTable(recent, t('overview.recent')) : h('p', {class: 'empty', text: t('overview.empty')})), latestFoldView(data.latestFold)));
+						h('h2', {id: 'recent-heading', text: t('overview.recent')}),
+						recent.length ? recentTable(recent) : h('p', {class: 'empty', text: t('overview.empty')}),
+						h('a', {class: 'link', id: 'all-sessions', href: '#/sessions', text: t('overview.all')})), latestFoldView(data.latestFold)));
 			}
 
 			function sessionsView(view, data) {
@@ -1943,7 +2220,7 @@
 				const facts = h('dl', {class: 'detail-facts'},
 					h('div', {class: 'lead'},
 						h('dt', {text: t('overview.saved')}),
-						h('dd', {text: formatMetric(session.tokensSaved, t('detail.unknown'))})),
+						h('dd', {text: formatSavings(session.tokensSaved, t('detail.unknown'))})),
 					h('div', {},
 						h('dt', {text: t('detail.id')}),
 						h('dd', {}, h('code', {text: text(session.id)}))),
@@ -1961,7 +2238,7 @@
 						h('tbody', {}, blocks.map((block, index) => h('tr', {},
 							h('td', {text: text(block.id) || '#' + (index + 1)}),
 							h('td', {class: 'summary', text: text(block.summary)}),
-							h('td', {class: 'num', text: formatMetric(block.tokensSaved)})))))
+							h('td', {class: 'num', text: formatSavings(block.tokensSaved)})))))
 					: h('p', {class: 'empty', text: t('detail.noBlocks')});
 
 				const eventsList = events.length
@@ -2028,7 +2305,7 @@
 					h('td', {class: 'col-proto', text: text(session.protocol)}),
 					h('td', {class: 'col-updated'}, updated ? h('time', {datetime: session.updatedAt, text: updated}) : null),
 					h('td', {class: 'num', text: formatMetric(session.blocks)}),
-					h('td', {class: 'num', text: formatMetric(session.tokensSaved)}));
+					h('td', {class: 'num', text: formatSavings(session.tokensSaved)}));
 			}
 
 			function settingsView() {

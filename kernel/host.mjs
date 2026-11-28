@@ -1,7 +1,7 @@
 import { markFold, observeCache } from './cache.mjs';
 import { createCore, createInitialState, defaultConfig, defaultCountTokens, coveredMessageIds, parseCompressArgs, COMPRESS_TOOL, COMPRESS_TOOL_OPENAI, COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL, ACP_STATUS_TOOL_OPENAI, ACP_STATUS_TOOL_RESPONSES } from 'acp-kernel';
 import { openaiToCore, coreToOpenai, responsesToCore, patchResponsesInput, anthropicToCore, coreToAnthropic } from 'acp-kernel/wire';
-import { createStore } from './store.mjs';
+import { createStore, updateSavings } from './store.mjs';
 
 const core = createCore();
 const config = defaultConfig(200000);
@@ -137,10 +137,7 @@ export function createHost(directory) {
 		// Kernel 0.0.101 clones compression state without the preceding replay identity.
 		folded.state.lastPassIds ??= record.state.lastPassIds;
 		record.state = folded.state;
-		const savedPerBlock = b => Math.max(0, b.compressedTokens - defaultCountTokens(b.summary));
-		record.blockList = folded.state.blocks.filter(b => b.active).map(b => ({ id: b.blockId, summary: b.summary, tokensSaved: savedPerBlock(b) }));
-		record.blocks = record.blockList.length;
-		record.tokensSaved = record.blockList.reduce((n, b) => n + b.tokensSaved, 0);
+		updateSavings(record);
 		record.updatedAt = now;
 		const feedback = `Compressed ${ranges.map(r => r.startRef + '–' + r.endRef).join(', ')} into ${folded.result.blocksCreated} block(s).`;
 		record.events = [...record.events.slice(-63), { kind: 'compressed', message: feedback, at: now }];

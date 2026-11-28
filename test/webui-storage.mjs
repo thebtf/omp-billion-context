@@ -60,3 +60,17 @@ failNext = true; settingsTab.toggle('markers', true); await tick(); assert(!sett
 settingsTab.go('#/sessions'); await tick(); settingsTab.go('#/sessions/%2F'); await tick(); const heading = settingsTab.item('view-heading').textContent;
 finishList(response(200, { sessions: [], total: 0 })); await tick(); assert.equal(settingsTab.item('view-heading').textContent, heading); assert.equal(settingsTab.item('session-total'), undefined);
 console.log('Verified settings while a PUT body is pending, confirmed and failed writes, and stale navigation.');
+
+for (const { total, coverage, shown, partial } of [
+	{ total: null, coverage: { knownTokens: 35, estimatedBlocks: 2, totalBlocks: 3 }, shown: '35', partial: true },
+	{ total: null, coverage: { knownTokens: 0, estimatedBlocks: 0, totalBlocks: 3 }, shown: 'No estimate available', partial: false },
+	{ total: 0, coverage: { knownTokens: 0, estimatedBlocks: 3, totalBlocks: 3 }, shown: '0', partial: false },
+	{ total: -7, coverage: { knownTokens: -7, estimatedBlocks: 3, totalBlocks: 3 }, shown: '-7', partial: false },
+]) {
+	const screen = tab(async () => response(200, { ...overview, blocks: 3, tokensSaved: total, savingsCoverage: coverage }), new Map([[keyName, fixtureKey]]));
+	await tick();
+	assert.equal(screen.item('saved-estimate').textContent, shown);
+	const note = screen.item('savings-coverage');
+	if (partial) assert.match(note.textContent, /2 of 3 folds.*unknown/);
+	else assert.equal(note, undefined);
+}

@@ -11,22 +11,13 @@ const text = value => typeof value === 'string' ? value : '';
 const blockId = block => text(block?.blockId ?? block?.id);
 const keyOf = block => { const id = blockId(block); return id ? 'id:' + id : null; };
 
-// A fold records the size of everything it absorbed but never the saving it produced, so the saving of one fold is
-// the kernel's own formula applied to it: absorbed minus the summary that replaced it. The result is signed because a
-// summary larger than what it replaced is a real loss, and a fold whose absorbed size or summary is absent from the
-// record has no honest answer at all and stays unknown rather than counting as zero.
 export function blockSavings(block) {
 	if (typeof block?.summary !== 'string') return null;
 	const absorbed = number(block.compressedTokens);
 	return absorbed === null ? null : absorbed - defaultCountTokens(block.summary);
 }
 
-// A parent's absorbed size counts an absorbed fold only as that fold's summary, so the savings of a lineage are its
-// folds' savings added together. Adding them is not double counting: the child contributes what it replaced with a
-// summary and the parent contributes everything else it absorbed, so together they equal the content neither shows.
-// The walk starts at the active folds and follows directBlockIds, because an absorbed fold is usually left inactive.
-// A reference the record no longer carries is counted as a fold of unknown saving, so the denominator never claims a
-// coverage the record does not support.
+// Parent inputs include absorbed summaries, not their original tokens. Add each reachable fold's delta once.
 export function foldSavings(blocks) {
 	const list = Array.isArray(blocks) ? blocks : [];
 	const byKey = new Map();
@@ -59,11 +50,13 @@ export function foldSavings(blocks) {
 
 const date = value => value != null && value !== '' && Number.isFinite(new Date(value).valueOf()) ? new Date(value).toISOString() : null;
 
-// A stored native total is summed from the same lineage as an archived one, so its coverage is too: the denominator is
-// the folds the record holds, never the active ones alone, which would understate a fold that absorbed another.
-export function nativeCoverage(blocks, tokensSaved) {
-	const coverage = foldSavings(blocks).coverage;
-	return { knownTokens: number(tokensSaved) ?? coverage.knownTokens, estimatedBlocks: coverage.totalBlocks, totalBlocks: coverage.totalBlocks };
+export function updateSavings(record) {
+	const blocks = record.state.blocks;
+	const { coverage, complete } = foldSavings(blocks);
+	record.tokensSaved = complete ? coverage.knownTokens : null;
+	record.savingsCoverage = coverage;
+	record.blockList = blocks.filter(b => b && b.active !== false).map(b => ({ id: blockId(b), summary: text(b.summary), tokensSaved: blockSavings(b) }));
+	record.blocks = record.blockList.length;
 }
 
 async function directory(path, create) {
@@ -97,27 +90,23 @@ async function save(path, data) {
 }
 
 function row(record) {
-	return { id: record.id, title: text(record.title).slice(0, 400), model: text(record.model).slice(0, 256), protocol: text(record.protocol).slice(0, 64), updatedAt: date(record.updatedAt), lastFoldAt: record.lastFoldAt ?? null, lastEvent: record.events?.at(-1)?.kind ?? null, blocks: number(record.blocks), tokensSaved: number(record.tokensSaved) };
+	return { id: record.id, title: text(record.title).slice(0, 400), model: text(record.model).slice(0, 256), protocol: text(record.protocol).slice(0, 64), updatedAt: date(record.updatedAt), lastFoldAt: record.lastFoldAt ?? null, lastEvent: record.events?.at(-1)?.kind ?? null, blocks: number(record.blocks), tokensSaved: Number.isFinite(record.tokensSaved) ? record.tokensSaved : null, savingsCoverage: record.savingsCoverage };
 }
 
 function legacyView(source) {
 	const record = source?.payload ?? source;
 	if (!record || typeof record.id !== 'string' || !Array.isArray(record.state?.blocks)) return null;
 	const meta = record.meta ?? {};
-	const active = record.state.blocks.filter(block => block && block.active !== false);
-	const blocks = active.map(block => ({ id: blockId(block), summary: text(block.summary), tokensSaved: blockSavings(block) }));
-	const savings = foldSavings(record.state.blocks);
-	// The build that wrote this archive stored a zero aggregate even when it had folded, so that figure is only usable
-	// when the record holds no fold to recompute from. A genuine zero therefore survives: no fold, nothing saved.
-	const recorded = savings.coverage.totalBlocks ? null : number(record.stats?.tokensSaved) ?? number(source?.stats?.tokensSaved) ?? 0;
-	const tokensSaved = savings.complete ? (savings.coverage.totalBlocks ? savings.coverage.knownTokens : recorded) : null;
+	const projected = { state: record.state };
+	updateSavings(projected);
+	// With no fold records, retain any aggregate the archive actually reported.
+	if (!projected.savingsCoverage.totalBlocks) {
+		projected.tokensSaved = number(record.stats?.tokensSaved) ?? number(source?.stats?.tokensSaved) ?? 0;
+		projected.savingsCoverage.knownTokens = projected.tokensSaved;
+	}
 	const id = 'legacy-' + createHash('sha256').update(record.id).digest('hex');
-	const session = row({ id, title: meta.hostTitle || record.metadata?.title || meta.title || record.messages?.find(m => m?.role === 'user')?.text, model: meta.model, protocol: meta.protocol ?? record.protocol, updatedAt: record.savedAt ?? source.savedAt, blocks: active.length });
-	// Set past the row guard: a lineage can genuinely lose tokens, and that loss is the honest figure to show.
-	session.tokensSaved = tokensSaved;
-	// Always attached so a total over mixed sessions counts fold operations throughout, not active folds for some.
-	session.savingsCoverage = savings.coverage;
-	return { session: { ...session, legacy: true }, blocks, events: [] };
+	const session = row({ ...projected, id, title: meta.hostTitle || record.metadata?.title || meta.title || record.messages?.find(m => m?.role === 'user')?.text, model: meta.model, protocol: meta.protocol ?? record.protocol, updatedAt: record.savedAt ?? source.savedAt });
+	return { session: { ...session, legacy: true }, blocks: projected.blockList, events: [] };
 }
 
 export function createStore(root) {
@@ -156,8 +145,14 @@ export function createStore(root) {
 			if (!entry.isFile() || entry.name !== id + '.session' || !keyPattern.test(id)) continue;
 			const meta = JSON.parse(await readFile(join(dir, entry.name), true));
 			if (meta.id !== id) throw new Error('Session identity mismatch');
-			const { cacheStats, ...summary } = meta;
 			if (rows.has(id)) continue;
+			let { cacheStats, ...summary } = meta;
+			if (!summary.savingsCoverage && summary.blocks > 0) {
+				const record = await get(id);
+				if (!record || rows.has(id)) continue;
+				summary = row(record);
+				cacheStats = record.cacheStats;
+			}
 			rows.set(id, summary);
 			if (cacheStats) caches.set(id, cacheStats);
 		}
@@ -171,14 +166,14 @@ export function createStore(root) {
 		try { data = await readFile(join(dir, id + '.session')); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 		const record = JSON.parse(data.slice(data.indexOf('\n') + 1));
 		if (record.id !== id) throw new Error('Session identity mismatch');
+		if (!record.savingsCoverage && Array.isArray(record.state?.blocks)) updateSavings(record);
 		return record;
 	}
 	async function put(record) {
 		if (!keyPattern.test(record.id)) throw new Error('Invalid session ID');
 		await ready();
+		if (!record.savingsCoverage) updateSavings(record);
 		const meta = row(record);
-		// Archival and native sessions are counted with one denominator, so a mixed overview adds up.
-		meta.savingsCoverage = nativeCoverage(record.state?.blocks, meta.tokensSaved);
 		await save(join(dir, record.id + '.session'), JSON.stringify({ ...meta, cacheStats: record.cacheStats }) + '\n' + JSON.stringify(record));
 		rows.set(record.id, meta);
 		if (record.cacheStats) caches.set(record.id, record.cacheStats);
@@ -234,7 +229,7 @@ export function createStore(root) {
 				continue;
 			}
 			const blocks = item.blocks ?? 0;
-			const saved = number(item.tokensSaved);
+			const saved = Number.isFinite(item.tokensSaved) ? item.tokensSaved : null;
 			coverage.totalBlocks += blocks;
 			if (saved === null) continue;
 			coverage.knownTokens += saved;

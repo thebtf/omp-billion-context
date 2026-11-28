@@ -155,3 +155,16 @@ test('stored Responses preserves a repeated user message on a branched replay an
 	for (let i = 0; i < 2; i++) { const projected = await call(branch, 'prepare'); assert.deepEqual(projected.body.input, branch); assert.equal(projected.untrackedReplay, true); }
 	const resumed = await call([...history, { role: 'user', content: 'Continue the original history.' }], 'prepare'); assert(JSON.stringify(resumed.body.input).includes(summary)); assert(!JSON.stringify(resumed.body.input).includes(history[4].content));
 });
+
+test('a native 0.3.0 header is corrected without rewriting it on a dashboard read', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-old-header-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const storage = join(dir, 'kernel-v1'); await mkdir(storage);
+	const parent = active('b2', 32, 'abcd'.repeat(50), { directBlockIds: ['b1'] });
+	const child = active('b1', 84, 'abcd'.repeat(10), { active: false });
+	const header = { id: session, title: 'Native nested', model: 'test', protocol: 'openai', blocks: 1, tokensSaved: 0 };
+	const snapshot = JSON.stringify(header) + '\n' + JSON.stringify({ ...header, state: { blocks: [child, parent] }, events: [], blockList: [] });
+	const path = join(storage, session + '.session'); await writeFile(path, snapshot);
+	const host = createHost(dir); const overview = await host({ op: 'dashboard', target: '/__bili/overview' });
+	assert.equal(overview.tokensSaved, 56); const detail = await host({ op: 'dashboard', target: '/__bili/sessions/' + session + '/detail' });
+	assert.equal(detail.session.tokensSaved, 56); assert.equal(detail.blocks[0].tokensSaved, -18); assert.equal(await readFile(path, 'utf8'), snapshot);
+});

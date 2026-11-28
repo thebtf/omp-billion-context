@@ -25,7 +25,7 @@ When upgrading from a release without `plugin.quiesce`, including 0.2.2, restart
 
 ## Compression dashboard
 
-Open **Billion Context** in CPA Management Center and enter the CPA **management** key. A model API key does not grant dashboard access. Overview shows compression totals. Sessions lists conversations and lets you inspect their saved blocks. Token savings are estimates, not provider billing measurements.
+Open **Billion Context** in CPA Management Center and enter the CPA **management** key. A model API key does not grant dashboard access. Overview shows compression totals. Sessions lists conversations and lets you inspect their saved blocks. Token savings are estimates, not provider billing measurements. For archived state the dashboard reconstructs the difference between the recorded fold input and the estimated tokens in its summary. A fold reached through several active blocks is counted only once per session. Incomplete accounting is labeled separately rather than displayed as a measured zero.
 
 - **Provider cache:** inspect reported cache reads and writes, coverage, and the before/after-fold comparison without exposing a cache key. The percentage is the token-weighted share of matched input, not a fraction of requests. A missing provider counter is unknown, not a cache miss. An unchanged prefix or cache key alone cannot prove a cache hit.
 - **Chat notifications:** change the server's visibility setting in the dashboard. Disabling notifications hides compression markers from the chat without disabling folds or session storage. The setting is shared by clients of this installation and survives a restart.
