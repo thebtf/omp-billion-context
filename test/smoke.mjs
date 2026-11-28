@@ -518,6 +518,13 @@ try {
 		role: index % 2 ? 'assistant' : 'user',
 		content: `Turn ${index}: ${(index < 4 ? `${foldMarker}${index} ` : 'Recent synthetic context ').repeat(150)}`,
 	}));
+	const setHandoffHistory = handoffHistory => bridge(bridgeTarget('/__bili/settings'), {
+		method: 'PUT', headers: { ...managementHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ handoffHistory }),
+	});
+	assert.equal((await (await readWebUI('/__bili/settings')).json()).handoffHistory, false);
+	const enabledHandoff = await setHandoffHistory(true);
+	assert.equal(enabledHandoff.status, 200);
+	assert.equal((await enabledHandoff.json()).visibilityMarkers, false);
 	const beforeFold = requests.length;
 	const folded = await call('chat/completions', { model, stream: true, messages: history, prompt_cache_key: 'existing-cache-key' }, { 'x-acp-session': 'smoke-compress' });
 	const foldedText = await folded.text();
@@ -777,6 +784,23 @@ try {
 		}
 	});
 	await writeFile(archive, legacyBody);
+	const pastQuestion = 'Archived visible question about a Friday deployment';
+	const pastAnswer = 'Archived confirmed reply: deploy after lunch';
+	const legacyChat = JSON.stringify({
+		version: 1, id: 'fixture-archive-chat', meta: { hostTitle: 'Stored Friday conversation' },
+		stats: { requests: 3 }, state: { blocks: [] }, messagesFolded: true,
+		messages: [{ id: 'm1', role: 'user', contentType: 'text', text: pastQuestion }],
+		metadata: {
+			handoffResponse: {
+				request: 3, messages: [
+					{ id: 'm2', role: 'assistant', contentType: 'reasoning', text: hiddenReasoning },
+					{ id: 'm3', role: 'assistant', contentType: 'text', text: pastAnswer },
+				]
+			}
+		},
+	});
+	const legacyChatPath = join(archiveDir, 'fixture-archive-chat.json');
+	await writeFile(legacyChatPath, legacyChat);
 	const restarted = start(cpaPath, ['-config', cpaConfig, '-local-model', '-password', localPassword], {});
 	await startHeartbeat(restarted, cpaUrl);
 	const restartedListing = await ready(`${cpaUrl}/v0/management/plugins`, restarted, managementHeaders);
@@ -786,6 +810,39 @@ try {
 	assert.equal(imported.tokensSaved, savingsBeforeImport + 1014, 'Archive must contribute 1024 input tokens minus 10 summary tokens despite the stale session zero');
 	assert.equal(await readFile(archive, 'utf8'), legacyBody, 'Import is read-only');
 	console.log('CPA Overview includes the archive’s estimated saving of 1014 tokens instead of its stale zero');
+	const handoffRoute = `/__bili/sessions/${foldedSessionId}/handoff`;
+	const callsBeforeHandoff = requests.length;
+	for (const headers of [{}, { authorization: `Bearer ${clientKey}` }]) {
+		const denied = await bridge(bridgeTarget(handoffRoute), { headers });
+		assert.equal(denied.status, 401); await denied.text();
+	}
+	const exported = await readWebUI(handoffRoute);
+	assert.equal(exported.status, 200);
+	assert.match(exported.headers.get('cache-control') ?? '', /no-store/);
+	const document = await exported.json();
+	assert.equal(document.kind, 'conversation');
+	assert.equal(document.pending, false);
+	assert(document.markdown.includes(foldSummary));
+	assert(document.markdown.includes('Next turn after folding'));
+	assert(document.markdown.lastIndexOf('smoke-ok') > document.markdown.lastIndexOf('Next turn after folding'));
+	assert(!document.markdown.includes(`${foldMarker}1 `.repeat(10)));
+	const archiveRows = (await savedSessions()).filter(item => item.legacy);
+	const pastRow = archiveRows.find(item => item.title === 'Stored Friday conversation');
+	const past = await (await readWebUI(`/__bili/sessions/${pastRow.id}/handoff`)).json();
+	assert.equal(past.kind, 'conversation');
+	assert(past.markdown.includes(pastQuestion) && past.markdown.includes(pastAnswer));
+	assert(!past.markdown.includes(hiddenReasoning));
+	assert.equal(await readFile(legacyChatPath, 'utf8'), legacyChat);
+	const oldRow = archiveRows.find(item => item.id !== pastRow.id);
+	const archived = await (await readWebUI(`/__bili/sessions/${oldRow.id}/handoff`)).json();
+	assert.equal(archived.kind, 'summaries'); assert(archived.markdown.includes('abcd'.repeat(10)));
+	assert.equal(await readFile(archive, 'utf8'), legacyBody);
+	assert.equal(requests.length, callsBeforeHandoff, 'Preparing handoffs must not call the provider');
+	const continued = await call('chat/completions', { model, messages: [{ role: 'user', content: document.markdown }] }, { 'x-acp-session': 'fresh-handoff-chat' });
+	assert.equal(continued.status, 200, await continued.text());
+	assert(requests.at(-1).body.messages.some(m => m.role === 'user' && typeof m.content === 'string' && m.content.includes(foldSummary) && m.content.includes('Next turn after folding')));
+	assert.equal((await setHandoffHistory(false)).status, 200);
+	console.log('A fresh CPA chat received the restored handoff; archive export is read-only and neither export called the model');
 	await assertStoredFold();
 	await assert.rejects(stat(join(platformDir, 'omp-billion-context')), { code: 'ENOENT' });
 	assert.equal(await savedMarkers(), false);

@@ -90,20 +90,22 @@ func (p *plugin) handleManagement(raw []byte) managementResponse {
 		return p.readWebUI(target)
 	}
 	if req.Method != http.MethodPut || target.Path != biliWebUIRoot+"settings" {
-		return managementError(http.StatusMethodNotAllowed, "Only chat notifications can be changed here")
+		return managementError(http.StatusMethodNotAllowed, "Only dashboard settings can be changed here")
 	}
+	const expected = "Expected one boolean: visibilityMarkers or handoffHistory"
 	if len(req.Body) > 256 || !json.Valid(req.Body) {
-		return managementError(http.StatusBadRequest, "Expected one boolean: visibilityMarkers")
+		return managementError(http.StatusBadRequest, expected)
 	}
 	settings := json.NewDecoder(bytes.NewReader(req.Body))
 	opening, _ := settings.Token()
 	key, _ := settings.Token()
 	value, _ := settings.Token()
-	visible, boolean := value.(bool)
-	if opening != json.Delim('{') || key != "visibilityMarkers" || !boolean || settings.More() {
-		return managementError(http.StatusBadRequest, "Expected one boolean: visibilityMarkers")
+	name, _ := key.(string)
+	enabled, boolean := value.(bool)
+	if opening != json.Delim('{') || (name != "visibilityMarkers" && name != "handoffHistory") || !boolean || settings.More() {
+		return managementError(http.StatusBadRequest, expected)
 	}
-	return p.dashboardOperation("configure", map[string]any{"visibilityMarkers": visible}, nil)
+	return p.dashboardOperation("configure", map[string]any{name: enabled}, nil)
 }
 
 var webUIName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$`)
@@ -137,7 +139,7 @@ func webUITarget(query url.Values) (*url.URL, bool) {
 		return target, true
 	default:
 		parts := strings.Split(name, "/")
-		return target, len(parts) == 3 && parts[0] == "sessions" && webUIName.MatchString(parts[1]) && parts[2] == "detail" && target.RawQuery == ""
+		return target, len(parts) == 3 && parts[0] == "sessions" && webUIName.MatchString(parts[1]) && (parts[2] == "detail" || parts[2] == "handoff") && target.RawQuery == ""
 	}
 }
 

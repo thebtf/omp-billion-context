@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdir, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { defaultCountTokens } from 'acp-kernel';
 import { createHost } from '../kernel/host.mjs';
@@ -176,4 +176,338 @@ test('an archive with only a recorded loss retains its sign across the overview 
 	const api = createHost(dir); const data = await api({ op: 'dashboard', target: '/__bili/overview' });
 	assert.equal(data.tokensSaved, -18); assert.equal(data.recent[0].tokensSaved, -18);
 	assert.equal((await api({ op: 'dashboard', target: '/__bili/sessions/' + data.recent[0].id + '/detail' })).session.tokensSaved, -18);
+});
+
+// The handoff document is the only place conversation text may be exported, so
+// every check below reads it through the same dashboard target the plugin's GET
+// route uses and never through a second, narrower shape.
+const chat = '3'.repeat(64);
+const smallTalk = last => ({
+	model: 'test', prompt_cache_key: 'explicit', messages: [
+		{ role: 'system', content: 'Installation instructions that must not be exported' },
+		{ role: 'user', content: 'Earlier question about the release' },
+		{ role: 'assistant', content: 'Earlier answer about the release' },
+		{ role: 'user', content: last },
+	],
+});
+const handoffOf = (api, id) => api({ op: 'dashboard', target: `/__bili/sessions/${id}/handoff` });
+const warned = (markdown, ...stems) => stems.some(stem => markdown.toLowerCase().includes(stem.toLowerCase()));
+const cut = markdown => warned(markdown, 'truncat', 'cut', 'omitted', 'size limit', 'обрезан', 'обрез', 'сокращ');
+const unconfirmed = markdown => warned(markdown, 'not confirmed', 'unconfirmed', 'not recorded', 'older exchange', 'earlier point', 'не подтверждён', 'не подтвержден');
+// A document that shows an exchange without claiming it is the settled end of
+// the current turn is acceptable; one that does claim it is not.
+const settled = document => document.pending === false && !unconfirmed(document.markdown);
+
+test('a handoff document has one shape and an unknown session has none', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-handoff-empty-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir);
+	assert.equal(await handoffOf(api, chat), null, 'A session the store does not know has no document at all');
+	assert.equal(await handoffOf(api, other), null);
+	assert.equal(await handoffOf(api, '../etc'), null);
+	assert.equal(await handoffOf(api, 'not-a-session-id'), null);
+	// A known session that has nothing to hand over answers with the same four fields and no text to copy.
+	await api({ session: chat, format: 'openai', op: 'prepare', body: smallTalk('Nothing is recorded for this one') });
+	const empty = await handoffOf(api, chat);
+	assert.deepEqual(Object.keys(empty).sort(), ['kind', 'markdown', 'pending', 'truncated']);
+	assert.deepEqual(empty, { kind: 'empty', markdown: '', truncated: false, pending: false }, 'An empty document has no copyable body');
+});
+
+test('the history switch records a bounded tail and only the prepare token may confirm a reply', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-handoff-tail-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir); const request = { session: chat, format: 'openai', op: 'prepare' };
+	assert.equal((await api({ op: 'dashboard', target: '/__bili/settings' })).handoffHistory, false, 'Saving replies is off by default');
+	const silent = await api({ ...request, body: smallTalk('Question asked while recording is off') });
+	assert.equal(silent.handoffTurn, undefined, 'A turn whose tail is not saved has no token to confirm');
+	assert.equal((await handoffOf(api, chat)).kind, 'empty');
+	assert.equal((await api({ op: 'configure', handoffHistory: true })).handoffHistory, true);
+	const body = smallTalk('Question that the tail must keep');
+	const first = await api({ ...request, body });
+	assert.equal(typeof first.handoffTurn, 'string'); assert(first.handoffTurn.length >= 16);
+	const repeated = await api({ ...request, body });
+	assert.notEqual(repeated.handoffTurn, first.handoffTurn, 'The token is drawn per prepare, not derived from the conversation');
+	await api({ op: 'handoffReply', session: chat, handoffTurn: first.handoffTurn, text: 'Stale answer bound to the earlier prepare', pending: false, truncated: false });
+	const beforeConfirm = await handoffOf(api, chat);
+	assert(!beforeConfirm.markdown.includes('Stale answer bound to the earlier prepare'), 'Only the token of the current prepare may confirm a reply');
+	await api({ op: 'handoffReply', session: chat, handoffTurn: repeated.handoffTurn, text: 'Confirmed answer to the last question', pending: false, truncated: false });
+	const settledDocument = await handoffOf(api, chat);
+	assert.equal(settledDocument.kind, 'conversation'); assert.equal(settledDocument.truncated, false); assert.equal(settledDocument.pending, false);
+	assert(settledDocument.markdown.includes('Question that the tail must keep'));
+	assert(settledDocument.markdown.includes('Confirmed answer to the last question'));
+	assert(settledDocument.markdown.includes('Earlier question about the release'), 'Saved recent messages travel with the handoff');
+	assert(!settledDocument.markdown.includes('Installation instructions'), 'A system instruction is not a conversation message');
+	await api({ op: 'handoffReply', session: chat, handoffTurn: repeated.handoffTurn, text: 'Second answer on a spent token', pending: false, truncated: false });
+	const afterSpent = await handoffOf(api, chat);
+	assert(afterSpent.markdown.includes('Confirmed answer to the last question'));
+	assert(!afterSpent.markdown.includes('Second answer on a spent token'), 'A token confirms one reply and is then spent');
+	// Reading the document must not become a second writer for the session.
+	const stored = join(dir, 'kernel-v1', chat + '.session');
+	const before = await readFile(stored, 'utf8');
+	await handoffOf(api, chat);
+	assert.equal(await readFile(stored, 'utf8'), before, 'Reading the handoff document writes nothing');
+});
+
+test('a saved tail never stands for a turn it does not end', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-handoff-overlap-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir); const request = { session: chat, format: 'openai', op: 'prepare' };
+	await api({ op: 'configure', handoffHistory: true });
+	const first = await api({ ...request, body: smallTalk('Question A') });
+	await api({ op: 'handoffReply', session: chat, handoffTurn: first.handoffTurn, text: 'Answer to question A', pending: false, truncated: false });
+	const confirmed = await handoffOf(api, chat);
+	assert(settled(confirmed), 'A reply for the last saved turn may be reported as confirmed');
+	// The client sends the same history again, now with a new turn behind it and no answer yet.
+	const second = await api({ ...request, body: smallTalk('Question B asked after A was answered') });
+	assert.notEqual(second.handoffTurn, first.handoffTurn);
+	const branch = await handoffOf(api, chat);
+	assert(!settled(branch), 'Once a newer turn is open, the reply to A is not the settled answer to B');
+	const oldAnswerShown = branch.markdown.split('Answer to question A').length - 1;
+	assert(oldAnswerShown === 0 || unconfirmed(branch.markdown), 'An answer kept in view is labelled as an earlier exchange, never as the current one');
+	assert(branch.markdown.includes('Question B asked after A was answered') || cut(branch.markdown), 'The new question is either present or the document says why it is not');
+	await api({ op: 'handoffReply', session: chat, handoffTurn: first.handoffTurn, text: 'Late answer to A after B started', pending: true, truncated: false });
+	const afterLate = await handoffOf(api, chat);
+	assert(!afterLate.markdown.includes('Late answer to A after B started'), 'A token from the previous prepare cannot answer the open turn');
+	assert(!settled(afterLate), 'A failed or unconfirmed turn B does not license copying A as its answer');
+	await api({ op: 'handoffReply', session: chat, handoffTurn: second.handoffTurn, text: 'Answer to question B', pending: false, truncated: false });
+	const afterB = await handoffOf(api, chat);
+	assert.equal(afterB.pending, false);
+	assert(afterB.markdown.includes('Answer to question B'), 'The open turn confirms through its own token');
+	assert(afterB.markdown.includes('Question B asked after A was answered'));
+});
+
+test('the export keeps the newest turns inside the item and character limits', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-handoff-bounds-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir); const request = { session: chat, format: 'openai', op: 'prepare' };
+	await api({ op: 'configure', handoffHistory: true });
+	const tiny = Array.from({ length: 30 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: i === 0 ? 'Oldest of thirty short turns' : i === 29 ? 'Newest of thirty short turns' : `Short turn ${i}` }));
+	const small = await api({ ...request, body: { model: 'test', messages: tiny, prompt_cache_key: 'explicit' } });
+	await api({ op: 'handoffReply', session: chat, handoffTurn: small.handoffTurn, text: 'Answer inside the item limit', pending: false, truncated: false });
+	const byItem = await handoffOf(api, chat);
+	assert.equal(byItem.truncated, true, 'Thirty short turns exceed the item limit even though their bytes do not');
+	assert(byItem.markdown.includes('Newest of thirty short turns'));
+	assert(!byItem.markdown.includes('Oldest of thirty short turns'));
+	assert(cut(byItem.markdown), 'The document itself says it was cut');
+	const heavy = Array.from({ length: 40 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: (i === 0 ? 'Oldest heavy turn' : i === 39 ? 'Newest heavy turn' : `Heavy turn ${i}`) + ' ' + 'Z'.repeat(3900) }));
+	const big = await api({ ...request, body: { model: 'test', messages: heavy, prompt_cache_key: 'explicit' } });
+	await api({ op: 'handoffReply', session: chat, handoffTurn: big.handoffTurn, text: 'Answer after the heavy tail', pending: false, truncated: false });
+	const byBytes = await handoffOf(api, chat);
+	assert.equal(byBytes.truncated, true);
+	assert(byBytes.markdown.includes('Newest heavy turn'));
+	assert(!byBytes.markdown.includes('Oldest heavy turn'));
+	assert(Buffer.byteLength(byBytes.markdown) < 48 * 1024, 'The saved excerpt is bounded by characters, not by the request size');
+	assert(cut(byBytes.markdown));
+});
+
+test('only visible conversation parts reach the document', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-handoff-visible-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir); await api({ op: 'configure', handoffHistory: true });
+	const noise = {
+		model: 'test', prompt_cache_key: 'explicit', messages: [
+			{ role: 'developer', content: 'Developer instruction that is not conversation' },
+			{ role: 'user', content: 'Visible first question' },
+			{ role: 'assistant', reasoning_content: 'PRIVATE_REASONING_TEXT', content: 'Visible first answer' },
+			{ role: 'assistant', content: '', tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'lookup', arguments: '{"secret":"TOOL_ARGUMENT_TEXT"}' } }] },
+			{ role: 'tool', tool_call_id: 'call_1', content: 'TOOL_RESULT_TEXT' },
+			{ role: 'user', content: [{ type: 'text', text: 'Visible question with a picture' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,SU5MSU5FRU1FRElB' } }] },
+		],
+	};
+	const prepared = await api({ session: chat, format: 'openai', op: 'prepare', body: noise });
+	await api({ op: 'handoffReply', session: chat, handoffTurn: prepared.handoffTurn, text: 'Visible confirming answer', pending: false, truncated: false });
+	const document = await handoffOf(api, chat);
+	assert(document.markdown.includes('Visible first question'));
+	assert(document.markdown.includes('Visible question with a picture'), 'The text part of a mixed message stays visible');
+	assert(!document.markdown.includes('PRIVATE_REASONING_TEXT'), 'Reasoning is not a visible reply');
+	assert(!document.markdown.includes('TOOL_ARGUMENT_TEXT'), 'Tool arguments are not a visible reply');
+	assert(!document.markdown.includes('TOOL_RESULT_TEXT'), 'A raw tool result is not a visible reply');
+	assert(!document.markdown.includes('SU5MSU5FRU1FRElB'), 'An inline image payload is not exported as text');
+	assert(!document.markdown.includes('Developer instruction'));
+});
+
+test('turning the switch off stops new recording without erasing what was saved', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-handoff-off-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir); const request = { session: chat, format: 'openai', op: 'prepare' };
+	await api({ op: 'configure', handoffHistory: true });
+	const saved = await api({ ...request, body: smallTalk('Question saved while recording was on') });
+	await api({ op: 'handoffReply', session: chat, handoffTurn: saved.handoffTurn, text: 'Answer saved while recording was on', pending: false, truncated: false });
+	await api({ op: 'configure', handoffHistory: false });
+	const kept = await handoffOf(api, chat);
+	assert(kept.markdown.includes('Question saved while recording was on'));
+	assert(kept.markdown.includes('Answer saved while recording was on'), 'Disabling the switch does not promise to erase stored excerpts');
+	const later = await api({ ...request, body: smallTalk('Question asked after recording was turned off') });
+	assert.equal(later.handoffTurn, undefined, 'A turn that is not recorded issues no confirmation token');
+	const afterLater = await handoffOf(api, chat);
+	assert(!afterLater.markdown.includes('Question asked after recording was turned off'), 'A disabled switch adds no new excerpt');
+	assert(!settled(afterLater), 'A stored excerpt from an older turn is not the settled end of the current one');
+});
+
+test('both settings survive a restart and two saves do not lose each other', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-handoff-settings-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir);
+	assert.deepEqual(await api({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: true, handoffHistory: false });
+	// Two saves issued together are applied one after the other, so neither value can be overwritten by the other.
+	const written = await Promise.all([
+		api({ op: 'configure', visibilityMarkers: false }),
+		api({ op: 'configure', handoffHistory: true }),
+	]);
+	assert.equal(written.length, 2);
+	assert.deepEqual(written[1], { visibilityMarkers: false, handoffHistory: true }, 'The last save answers with both values already on disk');
+	const restarted = createHost(dir);
+	assert.deepEqual(await restarted({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: true }, 'A concurrent pair of saves leaves both values on disk');
+	await restarted({ op: 'configure', handoffHistory: false });
+	assert.deepEqual(await createHost(dir)({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: false });
+	await restarted({ op: 'configure', handoffHistory: true });
+	assert.deepEqual(await createHost(dir)({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: true }, 'Turning one setting back on leaves the other alone');
+	assert.equal(await restarted({ op: 'configure', handoffHistory: 'true' }).then(() => null, error => error.message), 'Expected boolean');
+});
+
+test('an older settings file loads with recording off and enabling it from scratch keeps the other switch', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-handoff-legacy-settings-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	await mkdir(join(dir, 'kernel-v1'), { recursive: true });
+	// The file a build that only knew about notification markers wrote.
+	await writeFile(join(dir, 'kernel-v1', 'settings.json'), JSON.stringify({ visibilityMarkers: false }));
+	const api = createHost(dir);
+	assert.deepEqual(await api({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: false }, 'An older file reads as recording off and keeps its marker choice');
+	const request = { session: chat, format: 'openai', op: 'prepare' };
+	const before = await api({ ...request, body: smallTalk('First turn, recording still off') });
+	assert.equal(before.handoffTurn, undefined);
+	assert.equal((await handoffOf(api, chat)).kind, 'empty');
+	assert.equal((await api({ op: 'configure', handoffHistory: true })).visibilityMarkers, false, 'Enabling recording does not reset the marker switch');
+	assert.equal((await api({ op: 'configure', handoffHistory: true })).handoffHistory, true, 'Enabling twice is not a no-op error');
+	const enabled = await api({ ...request, body: smallTalk('First turn recorded from scratch') });
+	assert.equal(typeof enabled.handoffTurn, 'string');
+	assert.equal((await handoffOf(api, chat)).kind, 'conversation');
+	assert.deepEqual(await createHost(dir)({ op: 'dashboard', target: '/__bili/settings' }), { visibilityMarkers: false, handoffHistory: true });
+});
+
+test('the saved excerpt is bounded inside the session record and grows no sidecar', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-handoff-record-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir); await api({ op: 'configure', handoffHistory: true });
+	const marks = Array.from({ length: 25 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `MARK_${String(i).padStart(2, '0')} ` + 'y'.repeat(5000) }));
+	const prepared = await api({ session: chat, format: 'openai', op: 'prepare', body: { model: 'test', prompt_cache_key: 'explicit', messages: [{ role: 'user', content: 'Opening question of the session' }, ...marks] } });
+	await api({ op: 'handoffReply', session: chat, handoffTurn: prepared.handoffTurn, text: 'REPLY_MARK the confirmed answer', pending: false, truncated: false });
+	const names = (await readdir(join(dir, 'kernel-v1'))).sort();
+	assert.deepEqual(names, [chat + '.session', 'settings.json'], 'The excerpt lives in the session record, not in a sidecar');
+	const raw = await readFile(join(dir, 'kernel-v1', chat + '.session'), 'utf8');
+	const header = raw.slice(0, raw.indexOf('\n'));
+	assert(!header.includes('REPLY_MARK'), 'The line the listing reads carries no reply text');
+	const stored = JSON.parse(raw.slice(raw.indexOf('\n') + 1));
+	const excerpt = JSON.stringify(stored.handoff);
+	assert(!excerpt.includes('MARK_00'), 'The oldest turns of a long conversation are not kept');
+	assert(excerpt.includes('MARK_24'), 'The newest turns survive the bound');
+	assert((excerpt.match(/MARK_\d\d/g) ?? []).filter((v, i, all) => all.indexOf(v) === i).length <= 16, 'At most sixteen visible items are kept');
+	assert(excerpt.length < 40 * 1024, 'The stored excerpt is bounded by characters, not by the request size');
+	assert(excerpt.includes('REPLY_MARK'));
+});
+
+test('archived sessions contribute only the data they actually recorded', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-handoff-archive-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	await mkdir(join(dir, 'anthropic'));
+	const blocksOnly = JSON.stringify({ version: 1, id: 'blocks-only', savedAt: '2026-02-01T00:00:00Z', meta: { hostTitle: 'Blocks only', protocol: 'anthropic' }, stats: { requests: 4 }, state: { blocks: [active('b1', 40000, summary)] } });
+	await writeFile(join(dir, 'anthropic', 'blocks.json'), blocksOnly);
+	const linked = { id: 'linked', meta: { hostTitle: 'Linked archive', protocol: 'anthropic' }, stats: { requests: 3 }, state: { blocks: [] }, messagesFolded: true, messages: [{ id: 'm1', role: 'user', contentType: 'text', text: 'Archived question from Friday' }], metadata: { handoffResponse: { request: 3, messages: [{ id: 'm8', role: 'assistant', contentType: 'reasoning', text: 'ARCHIVED_REASONING_TEXT' }, { id: 'm9', role: 'assistant', contentType: 'text', text: 'Archived confirmed answer' }] } } };
+	const plainLinked = JSON.stringify(linked);
+	await writeFile(join(dir, 'anthropic', 'linked.json'), plainLinked);
+	await writeFile(join(dir, 'anthropic', 'payload.json'), JSON.stringify({ version: 1, payload: { ...linked, id: 'payload-linked', meta: { hostTitle: 'Payload archive' } } }));
+	await writeFile(join(dir, 'anthropic', 'stale.json'), JSON.stringify({ version: 1, id: 'unlinked', meta: { hostTitle: 'Unlinked archive' }, stats: { requests: 5 }, state: { blocks: [] }, messagesFolded: true, messages: [{ id: 'm1', role: 'user', contentType: 'text', text: 'Unlinked question' }], metadata: { handoffResponse: { request: 4, messages: [{ id: 'm9', role: 'assistant', contentType: 'text', text: 'Answer from an earlier request' }] } } }));
+	const api = createHost(dir);
+	const rows = (await api({ op: 'dashboard', target: '/__bili/sessions?pageSize=100' })).sessions;
+	const byTitle = title => rows.find(row => row.title === title);
+	const blocks = await handoffOf(api, byTitle('Blocks only').id);
+	assert.equal(blocks.kind, 'summaries');
+	assert(blocks.markdown.includes(summary), 'A surviving block summary is exported');
+	// A summaries-only document is incomplete by construction; that must be said in the text itself,
+	// not left for the reader to infer from the kind field.
+	assert(warned(blocks.markdown, 'missing', 'not included', 'no recent', 'without', 'only', 'отсутств', 'не вошл', 'только'), 'The document says the recent conversation is gone');
+	assert.equal(blocks.markdown.includes('Unlinked question'), false);
+	const linkedDocument = await handoffOf(api, byTitle('Linked archive').id);
+	assert.equal(linkedDocument.kind, 'conversation');
+	assert(linkedDocument.markdown.includes('Archived question from Friday'));
+	assert(linkedDocument.markdown.includes('Archived confirmed answer'));
+	assert(!linkedDocument.markdown.includes('ARCHIVED_REASONING_TEXT'), 'An archived reply exports its visible text only');
+	assert.equal(linkedDocument.pending, false, 'A reply the archive binds to its own last request is confirmed data');
+	assert((await handoffOf(api, byTitle('Payload archive').id)).markdown.includes('Archived confirmed answer'), 'Both the payload and the plain archive layout are read');
+	const unlinked = await handoffOf(api, byTitle('Unlinked archive').id);
+	assert(unlinked.markdown.includes('Unlinked question'));
+	assert(!unlinked.markdown.includes('Answer from an earlier request'), 'A reply the archive binds to another request is not this conversation’s answer');
+	assert.equal(await readFile(join(dir, 'anthropic', 'linked.json'), 'utf8'), plainLinked, 'Export is read-only');
+	assert.equal(await readFile(join(dir, 'anthropic', 'blocks.json'), 'utf8'), blocksOnly, 'Export is read-only for a blocks-only archive');
+});
+
+test('a folded archive is exported as it was stored, without pruning it a second time', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-handoff-folded-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	await mkdir(join(dir, 'anthropic'));
+	// Snapshot taken after folding: the block replaced m0, and the file already carries what the model saw.
+	const snapshot = JSON.stringify({
+		version: 1, id: 'folded-snapshot', savedAt: '2026-03-01T00:00:00Z', meta: { hostTitle: 'Folded snapshot', protocol: 'anthropic' },
+		stats: { requests: 2 }, messagesFolded: true,
+		messages: [
+			{ id: 'm2', role: 'user', contentType: 'text', text: 'Question still visible in the snapshot' },
+			{ id: 'm3', role: 'assistant', contentType: 'text', text: 'Answer still visible in the snapshot' },
+		],
+		state: { blocks: [{ blockId: 'b1', active: true, compressedTokens: 9000, summary, effectiveMessageIds: ['m0', 'm1'] }] },
+	});
+	await writeFile(join(dir, 'anthropic', 'folded.json'), snapshot);
+	// Snapshot saved before folding: the block still covers messages that are present in the file.
+	const unfolded = JSON.stringify({
+		version: 1, id: 'unfolded-raw', savedAt: '2026-03-02T00:00:00Z', meta: { hostTitle: 'Unfolded raw', protocol: 'anthropic' },
+		stats: { requests: 1 }, messages: [
+			{ id: 'm0', role: 'user', contentType: 'text', text: 'Message a block replaced' },
+			{ id: 'm1', role: 'user', contentType: 'text', text: 'Message the reader must still see' },
+		],
+		state: { blocks: [{ blockId: 'b1', active: true, compressedTokens: 9000, summary, effectiveMessageIds: ['m0'] }] },
+	});
+	await writeFile(join(dir, 'anthropic', 'unfolded.json'), unfolded);
+	const api = createHost(dir);
+	const rows = (await api({ op: 'dashboard', target: '/__bili/sessions?pageSize=100' })).sessions;
+	const document = await handoffOf(api, rows.find(row => row.title === 'Folded snapshot').id);
+	assert.equal(document.kind, 'conversation');
+	assert(document.markdown.includes('Question still visible in the snapshot'));
+	assert(document.markdown.includes('Answer still visible in the snapshot'));
+	assert.equal(document.markdown.split(summary).length - 1, 1, 'A summary already in the snapshot is not repeated by a second prune pass');
+	const raw = await handoffOf(api, rows.find(row => row.title === 'Unfolded raw').id);
+	assert(raw.markdown.includes('Message the reader must still see'));
+	assert(!raw.markdown.includes('Message a block replaced'), 'A message an active block replaced is not shown as a visible message');
+	assert.equal(raw.markdown.split(summary).length - 1, 1);
+	assert.equal(raw.pending, true, 'An archive with no bound reply cannot claim the turn is settled');
+	assert(unconfirmed(raw.markdown), 'The document itself says the ending is not confirmed');
+	assert.equal(await readFile(join(dir, 'anthropic', 'folded.json'), 'utf8'), snapshot, 'Export is read-only');
+});
+
+test('a restart keeps one bounded store and a replayed turn does not duplicate the excerpt', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-handoff-restart-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const first = createHost(dir); const request = { session: chat, format: 'openai', op: 'prepare' };
+	await first({ op: 'configure', handoffHistory: true });
+	const prepared = await first({ ...request, body: smallTalk('Question across a restart') });
+	await first({ op: 'handoffReply', session: chat, handoffTurn: prepared.handoffTurn, text: 'Answer across a restart', pending: false, truncated: false });
+	const files = async () => (await readdir(join(dir, 'kernel-v1'))).sort();
+	const listed = await files();
+	const restarted = createHost(dir);
+	const document = await handoffOf(restarted, chat);
+	assert.equal(document.kind, 'conversation');
+	assert(document.markdown.includes('Question across a restart'));
+	assert(document.markdown.includes('Answer across a restart'));
+	assert.equal(document.pending, false, 'A saved confirmation is still a confirmation after a restart');
+	// A stateless client resends the whole conversation. That is a new prepare with no answer yet, so the
+	// earlier answer may be gone or may stay only as a labelled earlier exchange — never as the settled end.
+	const replay = await restarted({ ...request, body: smallTalk('Question across a restart') });
+	const replayed = await handoffOf(restarted, chat);
+	const answerCount = replayed.markdown.split('Answer across a restart').length - 1;
+	assert(answerCount === 0 || (answerCount === 1 && unconfirmed(replayed.markdown)), 'A replayed turn either drops the earlier answer or marks it as not the current one');
+	assert.equal(replayed.markdown.split('Question across a restart').length - 1, 1, 'A replayed question is not appended twice');
+	assert(!settled(replayed), 'An unanswered replay is not a settled handoff');
+	// The new prepare issued its own token; confirming through it settles the replay.
+	await restarted({ op: 'handoffReply', session: chat, handoffTurn: replay.handoffTurn, text: 'Answer to the replayed question', pending: false, truncated: false });
+	const afterReplay = await handoffOf(restarted, chat);
+	assert.equal(afterReplay.pending, false);
+	assert(afterReplay.markdown.includes('Answer to the replayed question'));
+	assert.equal(afterReplay.markdown.split('Answer to the replayed question').length - 1, 1);
+	assert.deepEqual(await files(), listed, 'A turn adds no further file: the store stays one record per session');
+	// The excerpt is not a second place the dashboard reads conversation text from.
+	const overview = await restarted({ op: 'dashboard', target: '/__bili/overview' });
+	const page = await restarted({ op: 'dashboard', target: '/__bili/sessions' });
+	const detail = await restarted({ op: 'dashboard', target: `/__bili/sessions/${chat}/detail` });
+	const settings = await restarted({ op: 'dashboard', target: '/__bili/settings' });
+	for (const payload of [overview, page, detail, settings]) {
+		assert(!JSON.stringify(payload).includes('Answer to the replayed question'), 'Only the handoff document carries the saved reply');
+		assert(!JSON.stringify(payload).includes('Question across a restart'), 'No listing carries the captured tail');
+	}
+	assert.equal(Object.keys(settings).sort().join(','), 'handoffHistory,visibilityMarkers', 'The settings record is exactly its two switches');
 });

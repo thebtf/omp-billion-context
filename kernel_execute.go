@@ -18,6 +18,7 @@ type kernelRound struct {
 	External     bool
 	Visible      bool
 	OutputTokens *int64
+	Answer       *handoffAnswer
 }
 
 func privateTool(name string, client map[string]bool) bool {
@@ -56,7 +57,7 @@ func toolArgs(raw any) json.RawMessage {
 
 var errUnfinishedPrivate = errors.New("provider did not complete the private tool call")
 
-func kernelJSON(format protocol, data []byte, client map[string]bool, marker string) (kernelRound, []byte, error) {
+func kernelJSON(format protocol, data []byte, client map[string]bool, marker string, opt ...bool) (kernelRound, []byte, error) {
 	var msg map[string]any
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
@@ -64,6 +65,14 @@ func kernelJSON(format protocol, data []byte, client map[string]bool, marker str
 		return kernelRound{}, nil, errors.New("invalid provider response")
 	}
 	r := kernelRound{}
+	// Capture is opt-in: a turn without a saved tail copies no answer text. It
+	// runs before any visibility marker is added, so the copy is the provider's
+	// own visible output.
+	var answer handoffAnswer
+	capture := len(opt) > 0 && opt[0]
+	if capture {
+		answer.read(format, msg)
+	}
 	changed := false
 	unfinished := false
 	str := func(o map[string]any, key string) string { s, _ := o[key].(string); return s }
@@ -150,6 +159,10 @@ func kernelJSON(format protocol, data []byte, client map[string]bool, marker str
 	if unfinished {
 		return kernelRound{}, nil, errUnfinishedPrivate
 	}
+	if capture {
+		answer.finish(format, handoffStopReason(format, msg), r.External)
+		r.Answer = &answer
+	}
 	if !changed {
 		return r, data, nil
 	}
@@ -189,6 +202,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 	feedback, marker, phase := "", "", "turn"
 	failures := map[string]bool{}
 	preflight := false
+	turn := ""
 	var options struct {
 		Store *bool `json:"store"`
 	}
@@ -213,10 +227,15 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			Body            json.RawMessage
 			FoldRecommended bool
 			UntrackedReplay bool
+			HandoffTurn     string
 		}
 		if err := t.p.kernelCall(ctx, "prepare", fields, &prepared); err != nil {
 			return nil, engineFailure(err)
 		}
+		// The worker hands out a token only for a tail it saved for this very
+		// request; a round without one copies nothing and keeps no earlier text.
+		turn = prepared.HandoffTurn
+		capture := turn != ""
 		if singleResponse && prepared.FoldRecommended && !preflight && len(t.groups) == 0 && !t.client["compress"] {
 			preflight = true
 			if f := t.recoverOverflow(ctx); f == nil {
@@ -257,7 +276,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 						}
 					}
 					return deliver(frame)
-				})
+				}, capture)
 			} else if failure == nil {
 				failure = providerFailure(res)
 			}
@@ -267,7 +286,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 				failure = providerFailure(res)
 			}
 			if failure == nil {
-				round, payload, err = kernelJSON(t.req.Format, res.Body, t.client, marker)
+				round, payload, err = kernelJSON(t.req.Format, res.Body, t.client, marker, capture)
 				if err != nil {
 					if errors.Is(err, errUnfinishedPrivate) {
 						failure = kernelError("incomplete_tool_call", "The provider did not complete the compression call; no fold was saved", 422)
@@ -289,7 +308,14 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			}
 			return nil, failure
 		}
+		// Only the round that ends the turn is answered: its token names the saved
+		// tail it belongs to, and an earlier round's text is never glued to it.
+		var answer handoffAnswer
+		if round.Answer != nil {
+			answer = *round.Answer
+		}
 		if len(round.Calls) == 0 {
+			t.reportHandoff(ctx, turn, &answer)
 			return payload, nil
 		}
 		if fallback {
@@ -322,6 +348,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			receipts = append(receipts, reply.Feedback)
 		}
 		if round.External {
+			t.reportHandoff(ctx, turn, &answer)
 			return payload, nil
 		}
 		feedback = strings.Join(receipts, "\n")
