@@ -53,24 +53,31 @@ func (a *handoffAnswer) Reportable() bool {
 	return len(a.text) > 0 && !a.mixed && (a.Settled || a.Pending)
 }
 
-// answerSettled reads the terminal state of a buffered answer. Alternatives,
-// partial answers and tool-only turns are not settled.
-func answerSettled(format protocol, msg map[string]any) (bool, bool) {
+func handoffStopReason(format protocol, msg map[string]any) string {
 	switch format {
 	case chat:
 		choices, _ := msg["choices"].([]any)
-		if len(choices) != 1 {
-			return false, true
+		if len(choices) == 1 {
+			choice, _ := choices[0].(map[string]any)
+			return wireText(choice, "finish_reason")
 		}
-		choice, _ := choices[0].(map[string]any)
-		return wireText(choice, "finish_reason") == "stop", false
 	case claude:
-		reason := wireText(msg, "stop_reason")
-		return reason == "end_turn" || reason == "stop_sequence", false
+		return wireText(msg, "stop_reason")
 	case responses:
-		return wireText(msg, "status") == "completed", false
+		return wireText(msg, "status")
 	}
-	return false, true
+	return ""
+}
+
+func (a *handoffAnswer) finish(format protocol, reason string, external bool) {
+	switch format {
+	case chat:
+		a.Settled, a.Pending = !external && reason == "stop", external && reason == "tool_calls"
+	case claude:
+		a.Settled, a.Pending = !external && (reason == "end_turn" || reason == "stop_sequence"), external && reason == "tool_use"
+	case responses:
+		a.Settled, a.Pending = !external && reason == "completed", external && reason == "completed"
+	}
 }
 
 // read copies the assistant text of a buffered answer into the bounded store.

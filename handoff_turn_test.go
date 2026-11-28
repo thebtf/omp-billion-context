@@ -98,6 +98,21 @@ func handoffStream(t *testing.T, format protocol, frames ...string) (kernelRound
 	}, "fixture", func([]byte) error { return nil }, true)
 }
 
+func TestHandoffRejectsUnfinishedExternalCalls(t *testing.T) {
+	body := []byte(`{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"prelude","tool_calls":[{"id":"c","function":{"name":"lookup","arguments":"{}"}}]}}]}`)
+	round, _, err := kernelJSON(chat, body, nil, "", true)
+	if err != nil || !round.External || round.Answer == nil || round.Answer.Reportable() {
+		t.Fatalf("unfinished JSON tool handoff: %+v, %v", round.Answer, err)
+	}
+	round, failure := handoffStream(t, chat,
+		`{"choices":[{"index":0,"delta":{"content":"prelude","tool_calls":[{"index":0,"id":"c","function":{"name":"lookup","arguments":"{}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}`,
+		`[DONE]`)
+	if failure != nil || !round.External || round.Answer == nil || round.Answer.Reportable() {
+		t.Fatalf("unfinished streamed tool handoff: %+v, %v", round.Answer, failure)
+	}
+}
+
 func TestHandoffAnswerSkipsAlternativeChoices(t *testing.T) {
 	body := []byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"branch-a"}},{"finish_reason":"stop","message":{"role":"assistant","content":"branch-b"}}]}`)
 	round, got, err := kernelJSON(chat, body, nil, "", true)

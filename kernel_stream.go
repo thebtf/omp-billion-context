@@ -122,18 +122,7 @@ func readKernelStream(ctx context.Context, format protocol, clientTools map[stri
 		return s.round, nil
 	}
 	answer := s.answer
-	switch format {
-	case chat:
-		answer.Settled = s.finished && s.stopReason == "stop"
-	case claude:
-		answer.Settled = s.stopReason == "end_turn" || s.stopReason == "stop_sequence"
-	case responses:
-		answer.Settled = s.terminal && !s.incomplete
-	}
-	// A turn that hands work to client tools has not finished; it is stored as
-	// pending so the export can say the outcome was never confirmed.
-	answer.Settled = answer.Settled && !s.round.External
-	answer.Pending = s.round.External
+	answer.finish(format, s.stopReason, s.round.External)
 	s.round.Answer = &answer
 	return s.round, nil
 }
@@ -299,6 +288,10 @@ func (s *kernelStream) event(data []byte) *rpcError {
 			visible = wireText(o, "delta") != ""
 		case "response.completed", "response.incomplete":
 			s.incomplete = kind == "response.incomplete"
+			s.stopReason = wireText(wireObject(o, "response"), "status")
+			if s.incomplete {
+				s.stopReason = "incomplete"
+			}
 			terminal = true
 			res := wireObject(o, "response")
 			// A client can take the whole item list from this event only, so a turn

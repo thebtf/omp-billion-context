@@ -160,10 +160,7 @@ func kernelJSON(format protocol, data []byte, client map[string]bool, marker str
 		return kernelRound{}, nil, errUnfinishedPrivate
 	}
 	if capture {
-		settled, ambiguous := answerSettled(format, msg)
-		answer.mixed = answer.mixed || ambiguous
-		answer.Settled = settled && !r.External
-		answer.Pending = r.External
+		answer.finish(format, handoffStopReason(format, msg), r.External)
 		r.Answer = &answer
 	}
 	if !changed {
