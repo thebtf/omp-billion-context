@@ -1440,7 +1440,6 @@
 					'theme.system': 'System',
 					'theme.light': 'Light',
 					'theme.dark': 'Dark',
-					'cache.empty': 'No cache measurements yet.',
 					'overview.title': 'Context savings',
 					'overview.unit': 'tokens saved (estimated)',
 					'overview.blockUnit': 'Active blocks',
@@ -1552,7 +1551,6 @@
 					'theme.system': 'Как в системе',
 					'theme.light': 'Светлое',
 					'theme.dark': 'Тёмное',
-					'cache.empty': 'Замеров кеша пока нет.',
 					'overview.title': 'Экономия контекста',
 					'overview.unit': 'токенов сохранено по оценке',
 					'overview.blockUnit': 'Активные блоки',
@@ -1664,7 +1662,6 @@
 					'theme.system': '跟随系统',
 					'theme.light': '浅色',
 					'theme.dark': '深色',
-					'cache.empty': '暂无缓存测量。',
 					'overview.title': '上下文节省量',
 					'overview.unit': '个 token（估算）',
 					'overview.blockUnit': '活跃压缩块',
@@ -2168,9 +2165,6 @@
 					zh: {title: '提供商缓存 · 输入 token 占比', read: '缓存读取量', write: '缓存写入量', coverage: '报告缓存读取量的调用', before: '压缩前', after: '压缩后', compare: '比较压缩前后', note: '只统计同时报告读取量和输入量的调用。未报告不表示缓存未命中。', unknown: '未报告', none: '暂无测量值'}
 				}[language];
 				const c = data?.cache ?? {};
-				if (![c.requests, c.beforeFold?.requests, c.afterFold?.requests].some(v => finite(v) > 0) && [c.ratio, c.readTokens, c.writeTokens, c.beforeFold?.ratio, c.afterFold?.ratio].every(v => finite(v) === null)) {
-					return h('section', {class: 'provider-cache', 'aria-labelledby': 'cache-label'}, h('div', {class: 'cache-head'}, h('h2', {id: 'cache-label', text: copy.title})), h('p', {id: 'cache-share', class: 'muted', text: t('cache.empty')}));
-				}
 				const ratio = x => finite(x?.ratio) === null ? copy.unknown : new Intl.NumberFormat(locale(), {style: 'percent', maximumFractionDigits: 1}).format(x.ratio);
 				const metric = (label, value) => h('div', {}, h('dt', {text: label}), h('dd', {text: value}));
 				const coverage = finite(c.requests) && finite(c.reported) !== null ? formatNumber(c.reported) + ' / ' + formatNumber(c.requests) : copy.none;
