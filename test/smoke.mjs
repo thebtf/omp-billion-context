@@ -601,6 +601,8 @@ try {
 	assert.equal(foldedRows.length, 1, 'Only the original caller folded this fixture');
 	const foldedSessionId = foldedRows[0].id;
 	assert(foldedSessionId);
+	const streamPayback = (await (await readWebUI(`/__bili/sessions/${foldedSessionId}/detail`)).json()).payback;
+	assert.equal(streamPayback?.requests, 2, 'Both protocol-complete streamed replies carried the saved summary');
 	console.log('Bundled bili folded history; CPA preserved the account, cache key and prefix; caller state stayed isolated');
 
 	const largeStoredInput = Array.from({ length: 32 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: (`STORED_HISTORY_${i} `).repeat(2400) }));

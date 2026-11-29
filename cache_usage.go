@@ -117,7 +117,7 @@ func (u *wireUsage) record(data []byte) {
 	}
 }
 
-func (p *plugin) cacheObserved(ctx context.Context, session string, format protocol, phase, projection string, base hostCall) hostCall {
+func (p *plugin) cacheObserved(ctx context.Context, session string, format protocol, phase, projection string, base hostCall) (hostCall, func(bool)) {
 	var mu sync.Mutex
 	var usage wireUsage
 	var once sync.Once
@@ -155,13 +155,8 @@ func (p *plugin) cacheObserved(ctx context.Context, session string, format proto
 				mu.Lock()
 				usage.record(chunk.Payload)
 				mu.Unlock()
-				if chunk.Done || chunk.Error != "" || failure != nil {
-					commit(chunk.Done && chunk.Error == "" && failure == nil)
-				}
 			}
-		case hostModelStreamClose:
-			commit(false)
 		}
 		return failure
-	}
+	}, commit
 }

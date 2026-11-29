@@ -79,7 +79,7 @@ func TestRejectedStreamOpenRecordsOneCacheObservation(t *testing.T) {
 			}), nil
 		}
 		t.Cleanup(p.shutdown)
-		observe := p.cacheObserved(context.Background(), strings.Repeat("a", 64), chat, "turn", "base", func(method string, _ any, into any) *rpcError {
+		observe, _ := p.cacheObserved(context.Background(), strings.Repeat("a", 64), chat, "turn", "base", func(method string, _ any, into any) *rpcError {
 			if method == hostModelExecuteStream {
 				*into.(*hostModelResponse) = hostModelResponse{StatusCode: tc.status, StreamID: tc.id, Body: []byte(tc.body)}
 			}
@@ -98,5 +98,50 @@ func TestRejectedStreamOpenRecordsOneCacheObservation(t *testing.T) {
 		if len(observations) != 1 {
 			t.Fatal("double-counted request")
 		}
+	}
+}
+
+func TestPaybackFollowsStreamProtocolNotTransportEOF(t *testing.T) {
+	for _, tc := range []struct {
+		name, frame string
+		eof, want   bool
+	}{
+		{"terminal before EOF", "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":900,\"prompt_tokens_details\":{\"cached_tokens\":800}}}\n\ndata: [DONE]\n\n", false, true},
+		{"EOF before terminal", `{"choices":[],"usage":{"prompt_tokens":900,"prompt_tokens_details":{"cached_tokens":800}}}`, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPlugin(func(method string, _ any, into any) *rpcError {
+				switch method {
+				case hostModelExecuteStream:
+					*into.(*hostModelResponse) = hostModelResponse{StatusCode: 200, StreamID: "fixture"}
+				case hostModelStreamRead:
+					*into.(*hostModelStreamChunk) = hostModelStreamChunk{Payload: []byte(tc.frame), Done: tc.eof}
+				}
+				return nil
+			})
+			t.Cleanup(p.shutdown)
+			body := json.RawMessage(`{"model":"fixture","messages":[{"role":"user","content":"next"}],"stream":true}`)
+			var seen []map[string]json.RawMessage
+			p.startEngine = func(context.Context, context.Context) (engine, error) {
+				return lifecycleWorker(t, func(op string, fields map[string]json.RawMessage) (any, string) {
+					if op == "prepare" {
+						return map[string]any{"body": body, "projection": "b1"}, ""
+					}
+					if op == "cache" {
+						seen = append(seen, fields)
+					}
+					return map[string]any{}, ""
+				}), nil
+			}
+			turn := kernelTurn{p: p, req: executorRequest{Model: "fixture", Stream: true, Format: chat, SourceFormat: chat}, original: body, session: strings.Repeat("a", 64)}
+			_, f := turn.run(context.Background(), func([]byte) error { return nil })
+			if (f == nil) != tc.want || len(seen) != 1 {
+				t.Fatalf("failure %v, observations %d", f, len(seen))
+			}
+			var usage providerCacheUsage
+			if json.Unmarshal(seen[0]["usage"], &usage) != nil || usage.Read == nil || *usage.Read != 800 || string(seen[0]["projection"]) != `"b1"` || (string(seen[0]["completed"]) == "true") != tc.want {
+				t.Fatalf("observation: %s", seen[0])
+			}
+		})
 	}
 }
