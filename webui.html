@@ -976,18 +976,19 @@
 			margin: .65rem 0;
 		}
 
-		.cache-share-row {
-			min-width: 12rem;
+		.cache-rate {
+			display: inline-flex;
+			align-items: baseline;
+			gap: .4rem;
+			font-size: .875rem;
+			color: var(--ink-2);
 		}
 
-		.cache-share-note {
-			display: block;
-			max-width: 30ch;
-			margin-top: .15rem;
-			color: var(--ink-2);
-			font-size: .75rem;
-			font-weight: 400;
-			line-height: 1.4;
+		.cache-rate strong {
+			color: var(--accent);
+			font-size: 1.25rem;
+			font-variant-numeric: tabular-nums;
+			white-space: nowrap;
 		}
 
 		.cache-lanes {
@@ -2058,8 +2059,8 @@
 					'cache.partialNote': 'Reported separately. These receipts never state the full input, so their misses are unknown and they stay out of the two totals.',
 					'cache.unclassified': 'Reported input volume',
 					'cache.unclassifiedNote': 'Input volume that was reported without telling which half came from cache. It is not counted as either a hit or a miss.',
-					'cache.share': 'Share within measured calls',
-					'cache.shareNote': 'Share of the same measured pair above. Calls without an exact pair are outside it.',
+					'cache.share': 'Input from cache',
+					'cache.shareNote': 'Share of input tokens read from cache, counting only calls with an exact split.',
 					'cache.write': 'Tokens written to cache',
 					'cache.writeCoverage': 'Calls reporting writes: {n} of {observed}',
 					'cache.foldSplit': 'Before and after a fold',
@@ -2278,8 +2279,8 @@
 					'cache.partialNote': 'Показано отдельно. Эти отчёты не сообщают полный вход, поэтому их промахи неизвестны, и в два итога они не входят.',
 					'cache.unclassified': 'Сообщённый объём входа',
 					'cache.unclassifiedNote': 'Объём входа, для которого не сказано, какая часть пришла из кеша. Он не считается ни попаданием, ни промахом.',
-					'cache.share': 'Доля внутри измеренных вызовов',
-					'cache.shareNote': 'Доля той же измеренной пары выше. Вызовы без точной пары в неё не входят.',
+					'cache.share': 'Вход из кеша',
+					'cache.shareNote': 'Доля входных токенов, прочитанных из кеша. Только по вызовам с точной разбивкой.',
 					'cache.write': 'Токены записи в кеш',
 					'cache.writeCoverage': 'Вызовы с данными о записи: {n} из {observed}',
 					'cache.foldSplit': 'До и после свёртки',
@@ -2498,8 +2499,8 @@
 					'cache.partialNote': '单独显示。这些回执从未给出完整输入量，因此其未命中量未知，也不计入上面两个合计。',
 					'cache.unclassified': '已报告的输入量',
 					'cache.unclassifiedNote': '给出了输入总量但未说明其中多少来自缓存。它既不计为命中，也不计为未命中。',
-					'cache.share': '已测量调用内的占比',
-					'cache.shareNote': '上面同一组成对数据的占比。没有精确成对数据的调用不在其中。',
+					'cache.share': '输入缓存命中率',
+					'cache.shareNote': '仅统计有精确拆分的调用中从缓存读取的输入 token 占比。',
 					'cache.write': '写入缓存的 token',
 					'cache.writeCoverage': '报告缓存写入量的调用：{n} / {observed}',
 					'cache.foldSplit': '压缩前与压缩后',
@@ -3136,18 +3137,16 @@
 					h('dt', {text: label}),
 					h('dd', {id, class: valueClass(value), text: value}));
 
-				// The two whole counts carry equal weight. The share is a
-				// subordinate reading of the same pair and never the headline.
 				const pairs = h('dl', {class: 'cache-pairs'},
 					metric(t('cache.hit'), shown(c.hit), 'cache-hit-value'),
 					metric(t('cache.miss'), shown(c.miss), 'cache-miss-value'));
 
 				const shareValue = measuredShare(c);
-				const share = shareValue === null ? null : h('div', {class: 'cache-share-row'},
-					h('dt', {text: t('cache.share')}),
-					h('dd', {},
-						h('span', {id: 'cache-share', class: 'cache-exact', text: formatShare(shareValue)}),
-						h('small', {class: 'cache-share-note', text: t('cache.shareNote')})));
+				const share = h('span', {class: 'cache-rate', title: t('cache.shareNote')},
+					h('span', {text: t('cache.share')}),
+					shareValue === null
+						? h('span', {id: 'cache-share', text: unknownText})
+						: h('strong', {id: 'cache-share', text: shareValue === 0n && c.hitRaw > 0n ? '<' + formatShare(1n) : formatShare(shareValue)}));
 
 				const writeCoverage = c.writeReported === null ? null
 					: fill(t('cache.writeCoverage'), {n: formatNumber(c.writeReported), observed: formatNumber(c.observed)});
@@ -3180,12 +3179,12 @@
 						h('p', {class: 'muted', text: t('cache.partialNote')}));
 
 				const body = [
-					h('div', {class: 'cache-head'}, h('h2', {id: 'cache-label', text: t('cache.title')})),
+					h('div', {class: 'cache-head'}, h('h2', {id: 'cache-label', text: t('cache.title')}), share),
+					pairs,
 					h('p', {class: 'cache-scope', id: 'cache-scope', text: t('cache.scope')}),
 					data?.cache?.unavailableRecords > 0 ? h('p', {class: 'cache-none', role: 'note', text: fill(t('cache.unreadable'), {n: formatNumber(data.cache.unavailableRecords)})}) : null,
 					c.measured !== null && c.measured > 0n ? null
 						: h('p', {class: 'cache-none', id: 'cache-none', role: 'note', text: t('cache.none')}),
-					pairs,
 					h('dl', {class: 'cache-readings'},
 						h('div', {}, h('dt', {text: t('cache.coverage')}), h('dd', {id: 'cache-coverage', text: coverageOf(c)})),
 						h('div', {}, h('dt', {text: t('cache.unknown')}),
@@ -3198,8 +3197,7 @@
 									class: 'muted', id: 'cache-unknown-input',
 									text: fill(t('cache.unknownInputValue'), {calls: formatNumber(c.unknownInput), observed: formatNumber(c.observed)})
 								}))),
-						writeMetric,
-						share),
+						writeMetric),
 					unclassifiedBlock,
 					partialBlock,
 				];
