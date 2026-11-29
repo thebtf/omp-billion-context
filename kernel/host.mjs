@@ -128,14 +128,14 @@ export function createHost(directory) {
 			const turn = core.processTurn({ messages, state: record.state, config, tokenCount: tokens, renderTags: dedicated || request.singleResponse ? 'none' : 'text-only' });
 			record.state = turn.state;
 			record.summaryRanges = (turn.nudge?.compressibleRanges ?? []).slice(0, 128).map(r => [r.startRef, r.endRef]);
-			const projection = paybackProjection(record, turn.messages);
-			const handoffTurn = prepareHandoff(record, messages, store.handoffConsent);
-			record.updatedAt = now;
-			await store.put(record);
 			// The kernel marks summaries as system for its internal pruning pipeline. On the wire they carry conversation data, not instructions.
 			const summaryIds = new Set(turn.state.blocks.map(b => 'acp_summary_' + b.blockId));
 			// Emergency truncation and ACP annotations must not rewrite user-authored text.
 			const projected = turn.messages.map(m => users.get(m.id) ?? (m.role === 'system' && summaryIds.has(m.id) ? { ...m, role: 'user' } : m));
+			const projection = paybackProjection(record, projected);
+			const handoffTurn = prepareHandoff(record, messages, store.handoffConsent);
+			record.updatedAt = now;
+			await store.put(record);
 			if (dedicated) {
 				const body = turn.state.blocks.some(b => b.active) ? dedicatedBody(request.format, request.body, decoded, projected) : request.body;
 				return { body, projection, ...(handoffTurn ? { handoffTurn } : {}), summaryModel, foldRecommended: Boolean(turn.nudge?.shouldInject && record.summaryRanges.length) };
