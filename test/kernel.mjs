@@ -617,6 +617,7 @@ test('a fluent summary that loses a concrete error reference leaves the original
 	const { segments: [range] } = await api({ ...req, op: 'overflow' });
 	const apply = summary => api({ ...req, op: 'tool', name: 'compress', args: { content: [{ startId: range.startId, endId: range.endId, summary }] } });
 	assert.equal((await apply(auxSummary)).ok, false);
+	assert.equal((await apply(auxSummary + ' The tool failed with E_PIPELINE_7310.')).ok, false);
 	assert.deepEqual((await api({ ...req, op: 'prepare' })).body, body);
 	assert.equal((await apply(auxSummary + ' The tool failed with E_PIPELINE_731.')).ok, true);
 });

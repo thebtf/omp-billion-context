@@ -553,9 +553,9 @@ console.log('Verified that a stale catalog answer never repaints after navigatio
 const extraCalls = [];
 const comboKey = 'synthetic-client-key';
 const comboWrites = [];
-const comboOverrides = { overview: { summaryModel: 'combo-chat' }, catalog: { models: ['gpt-alpha-1'] } };
+const comboOverrides = { overview: { summaryModel: 'combo-chat' }, catalog: { models: ['gpt-alpha-1', 'image-dialog', 'gpt-vectors'] } };
 const comboResponse = status => status === 200
-	? { ok: true, status: 200, json: async () => ({ data: [{ id: 'gpt-alpha-1' }, { id: 'combo-chat' }, { id: 'combo-chat' }, { id: 'image-worker', output_modalities: ['image'] }, { id: 'embedding-v2' }, { id: ' deep-think ' }, { id: '' }, { id: 'bad\u0007name' }, { id: 'x'.repeat(257) }, { nope: 1 }] }) }
+	? { ok: true, status: 200, json: async () => ({ data: [{ id: 'gpt-alpha-1' }, { id: 'combo-chat' }, { id: 'combo-chat' }, { id: 'image-worker', output_modalities: ['image'] }, { id: 'image-dialog', output_modalities: ['text'] }, { id: 'gpt-vectors', output_modalities: ['embedding'] }, { id: 'embedding-v2' }, { id: ' deep-think ' }, { id: '' }, { id: 'bad\u0007name' }, { id: 'x'.repeat(257) }, { nope: 1 }] }) }
 	: { ok: false, status, json: async () => ({ error: 'denied' }) };
 const comboStatus = () => 200;
 const comboFetch = async (url, init) => {
@@ -600,7 +600,7 @@ assert(extraCalls[0].init.signal instanceof AbortSignal, 'The extra request can 
 for (const value of combo.persisted.values()) assert(!String(value).includes(comboKey), 'The client key never reaches storage');
 for (const value of combo.session.values()) assert(!String(value).includes(comboKey), 'The client key never reaches the session store');
 const comboOptions = combo.item('summary-model-select').childNodes.map(n => n.value);
-assert.deepEqual(comboOptions, ['', 'combo-chat', 'gpt-alpha-1'], 'Unique valid identifiers from data[].id, kept exactly as reported');
+assert.deepEqual(comboOptions, ['', 'combo-chat', 'gpt-alpha-1', 'image-dialog'], 'Unique valid identifiers from data[].id, kept exactly as reported');
 assert(comboOptions.includes('combo-chat'), 'The virtual alias the credential catalog cannot see is offered');
 assert(!comboOptions.includes(' deep-think '), 'An identifier is never repaired by trimming into a different model');
 assert(!comboOptions.includes('bad\u0007name'), 'A control character disqualifies an identifier');

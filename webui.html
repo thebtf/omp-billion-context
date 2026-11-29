@@ -2856,10 +2856,10 @@
 				const id = typeof entry === 'string' ? entry : entry?.id;
 				if (!validModelID(id)) return null;
 				const outputs = entry?.architecture?.output_modalities ?? entry?.output_modalities ?? entry?.modalities?.output;
-				if (Array.isArray(outputs) && outputs.length) return [id, outputs.includes('text') ? 1 : -1];
-				if (/(?:embed|rerank|dall-e|imagen|whisper|transcri|stable[-_. ]?diffusion|speech|text-to-(?:image|video)|(?:^|[/_.-])(?:tts|sora|veo|flux|image|video|audio|moderation)(?:[/_.:\d-]|$))/i.test(id)) return [id, -1];
+				if (Array.isArray(outputs) && outputs.length) return [id, outputs.includes('text') ? 3 : -3];
 				const endpoints = entry?.supported_endpoints;
-				if (Array.isArray(endpoints) && endpoints.length) return [id, endpoints.some(x => typeof x === 'string' && /(?:chat\/completions|responses|messages)$/.test(x)) ? 1 : -1];
+				if (Array.isArray(endpoints) && endpoints.length) return [id, endpoints.some(x => typeof x === 'string' && /(?:chat\/completions|responses|messages)$/.test(x)) ? 2 : -2];
+				if (/(?:embed|rerank|dall-e|imagen|whisper|transcri|stable[-_. ]?diffusion|speech|text-to-(?:image|video)|(?:^|[/_.-])(?:tts|sora|veo|flux|image|video|audio|moderation)(?:[/_.:\d-]|$))/i.test(id)) return [id, -1];
 				return [id, /(?:^|[/:_-])(?:gpt|claude|gemini|gemma|deepseek|llama|qwen|mistral|mixtral|devstral|codestral|command-r|grok|glm|kimi|o[134])(?:[.\d:_/-]|$)/i.test(id) ? 1 : 0];
 			}
 
@@ -2868,10 +2868,10 @@
 				for (const list of [summaryRecord.catalog, summaryRecord.extra]) {
 					for (const [id, kind] of list.models) {
 						const old = kinds.get(id);
-						kinds.set(id, old === -1 || kind === -1 ? -1 : old || kind);
+						if (old === undefined || Math.abs(kind) > Math.abs(old) || (Math.abs(kind) === Math.abs(old) && kind < old)) kinds.set(id, kind);
 					}
 				}
-				return [...kinds].filter(([, kind]) => kind === 1 || (kind === 0 && summaryRecord.extraOpen)).map(([id]) => id).sort();
+				return [...kinds].filter(([, kind]) => kind > 0 || (kind === 0 && summaryRecord.extraOpen)).map(([id]) => id).sort();
 			}
 
 			function shownTitle(row) {return text(row.title).trim() || t('session.untitled') + ' · ' + text(row.id).replace(/^legacy-/, '').slice(0, 8);}

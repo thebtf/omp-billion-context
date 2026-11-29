@@ -182,7 +182,7 @@ export function createHost(directory) {
 			if (!ranges.every(r => planned.has(r.startRef + ':' + r.endRef))) return reject('The proposed fold no longer matches the safe segments for this turn.');
 			for (const r of ranges) {
 				const refs = evidenceRefs(messages, planned.get(r.startRef + ':' + r.endRef));
-				if ([...refs].some(id => !r.summary.includes(id))) return reject('The summary omitted a concrete identifier from a constraint or error. No fold was saved.');
+				if ([...refs].some(id => !new RegExp('\\b' + id + '\\b').test(r.summary))) return reject('The summary omitted a concrete identifier from a constraint or error. No fold was saved.');
 			}
 		}
 		const folded = core.applyCompression({ messages, state: structuredClone(record.state), config, ranges });
