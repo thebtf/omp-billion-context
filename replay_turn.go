@@ -39,7 +39,7 @@ func (t *kernelTurn) replayProof(ctx context.Context) (*replayProof, error) {
 	return &replayProof{Version: replayWitnessVersion, Count: count, Prefix: prefix, Full: full, Base: boundary.Revision, Turn: t.revision}, nil
 }
 
-// This is a single host call with no projection, private-tool parser, fold retry or session writes.
+// Forward once without changing the verified branch. Usage is kept outside its record.
 func (t *kernelTurn) forwardReplay(ctx context.Context, emit func([]byte) error) ([]byte, *rpcError) {
 	var transport struct {
 		Model  string
@@ -56,7 +56,10 @@ func (t *kernelTurn) forwardReplay(ctx context.Context, emit func([]byte) error)
 	if transport.Stream {
 		method = hostModelExecuteStream
 	}
-	if failure := t.p.call(method, t.request(t.original, transport.Stream), &res); failure != nil {
+	call, settle := t.p.cacheObserved(ctx, t.session, t.req.Format, "passthrough", "", t.p.call)
+	completed := false
+	defer func() { settle(completed) }()
+	if failure := call(method, t.request(t.original, transport.Stream), &res); failure != nil {
 		return nil, failure
 	}
 	if err := ctx.Err(); err != nil {
@@ -72,13 +75,14 @@ func (t *kernelTurn) forwardReplay(ctx context.Context, emit func([]byte) error)
 		return nil, providerFailure(res)
 	}
 	if !transport.Stream {
+		completed = true
 		return res.Body, nil
 	}
 	if res.StreamID == "" {
 		return nil, kernelError("invalid_stream", "CPA returned no stream", 502)
 	}
 	end := replayStreamEnd{format: t.req.Format}
-	failure := drainHostStream(ctx, t.p.call, res.StreamID, func(payload []byte) (bool, *rpcError) {
+	failure := drainHostStream(ctx, call, res.StreamID, func(payload []byte) (bool, *rpcError) {
 		if !end.observe(payload) {
 			return false, kernelError("invalid_stream", "Model stream frame too large", 502)
 		}
@@ -90,5 +94,6 @@ func (t *kernelTurn) forwardReplay(ctx context.Context, emit func([]byte) error)
 	if failure == nil && !end.complete() {
 		failure = kernelError("incomplete_stream", "The provider stream ended before its terminal event", 502)
 	}
+	completed = failure == nil
 	return nil, failure
 }

@@ -79,7 +79,7 @@ export function createHost(directory) {
 		if (request.op === 'dashboard') return store.dashboard(request.target);
 		if (request.op === 'configure') {
 			const name = ['summaryModel', 'handoffHistory', 'visibilityMarkers'].find(key => Object.hasOwn(request, key));
-			return store.configure(name, request[name]);
+			return store.configure(name, request[name], request.summaryEffort);
 		}
 		if (!/^[0-9a-f]{64}$/.test(request.session)) throw new Error('Invalid session ID');
 		if (request.op === 'boundary') return store.boundary(request.session);
@@ -90,13 +90,12 @@ export function createHost(directory) {
 			return {};
 		}
 		if (request.op === 'cache') {
-			const record = await store.get(request.session);
-			if (record) {
-				const usage = request.usage ?? {};
-				observeCache(record, request.phase, usage);
-				if (request.phase !== 'auxiliary' && request.completed) observePayback(record, request.projection, usage);
-				await store.put(record);
-			}
+			const usage = request.usage ?? {};
+			const record = request.phase === 'passthrough' ? null : await store.get(request.session);
+			if (!record) { await store.recordPassthrough(request.session, usage, request.phase); return {}; }
+			observeCache(record, request.phase, usage);
+			if (request.phase !== 'auxiliary' && request.completed) observePayback(record, request.projection, usage);
+			await store.put(record);
 			return {};
 		}
 		const adapter = Object.hasOwn(formats, request.format) && formats[request.format];
@@ -116,8 +115,9 @@ export function createHost(directory) {
 		const activeLength = lastUser < 0 ? messages.length : messages.length - lastUser;
 		const config = activeLength > baseConfig.preserveRecentMessages ? { ...baseConfig, preserveRecentMessages: activeLength } : baseConfig;
 		const now = new Date().toISOString();
-		const { summaryModel: configuredModel } = await store.settings();
+		const { summaryModel: configuredModel, summaryEffort: configuredEffort } = await store.settings();
 		const summaryModel = typeof request.summaryModel === 'string' ? request.summaryModel : configuredModel;
+		const summaryEffort = typeof request.summaryModel === 'string' ? (request.summaryEffort ?? '') : configuredEffort;
 		const dedicated = request.dedicated === true || Boolean(summaryModel);
 		const tokens = messages.reduce((n, m) => n + defaultCountTokens(m.text ?? ''), 0);
 		const tools = adapter.tools.filter(t => !(request.body.tools ?? []).some(existing => nameOf(existing) === nameOf(t)));
@@ -163,7 +163,7 @@ export function createHost(directory) {
 			await store.put(record);
 			if (dedicated) {
 				const body = turn.state.blocks.some(b => b.active) ? dedicatedBody(request.format, request.body, decoded, projected) : request.body;
-				return { body, projection, ...(handoffTurn ? { handoffTurn } : {}), summaryModel, foldRecommended: Boolean(turn.nudge?.shouldInject && record.summaryRanges.length) };
+				return { body, projection, ...(handoffTurn ? { handoffTurn } : {}), summaryModel, summaryEffort, foldRecommended: Boolean(turn.nudge?.shouldInject && record.summaryRanges.length) };
 			}
 			if (request.singleResponse && request.format === 'openai-response') {
 				const body = turn.state.blocks.some(b => b.active) ? { ...request.body, input: patchResponsesInput(decoded, projected) } : request.body;

@@ -1,7 +1,7 @@
 import { displayName } from './title.mjs';
 import { sessionHandoff } from './handoff.mjs';
 import { paybackView } from './payback.mjs';
-import { cacheView } from './cache.mjs';
+import { cacheView, observeCache, validPassthrough } from './cache.mjs';
 import { defaultCountTokens } from 'acp-kernel';
 import { createHash, randomUUID } from 'node:crypto';
 import { open, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
@@ -57,6 +57,8 @@ const outcomes = ['saved', 'failed', 'skipped'];
 // The alias an operator picked, not the deployment that answered it: only the
 // requested id is recorded, so the dashboard never claims a physical backend.
 const validAlias = value => typeof value === 'string' && Buffer.byteLength(value) <= 256 && value.trim() === value && !/\p{Cc}/u.test(value);
+
+const validEffort = value => ['', 'low', 'medium', 'high', 'xhigh'].includes(value);
 
 function summaryView(value) {
 	if (!value || !validAlias(value.model) || !value.model || !outcomes.includes(value.outcome)) return null;
@@ -128,11 +130,13 @@ export function createStore(root) {
 	const rows = new Map();
 	const archives = new Map();
 	const caches = new Map();
+	const passthrough = new Map();
 	let loaded;
 	let indexed;
 	let visibility = true;
 	let consent = null;
 	let summaryModel = '';
+	let summaryEffort = '';
 	let configWrites = Promise.resolve();
 
 	async function scanLegacy(parent, depth = 0) {
@@ -156,10 +160,17 @@ export function createStore(root) {
 			consent = typeof config.handoffConsent === 'string' ? config.handoffConsent : null;
 			if (config.summaryModel !== undefined && !validAlias(config.summaryModel)) throw new Error('Invalid summary model setting');
 			summaryModel = config.summaryModel ?? '';
+			if (config.summaryEffort !== undefined && (!validEffort(config.summaryEffort) || (!summaryModel && config.summaryEffort))) throw new Error('Invalid summary effort setting');
+			summaryEffort = config.summaryEffort ?? '';
 		} catch (error) { if (error.code !== 'ENOENT') throw error; }
 	}
 	async function buildIndex() {
 		for (const entry of await readdir(dir, { withFileTypes: true })) {
+			if (entry.isFile() && entry.name.endsWith('.cache')) {
+				const id = entry.name.slice(0, -6);
+				if (keyPattern.test(id) && !passthrough.has(id)) await readPassthrough(id);
+				continue;
+			}
 			const id = entry.name.replace(/\.session$/, '');
 			if (!entry.isFile() || entry.name !== id + '.session' || !keyPattern.test(id)) continue;
 			const meta = JSON.parse(await readFile(join(dir, entry.name), true));
@@ -188,6 +199,27 @@ export function createStore(root) {
 		if (!record.savingsCoverage && Array.isArray(record.state?.blocks)) updateSavings(record);
 		return record;
 	}
+	// Untracked replays may report usage but must never modify a saved branch or handoff.
+	async function readPassthrough(id) {
+		if (passthrough.get(id)) return passthrough.get(id);
+		try {
+			const stats = JSON.parse(await readFile(join(dir, id + '.cache')));
+			if (!passthrough.get(id)) passthrough.set(id, validPassthrough(stats) ? stats : null);
+		} catch (error) {
+			if (error.code !== 'ENOENT' && !passthrough.get(id)) passthrough.set(id, null);
+		}
+		return passthrough.get(id);
+	}
+	async function recordPassthrough(id, usage, phase) {
+		if (!keyPattern.test(id)) throw new Error('Invalid session ID');
+		await ready();
+		const previous = await readPassthrough(id);
+		if (previous === null) throw new Error('Cannot replace unreadable cache measurements');
+		const record = { cacheStats: structuredClone(previous) };
+		observeCache(record, phase === 'auxiliary' ? phase : 'passthrough', usage);
+		await save(join(dir, id + '.cache'), JSON.stringify(record.cacheStats));
+		passthrough.set(id, record.cacheStats);
+	}
 	async function boundary(id) {
 		await ready();
 		try {
@@ -205,8 +237,9 @@ export function createStore(root) {
 		rows.set(record.id, meta);
 		if (record.cacheStats) caches.set(record.id, record.cacheStats);
 	}
-	async function settings() { await ready(); return { visibilityMarkers: visibility, handoffHistory: Boolean(consent), summaryModel }; }
-	function configure(name, value) {
+	async function settings() { await ready(); return { visibilityMarkers: visibility, handoffHistory: Boolean(consent), summaryModel, summaryEffort }; }
+	function configure(name, value, effort) {
+		if (effort !== undefined && (name !== 'summaryModel' || !validEffort(effort) || (!value && effort))) throw new Error('Invalid summary effort');
 		if (name === 'summaryModel') {
 			if (!validAlias(value)) throw new Error('Invalid summary model');
 		} else if (!['visibilityMarkers', 'handoffHistory'].includes(name) || typeof value !== 'boolean') throw new Error('Expected boolean');
@@ -215,8 +248,9 @@ export function createStore(root) {
 			const next = name === 'visibilityMarkers' ? value : visibility;
 			const generation = name === 'handoffHistory' ? (value ? consent ?? randomUUID() : null) : consent;
 			const model = name === 'summaryModel' ? value : summaryModel;
-			await save(join(dir, 'settings.json'), JSON.stringify({ visibilityMarkers: next, handoffConsent: generation, summaryModel: model }));
-			visibility = next; consent = generation; summaryModel = model; return settings();
+			const level = name === 'summaryModel' && effort !== undefined ? effort : model === summaryModel ? summaryEffort : '';
+			await save(join(dir, 'settings.json'), JSON.stringify({ visibilityMarkers: next, handoffConsent: generation, summaryModel: model, summaryEffort: level }));
+			visibility = next; consent = generation; summaryModel = model; summaryEffort = level; return settings();
 		});
 		configWrites = pending.catch(() => { }); return pending;
 	}
@@ -247,7 +281,7 @@ export function createStore(root) {
 			const record = await get(id);
 			if (!record) return null;
 			if (detail[2] === 'handoff') return sessionHandoff(record);
-			return { session: row(record), payback: paybackView(record), cache: cacheView([record.cacheStats]), blocks: record.blockList ?? [], events: record.events ?? [] };
+			return { session: row(record), payback: paybackView(record), cache: cacheView([record.cacheStats, passthrough.get(id)]), blocks: record.blockList ?? [], events: record.events ?? [] };
 		}
 		const list = [...rows.values()].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '') || a.id.localeCompare(b.id));
 		if (url.pathname === '/__bili/overview') {
@@ -257,7 +291,7 @@ export function createStore(root) {
 			const latestFold = recentFold ? { session: latest, payback: paybackView(recentFold), block: recentFold.blockList.at(-1) ?? null, events: recentFold.events.slice(-3).reverse() } : null;
 			const tokensSaved = total('tokensSaved');
 			const lastSummary = list.reduce((latest, item) => item.lastSummary && (!latest || item.lastSummary.at > latest.at) ? item.lastSummary : latest, null);
-			return { summaryModel, lastSummary, latestFold, cache: cacheView(caches.values()), sessions: list.length, blocks: total('blocks'), tokensSaved, ...(tokensSaved === null ? { savingsCoverage: knownPart(list) } : {}), recent: list.slice(0, 12), visibilityMarkers: visibility };
+			return { summaryModel, summaryEffort, lastSummary, latestFold, cache: cacheView([...caches.values(), ...passthrough.values()]), sessions: list.length, blocks: total('blocks'), tokensSaved, ...(tokensSaved === null ? { savingsCoverage: knownPart(list) } : {}), recent: list.slice(0, 12), visibilityMarkers: visibility };
 		}
 		if (url.pathname !== '/__bili/sessions') return null;
 		const needle = (url.searchParams.get('q') ?? '').slice(0, 200).toLowerCase();
@@ -287,5 +321,5 @@ export function createStore(root) {
 		}
 		return coverage;
 	}
-	return { get, put, boundary, dashboard, configure, settings, summaryAttempt, get handoffConsent() { return consent; } };
+	return { get, put, boundary, recordPassthrough, dashboard, configure, settings, summaryAttempt, get handoffConsent() { return consent; } };
 }

@@ -151,13 +151,15 @@ func TestUntrackedReplayForwardsOneRawResponse(t *testing.T) {
 						return map[string]any{"count": 1, "revision": "old"}, ""
 					case "prepare":
 						return map[string]any{"untrackedReplay": true}, ""
+					case "cache":
+						return nil, ""
 					}
 					return nil, "unexpected state mutation"
 				}), nil
 			}
-			turn := kernelTurn{p: p, req: executorRequest{Model: "fixture", Format: chat, SourceFormat: chat, Stream: tc.stream, HostCallbackID: "context", Metadata: map[string]any{"caller_scope": "owner"}}, original: body}
+			turn := kernelTurn{p: p, req: executorRequest{Model: "fixture", Format: chat, SourceFormat: chat, Stream: tc.stream, HostCallbackID: "context", Metadata: map[string]any{"caller_scope": "owner"}}, session: strings.Repeat("a", 64), original: body}
 			answer, f := turn.run(context.Background(), func(data []byte) error { clientFrames = append(clientFrames, bytes.Clone(data)); return nil })
-			if !reflect.DeepEqual(ops, []string{"boundary", "prepare"}) {
+			if !reflect.DeepEqual(ops, []string{"boundary", "prepare", "cache"}) {
 				t.Fatalf("worker ops: %v", ops)
 			}
 			if tc.stream {

@@ -44,6 +44,7 @@ const decision = 'Release on Friday only after both required checks pass.';
 const summaryReceipt = 'SUMMARY_FROM_B: ' + decision + ' The later task is still open.';
 const modelTitle = 'Friday release checks';
 const nativeModel = 'native-messages-fixture';
+let cacheProbe;
 const auxiliary = [];
 const summaryProvider = createServer(async (req, res) => {
 	const chunks = []; for await (const chunk of req) chunks.push(chunk);
@@ -89,6 +90,17 @@ const upstream = createServer(async (req, res) => {
 		for await (const chunk of req) chunks.push(chunk);
 		const body = JSON.parse(Buffer.concat(chunks));
 		requests.push({ path: req.url, auth: req.headers.authorization, engineToken: req.headers['x-omp-bili-access'], body });
+		if (cacheProbe) {
+			const usage = { prompt_tokens: 100, completion_tokens: 1, total_tokens: 101, ...cacheProbe };
+			const envelope = { id: 'chatcmpl-cache-fixture', created: 1, model: body.model };
+			if (body.stream) {
+				res.writeHead(200, { 'content-type': 'text/event-stream' });
+				for (const part of [{ choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: null }] }, { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }, { choices: [], usage }]) res.write('data: ' + JSON.stringify({ ...envelope, object: 'chat.completion.chunk', ...part }) + '\n\n');
+				return res.end('data: [DONE]\n\n');
+			}
+			res.writeHead(200, { 'content-type': 'application/json' });
+			return res.end(JSON.stringify({ ...envelope, object: 'chat.completion', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }], usage }));
+		}
 		if (refusalStatus) {
 			const status = refusalStatus;
 			res.writeHead(status, { 'content-type': 'application/json' });
@@ -305,7 +317,7 @@ try {
 		};
 		assert.notEqual(await digest(pluginPath), await digest(replacementLibrary), 'Replacement must be a distinct native image built from the same source');
 	}
-	await writeFile(cpaConfig, `host: 127.0.0.1\nport: ${cpaPort}\nauth-dir: ${JSON.stringify(join(scratch, 'auth'))}\naccess:\n  api-keys: [${clientKey}, synthetic-other-client]\nrouting:\n  strategy: fill-first\nremote-management:\n  secret-key: ${managementKey}\n  disable-control-panel: true\nplugins:\n  enabled: true\n  dir: ${JSON.stringify(pluginDir)}\n  configs:\n    omp-billion-context:\n      enabled: true\napi-keys:\n  claude:\n    - name: native-messages-test\n      base-url: ${nativeUrl}\n      request-retry: 0\n      keys:\n        - api-key: synthetic-native-only\n      models:\n        - name: claude-sonnet-4-6\n          alias: ${nativeModel}\nopenai-compatibility:\n  - name: fake\n    base-url: ${upstreamUrl}/v1\n    api-key-entries:\n      - api-key: ${upstreamKey}\n      - api-key: synthetic-cpa-backup\n    models:\n      - name: ${target}\n        alias: ${model}\n      - name: ${preflightModel}\n  - name: summary-fixture\n    base-url: ${summaryUrl}/v1\n    api-key-entries:\n      - api-key: synthetic-summary-provider\n    models:\n      - name: ${summaryTarget}\n        alias: ${summaryAlias}\n`);
+	await writeFile(cpaConfig, `host: 127.0.0.1\nport: ${cpaPort}\nauth-dir: ${JSON.stringify(join(scratch, 'auth'))}\naccess:\n  api-keys: [${clientKey}, synthetic-other-client]\nrouting:\n  strategy: fill-first\nremote-management:\n  secret-key: ${managementKey}\n  disable-control-panel: true\nplugins:\n  enabled: true\n  dir: ${JSON.stringify(pluginDir)}\n  configs:\n    omp-billion-context:\n      enabled: true\napi-keys:\n  claude:\n    - name: native-messages-test\n      base-url: ${nativeUrl}\n      request-retry: 0\n      keys:\n        - api-key: synthetic-native-only\n      models:\n        - name: claude-sonnet-4-6\n          alias: ${nativeModel}\nopenai-compatibility:\n  - name: fake\n    base-url: ${upstreamUrl}/v1\n    api-key-entries:\n      - api-key: ${upstreamKey}\n      - api-key: synthetic-cpa-backup\n    models:\n      - name: ${target}\n        alias: ${model}\n        thinking: {levels: [low, medium, high, xhigh]}\n      - name: ${preflightModel}\n  - name: summary-fixture\n    base-url: ${summaryUrl}/v1\n    api-key-entries:\n      - api-key: synthetic-summary-provider\n    models:\n      - name: ${summaryTarget}\n        alias: ${summaryAlias}\n        thinking: {levels: [low, medium, high, xhigh]}\n`);
 	const cpa = start(cpaPath, ['-config', cpaConfig, '-local-model', '-password', localPassword], {});
 	await startHeartbeat(cpa, cpaUrl);
 	const managementHeaders = { 'x-management-key': managementKey };
@@ -361,7 +373,7 @@ try {
 	assert.deepEqual(await engineDirs(), [], 'Reading the shell and making denied requests must not start bili');
 	await assert.rejects(stat(join(dataRoot, 'runtime')), { code: 'ENOENT' });
 
-	const saveSummary = summaryModel => bridge(bridgeTarget('/__bili/settings'), { method: 'PUT', headers: { ...managementHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ summaryModel }) });
+	const saveSummary = (summaryModel, summaryEffort) => bridge(bridgeTarget('/__bili/settings'), { method: 'PUT', headers: { ...managementHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ summaryModel, summaryEffort }) });
 	const catalog = await readWebUI('/__bili/summary-models'); assert.equal(catalog.status, 200);
 	const models = await catalog.json(); assert.deepEqual(Object.keys(models), ['models']); assert(models.models.includes(model) && models.models.includes(summaryAlias), JSON.stringify(models));
 	assert.deepEqual(models.models, [...new Set(models.models)].sort());
@@ -823,11 +835,12 @@ try {
 	const edits = { edits: [{ type: 'compact_20260112' }] };
 	const checkpoint = { type: 'compaction', content: 'Native checkpoint: preserve the original outcome.' };
 	const baseNative = { model: nativeModel, max_tokens: 512, messages: nativeHistory };
-	assert.equal((await saveSummary(summaryAlias)).status, 200);
+	assert.equal((await saveSummary(summaryAlias, 'medium')).status, 200);
 	const beforeAux = auxiliary.length;
 	const seed = await call('messages', baseNative, nativeHeaders);
 	assert.equal(seed.status, 200, await seed.text());
 	assert(auxiliary.length > beforeAux, 'The positive control must exercise the configured summary provider');
+	assert(auxiliary.slice(beforeAux).every(b => b.reasoning_effort === 'medium'), 'Messages caller must reach the registered summary receiver with its saved effort');
 	assert(JSON.stringify(nativeRequests.at(-1).body.messages).includes(summaryReceipt), 'The native receiver must first see an actual bili fold in this history');
 
 	// Replay witness: a saved fold is bound to the exact history that produced it.
@@ -991,7 +1004,7 @@ try {
 	assert.deepEqual(await runtimeSnapshot(runtimeParent), originalRuntime, 'Real requests must not modify the installed runtime');
 	const savingsBeforeImport = (await (await readWebUI('/__bili/overview')).json()).tokensSaved;
 	assert(Number.isFinite(savingsBeforeImport));
-	assert.equal((await saveSummary(summaryAlias)).status, 200);
+	assert.equal((await saveSummary(summaryAlias, 'medium')).status, 200);
 	await stopCPA(cpa, dataRoot);
 	assert.deepEqual(await runtimeSnapshot(runtimeParent), originalRuntime, 'Shutdown must retain the immutable runtime and stable lock');
 
@@ -1039,15 +1052,21 @@ try {
 	const restartedListing = await ready(`${cpaUrl}/v0/management/plugins`, restarted, managementHeaders);
 	assert.equal(restartedListing.plugins.find(plugin => plugin.id === 'omp-billion-context')?.registered, true);
 	assert.deepEqual(await engineDirs(), [], 'Restart must not start an engine before its first supported request');
-	assert.equal((await (await readWebUI('/__bili/settings')).json()).summaryModel, summaryAlias);
+	const restoredSettings = await (await readWebUI('/__bili/settings')).json();
+	assert.equal(restoredSettings.summaryModel, summaryAlias); assert.equal(restoredSettings.summaryEffort, 'medium');
 	const restoredReply = await call('messages', { ...witnessBody(false), messages: witnessAppend }, witnessHeaders);
 	assert.equal(restoredReply.status, 200, await restoredReply.text());
 	const restoredWire = nativeRequests.at(-1).body;
 	assert.deepEqual(restoredWire.messages.slice(0, witnessAnchor + 1), witnessReplay.messages.slice(0, witnessAnchor + 1));
 	assert.equal(toolResultOf(restoredWire), undefined, 'A restarted CPA must reuse the witnessed Messages fold');
-	assert.equal((await saveSummary('')).status, 200);
 	const imported = await (await readWebUI('/__bili/overview')).json();
 	assert.equal(imported.tokensSaved, savingsBeforeImport + 1014, 'Archive must contribute 1024 input tokens minus 10 summary tokens despite the stale session zero');
+	const restartedAux = auxiliary.length;
+	const newHistoryAfterRestart = [{ role: 'user', content: 'Independent effort persistence check.' }, ...nativeHistory.slice(1)];
+	const restartedFold = await call('messages', { ...baseNative, messages: newHistoryAfterRestart }, { 'x-acp-session': 'summary-effort-restart' });
+	assert.equal(restartedFold.status, 200, await restartedFold.text());
+	assert(auxiliary.length > restartedAux && auxiliary.slice(restartedAux).every(body => body.model === summaryTarget && body.reasoning_effort === 'medium'), 'The receiver must get the saved model and effort on a new fold after restart');
+	assert.equal((await saveSummary('')).status, 200);
 	assert.equal(await readFile(archive, 'utf8'), legacyBody, 'Import is read-only');
 	console.log('CPA Overview includes the archive’s estimated saving of 1014 tokens instead of its stale zero');
 	const handoffRoute = `/__bili/sessions/${foldedSessionId}/handoff`;
@@ -1131,16 +1150,17 @@ try {
 	summaryMode = undefined;
 	console.log('Preflight accepted visible summary text and refused the reasoning-only response without forwarding the original history');
 	assert.deepEqual(await runtimeSnapshot(runtimeParent), originalRuntime, 'Warm requests must leave installed runtime files unchanged');
-	assert.equal((await saveSummary(summaryAlias)).status, 200);
+	assert.equal((await saveSummary(summaryAlias, 'low')).status, 200);
 	for (const mode of ['proactive', 'overflow', 'refused']) {
 		const old = Array.from({ length: mode === 'proactive' ? 37 : 21 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${decision} Trace ${i}. ` + (`archive_${i}_ `).repeat(mode === 'proactive' ? 2700 : 260) }));
 		const history = [{ role: 'system', content: 'PRIVATE_SYSTEM_SENTINEL' }, ...old, { role: 'user', content: 'RECENT_USER_SENTINEL: what remains open?' }];
 		const mainStart = requests.length, auxStart = auxiliary.length;
 		dedicatedOverflow = mode !== 'proactive'; declineSummary = mode === 'refused';
-		const result = await call('chat/completions', { model, messages: history, prompt_cache_key: 'MAIN_CACHE_SENTINEL', reasoning_effort: 'high' }, { 'x-acp-session': 'dedicated-' + mode });
+		const result = await call('chat/completions', { model, messages: history, prompt_cache_key: 'MAIN_CACHE_SENTINEL', reasoning_effort: 'xhigh' }, { 'x-acp-session': 'dedicated-' + mode });
 		const text = await result.text(); const main = requests.slice(mainStart).map(r => r.body), aux = auxiliary.slice(auxStart);
 		assert(aux.length > 0, mode + ' did not reach the selected summary provider');
-		assert(aux.every(b => b.model === summaryTarget && !JSON.stringify(b).includes('RECENT_USER_SENTINEL') && !JSON.stringify(b).includes('PRIVATE_SYSTEM_SENTINEL') && !JSON.stringify(b).includes('MAIN_CACHE_SENTINEL') && !b.reasoning_effort));
+		assert(aux.every(b => b.model === summaryTarget && !JSON.stringify(b).includes('RECENT_USER_SENTINEL') && !JSON.stringify(b).includes('PRIVATE_SYSTEM_SENTINEL') && !JSON.stringify(b).includes('MAIN_CACHE_SENTINEL') && b.reasoning_effort === 'low'), 'The separate model must receive its saved low effort');
+		assert(main.every(b => b.reasoning_effort === 'xhigh'), 'The chat keeps its own effort');
 		assert(main.every(b => b.model === target && !(b.tools ?? []).some(t => ['compress', 'acp_status'].includes(t.function?.name))));
 		if (declineSummary) {
 			assert(result.status >= 400, text); assert(main.every(b => !JSON.stringify(b.messages).includes('SUMMARY_FROM_B')));
@@ -1159,6 +1179,13 @@ try {
 			assert(JSON.stringify(main.at(-1).messages).includes('RECENT_USER_SENTINEL') && main.at(-1).prompt_cache_key === 'MAIN_CACHE_SENTINEL');
 			if (mode === 'proactive') { assert.equal(main.length, 1, 'Main model must not write even the first draft'); assert.equal(aux.length, 1, 'An advisory fold must not fan out to eight auxiliary calls'); }
 		}
+		if (mode === 'proactive') {
+			const auxStart = auxiliary.length, mainCount = requests.length;
+			const result = await call('responses', { model, input: history, stream: true, store: true, reasoning: { effort: 'high' } }, { 'x-acp-session': 'dedicated-responses-effort' });
+			const wire = await result.text(); assert.equal(result.status, 200, wire.slice(0, 800));
+			assert(wire.includes('response.completed')); assert.equal(requests.length, mainCount + 1);
+			assert(auxiliary.length > auxStart && auxiliary.slice(auxStart).every(b => b.reasoning_effort === 'low'), 'Responses caller uses its saved summary effort at the receiver');
+		}
 		const observation = (await (await readWebUI('/__bili/overview')).json()).lastSummary;
 		assert.equal(observation?.model, summaryAlias); assert.equal(observation.outcome, declineSummary ? 'failed' : 'saved');
 		console.log(`Dedicated summary ${mode}: received by auxiliary ${summaryTarget}; ${aux.length} summary calls, ${main.length} main calls`);
@@ -1168,6 +1195,30 @@ try {
 	assert(lanes.chat.requests > 0 && lanes.auxiliary.requests > 0 && lanes.chat.reported > 0);
 	assert.equal(lanes.requests, lanes.chat.requests + lanes.auxiliary.requests);
 	assert.equal((await saveSummary('')).status, 200);
+
+	const exactCache = async () => (await (await readWebUI('/__bili/overview')).json()).cache.exact;
+	for (const [name, endpoint, stream, fields, expected] of [
+		['ordinary', 'chat/completions', false, { prompt_tokens_details: { cached_tokens: 80, cache_write_tokens: 12 } }, [80, 20]],
+		['deepseek-hit', 'chat/completions', false, { prompt_cache_hit_tokens: 80, prompt_cache_miss_tokens: 20 }, [80, 20]],
+		['deepseek-full-miss', 'chat/completions', false, { prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 100 }, [0, 100]],
+		['missing', 'chat/completions', false, {}, null],
+		['translated-missing', 'responses', true, {}, null],
+		['translated-zero', 'responses', true, { prompt_tokens_details: { cached_tokens: 0 } }, null],
+		['conflict', 'chat/completions', false, { prompt_tokens_details: { cached_tokens: 60 }, prompt_cache_hit_tokens: 80, prompt_cache_miss_tokens: 20 }, null],
+	]) {
+		const before = await exactCache(), started = requests.length; cacheProbe = fields;
+		const turns = [{ role: 'user', content: 'Count input ' + name }];
+		const res = await call(endpoint, { model, stream, ...(endpoint === 'responses' ? { input: turns, store: true } : { messages: turns }) }, { 'x-acp-session': 'exact-cache-' + name });
+		assert.equal(res.status, 200, await res.text()); cacheProbe = undefined;
+		const after = await exactCache();
+		assert.equal(requests.length - started, 1, name); assert.equal(after.measuredCalls - before.measuredCalls, expected ? 1 : 0, name);
+		assert.equal(after.unknownCalls - before.unknownCalls, expected ? 0 : 1, name);
+		assert.deepEqual(['hitTokens', 'missTokens'].map(key => Number(after[key]) - Number(before[key])), expected ?? [0, 0], name);
+	}
+	const beforeRaw = await exactCache(), rawCount = nativeRequests.length;
+	const raw = await call('messages', witnessBody(true), witnessHeaders); assert.equal(raw.status, 200, await raw.text());
+	assert.equal(nativeRequests.length, rawCount + 1); assert.equal((await exactCache()).unknownCalls, beforeRaw.unknownCalls + 1);
+	console.log('Provider receiver confirmed integer hit/miss counts, explicit full miss, unknown translated zero, contradictory usage and one untracked call');
 
 	for (const [status, chosen] of [[502, model], [429, preflightModel]]) {
 		const before = requests.length;

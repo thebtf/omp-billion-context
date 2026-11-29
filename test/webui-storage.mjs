@@ -51,13 +51,13 @@ function tab(fetch, persisted = new Map(), options = {}) {
 const response = (status, result = overview) => ({ status, ok: status === 200, json: async () => result });
 const auth = async (_url, init) => response(init.headers['X-Management-Key'] === fixtureKey ? 200 : 401);
 const a = tab(auth); a.login('wrong'); await tick(); assert.equal(a.persisted.has(keyName), false); assert(a.item('management-key'));
-a.login(fixtureKey); await tick(); assert.equal(a.persisted.get(keyName), fixtureKey); assert(a.item('cache-share'));
+a.login(fixtureKey); await tick(); assert.equal(a.persisted.get(keyName), fixtureKey); assert(a.item('cache-label'));
 a.click('dismiss-notice'); assert.equal(a.item('priority-notice'), undefined);
-const b = tab(auth, a.persisted); await tick(); assert(b.item('cache-share')); assert.equal(b.item('priority-notice'), undefined);
+const b = tab(auth, a.persisted); await tick(); assert(b.item('cache-label')); assert.equal(b.item('priority-notice'), undefined);
 a.session.set(keyName, fixtureKey); a.click('lock'); assert(!a.persisted.has(keyName)); assert(!a.session.has(keyName));
 b.storageEvent('unrelated', null); b.storageEvent(keyName, 'other'); assert.equal(b.reloaded, 0); b.storageEvent(keyName, null); assert.equal(b.reloaded, 1);
 let finish;
-const pending = tab(() => new Promise(resolve => { finish = resolve })); pending.login(fixtureKey); pending.storageEvent(keyName, null); finish(response(200)); await tick(); assert.equal(pending.persisted.has(keyName), false); assert.equal(pending.item('cache-share'), undefined);
+const pending = tab(() => new Promise(resolve => { finish = resolve })); pending.login(fixtureKey); pending.storageEvent(keyName, null); finish(response(200)); await tick(); assert.equal(pending.persisted.has(keyName), false); assert.equal(pending.item('cache-label'), undefined);
 console.log('Verified accepted and rejected credentials, durable dismissal, cross-tab lock and lock during pending login.');
 
 let finishBody, finishList, lastSignal, failNext = false;
@@ -432,8 +432,9 @@ let summaryCatalogSignal = null;
 const summaryScreen = overrides => tab(async (url, init) => {
 	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
 	if (init.method === 'PUT') {
-		summaryWrites.push({ target, body: JSON.parse(init.body), key: init.headers['X-Management-Key'] });
-		return response(200, { summaryModel: JSON.parse(init.body).summaryModel });
+		const written = JSON.parse(init.body);
+		summaryWrites.push({ target, body: written, key: init.headers['X-Management-Key'] });
+		return response(200, { summaryModel: written.summaryModel, summaryEffort: written.summaryEffort ?? '' });
 	}
 	if (target === '/__bili/summary-models') {
 		summaryCatalogSignal = init.signal;
@@ -455,7 +456,7 @@ const racingModel = tab(async (url, init) => {
 await tick(); racingModel.click('summary-model-edit'); await tick();
 const choice = racingModel.item('summary-model-select'); choice.value = 'gpt-new-alias'; choice.events.change(); racingModel.click('summary-model-save'); await tick();
 holdingOverview = true; racingModel.click('refresh'); await tick();
-acceptModel(response(200, { summaryModel: 'gpt-new-alias' })); await tick(); returnOverview(response(200, { ...overview, summaryModel: '' })); await tick();
+acceptModel(response(200, { summaryModel: 'gpt-new-alias', summaryEffort: 'low' })); await tick(); returnOverview(response(200, { ...overview, summaryModel: '' })); await tick();
 assert.equal(racingModel.item('summary-model-value').textContent, 'gpt-new-alias', 'A read started before the save cannot undo a confirmed model');
 
 const pickerTab = summaryScreen({ overview: { summaryModel: '' } });
@@ -480,7 +481,7 @@ assert.match(pickerTab.item('summary-model-preview').textContent, /own model doe
 pickerTab.click('summary-model-save');
 await tick();
 await tick();
-assert.deepEqual(summaryWrites, [{ target: '/__bili/settings', body: { summaryModel: 'gpt-beta-2' }, key: fixtureKey }], 'One explicit save carries exactly the chosen alias');
+assert.deepEqual(summaryWrites, [{ target: '/__bili/settings', body: { summaryModel: 'gpt-beta-2', summaryEffort: 'low' }, key: fixtureKey }], 'One explicit save carries the alias and its effort together');
 assert.equal(pickerTab.item('summary-model-value').textContent, 'gpt-beta-2');
 assert.equal(pickerTab.item('summary-model-status').attrs['data-tone'], 'ok');
 assert.equal(pickerTab.item('summary-model-select'), undefined, 'A confirmed save closes the picker');
@@ -499,7 +500,7 @@ cancelTab.item('summary-model-select').events.change({ preventDefault() { } });
 await tick();
 cancelTab.click('summary-model-cancel');
 await tick();
-assert.deepEqual(summaryWrites, [{ target: '/__bili/settings', body: { summaryModel: 'gpt-beta-2' }, key: fixtureKey }], 'Cancel writes nothing');
+assert.deepEqual(summaryWrites, [{ target: '/__bili/settings', body: { summaryModel: 'gpt-beta-2', summaryEffort: 'low' }, key: fixtureKey }], 'Cancel writes nothing');
 assert.equal(cancelTab.item('summary-model-value').textContent, 'gpt-alpha-1', 'Cancel keeps the saved choice');
 
 const emptyTab = summaryScreen({ overview: { summaryModel: 'gone-9' }, catalog: { models: [] } });
@@ -516,7 +517,7 @@ assert.equal(emptyTab.item('summary-model-save').disabled, undefined, 'Reset sur
 emptyTab.click('summary-model-save');
 await tick();
 await tick();
-assert.deepEqual(summaryWrites.at(-1), { target: '/__bili/settings', body: { summaryModel: '' }, key: fixtureKey }, 'Reset sends an empty alias');
+assert.deepEqual(summaryWrites.at(-1), { target: '/__bili/settings', body: { summaryModel: '', summaryEffort: '' }, key: fixtureKey }, 'Reset sends an empty alias and no effort');
 assert.equal(emptyTab.item('summary-model-value').textContent, 'Same as chat', 'A confirmed reset reads as the chat model');
 const offlinePicker = summaryScreen({ overview: { summaryModel: 'old-alias' }, catalogStatus: 503 });
 await tick(); offlinePicker.click('summary-model-edit'); await tick();
@@ -561,8 +562,9 @@ const comboStatus = () => 200;
 const comboFetch = async (url, init) => {
 	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
 	if (init.method === 'PUT') {
-		comboWrites.push(JSON.parse(init.body));
-		return response(200, { summaryModel: JSON.parse(init.body).summaryModel });
+		const written = JSON.parse(init.body);
+		comboWrites.push(written);
+		return response(200, { summaryModel: written.summaryModel, summaryEffort: written.summaryEffort ?? '' });
 	}
 	if (target === '/__bili/summary-models') return response(200, comboOverrides.catalog);
 	if (target === '/__bili/overview') return response(200, { ...overview, summaryModel: comboOverrides.overview.summaryModel });
@@ -613,7 +615,10 @@ console.log('Verified the optional client-key list: origin-bound request, immedi
 const rejectTab = (() => {
 	const tabbed = tab(async (url, init) => {
 		const target = new URL(url, 'http://local.invalid').searchParams.get('target');
-		if (init.method === 'PUT') return response(200, { summaryModel: JSON.parse(init.body).summaryModel });
+		if (init.method === 'PUT') {
+			const written = JSON.parse(init.body);
+			return response(200, { summaryModel: written.summaryModel, summaryEffort: written.summaryEffort ?? '' });
+		}
 		if (target === '/__bili/summary-models') return response(200, { models: ['gpt-alpha-1'] });
 		if (target === '/__bili/overview') return response(200, { ...overview, summaryModel: '' });
 		if (String(url).includes('/v1/models')) return { ok: false, status: 401, json: async () => ({ error: 'bad key' }) };
@@ -639,38 +644,277 @@ await tick();
 assert.equal(rejectTab.item('summary-model-save').disabled, undefined, 'The ordinary choice still works after a rejected key');
 console.log('Verified that a rejected client key is reported and the ordinary picker still works.');
 
-// The provider cache keeps its overall figure and shows the split only when
-// the server reported one.
-const splitScreen = cache => tab(async (url) => {
+// The cache view prints two whole counts from one confirmed pair, its
+// coverage and a named scope. A group without an exact pair says unknown on
+// both counters and never prints zero.
+const cacheScreen = cache => tab(async (url) => {
 	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
 	if (target === '/__bili/overview') return response(200, { ...overview, cache });
 	return response(200, { visibilityMarkers: true, handoffHistory: false });
 }, new Map([[keyName, fixtureKey]]));
-const measured = { requests: 10, reported: 8, ratio: 0.5, readTokens: 500, writeTokens: 100 };
-const withSplit = splitScreen({ ...measured, chat: { requests: 6, reported: 5, ratio: 0.6, readTokens: 300 }, auxiliary: { requests: 4, reported: 3, ratio: 0.25, readTokens: 200 } });
-await tick();
-assert.equal(withSplit.item('cache-share').textContent, '50%', 'The overall share keeps its own totals');
-assert(withSplit.item('cache-split'), 'A reported split is shown inside the cache details');
 const flatten = node => [node.textContent ?? '', ...(node.childNodes ?? []).map(flatten)].join(' ');
-const splitText = flatten(withSplit.item('cache-split'));
-assert(/Chat requests/.test(splitText) && /60%/.test(splitText), 'The chat share is named');
-assert(/Auxiliary requests/.test(splitText) && /25%/.test(splitText), 'The auxiliary share is named');
-assert.equal(withSplit.item('cache-split-missing'), undefined);
+const exact = (hitTokens, missTokens, extra) => ({
+	requests: 10,
+	writeTokens: null,
+	writeReported: 0,
+	exact: { measuredCalls: 9, unknownCalls: 1, hitTokens, missTokens, unclassifiedInputTokens: null, unknownInputCalls: 0, ...extra },
+});
 
-const zeroWrites = splitScreen({ ...measured, writeTokens: 0, writeReported: 1 });
+const measuredScreen = cacheScreen(exact(1234, 876));
 await tick();
-assert.equal(zeroWrites.item('cache-write-coverage').textContent, 'Calls reporting writes: 1 / 10');
-const unknownWrites = splitScreen({ ...measured, writeTokens: null, writeReported: 0 });
+assert.equal(measuredScreen.item('cache-hit-value').textContent, '1,234', 'The exact hit count is printed whole');
+assert.equal(measuredScreen.item('cache-miss-value').textContent, '876', 'The exact miss count is printed whole');
+assert.equal(measuredScreen.item('cache-coverage').textContent, '9 of 10');
+assert.equal(measuredScreen.item('cache-unknown-calls').textContent, '1 of 10');
+assert(!/\bk\b|,000|M/.test(measuredScreen.item('cache-hit-value').textContent), 'The count is never abbreviated');
+assert.equal(measuredScreen.item('cache-share').textContent, '58.4%', 'The share is derived from the same printed pair and never rounds up');
+assert.equal(measuredScreen.item('cache-none'), undefined, 'No absence notice is shown while a measured pair exists');
+console.log('Verified whole hit and miss counts, their coverage and a share of the same pair.');
+
+// A total above 2^53 arrives as a decimal string and is grouped without Number.
+const hugeHit = '900719925474099312345';
+const hugeScreen = cacheScreen({
+	requests: 3,
+	writeTokens: null,
+	writeReported: 0,
+	exact: { measuredCalls: 3, unknownCalls: 0, hitTokens: hugeHit, missTokens: 4, unclassifiedInputTokens: null, unknownInputCalls: 0 },
+});
 await tick();
-assert.equal(unknownWrites.item('cache-write-coverage').textContent, 'Calls reporting writes: 0 / 10');
-assert.equal(unknownWrites.item('cache-write-value').textContent, 'Not reported');
-assert.equal(zeroWrites.item('cache-write-value').textContent, '0');
-const noSplit = splitScreen(measured);
+assert.equal(hugeScreen.item('cache-hit-value').textContent, new Intl.NumberFormat('en').format(BigInt(hugeHit)), 'A count past 2^53 is shown exactly');
+assert.equal(hugeScreen.item('cache-miss-value').textContent, '4');
+assert.equal(hugeScreen.item('cache-share').textContent, '99.9%', 'A pair with real misses never rounds up to a full hundred percent');
+console.log('Verified a cache total above the JS safe integer range.');
+
+// No exact pair: both counters are unknown, never a invented zero.
+const emptyScreen = cacheScreen({ requests: 7, writeTokens: null, writeReported: 0, exact: { measuredCalls: 0, unknownCalls: 7, hitTokens: null, missTokens: null, unclassifiedInputTokens: 250, unknownInputCalls: 5 } });
 await tick();
-assert.equal(noSplit.item('cache-share').textContent, '50%', 'An older measurement keeps the same overall share');
+assert.equal(emptyScreen.item('cache-hit-value').textContent, 'Unknown');
+assert.equal(emptyScreen.item('cache-miss-value').textContent, 'Unknown');
+assert(emptyScreen.item('cache-none'), 'The absence notice is shown when nothing was measured');
+assert.match(emptyScreen.item('cache-none').textContent, /not zero/i, 'An absent reading is named as unknown rather than zero');
+assert.equal(emptyScreen.item('cache-coverage').textContent, '0 of 7');
+assert.equal(emptyScreen.item('cache-unknown-calls').textContent, '7 of 7');
+assert.equal(emptyScreen.item('cache-unclassified-value').textContent, '250', 'Known input without an exact pair is shown separately');
+assert.match(emptyScreen.item('cache-scope').textContent, /Recorded model calls that bili observed/i, 'The scope names recorded calls bili observed, not all CPA traffic');
+assert.match(emptyScreen.item('cache-scope').textContent, /cancelled turn or a failed write may leave no record/i, 'An unrecorded call is named instead of being claimed');
+assert.match(emptyScreen.item('cache-scope').textContent, /bypass bili are not in these sums/i, 'The scope never claims all traffic');
+assert.match(emptyScreen.item('cache-scope').textContent, /older measurement/i, 'Legacy measurements keep their place in the coverage');
+assert.equal(emptyScreen.item('cache-unknown-input').textContent, 'Input unknown: 5 of 7', 'The calls with no known input are named separately');
+assert.equal(emptyScreen.item('cache-share'), undefined, 'Without a measured pair no share is shown');
+console.log('Verified the unknown state, its coverage, unclassified input and the named scope.');
+
+// An explicit zero is a measured fact and differs from an absent reading.
+const zeroScreen = cacheScreen(exact(0, 500));
+await tick();
+assert.equal(zeroScreen.item('cache-hit-value').textContent, '0', 'A measured zero is printed as zero');
+assert.equal(zeroScreen.item('cache-miss-value').textContent, '500');
+assert.equal(zeroScreen.item('cache-share').textContent, '0%');
+console.log('Verified that an explicit zero differs from an absent reading.');
+
+// The known half of an incomplete receipt is named on its own.
+const partialScreen = cacheScreen(exact('1000', '2000', { partialHitTokens: 80, partialHitCalls: 2 }));
+await tick();
+assert.equal(partialScreen.item('cache-hit-value').textContent, '1,000', 'The measured pair keeps only measured calls');
+assert.equal(partialScreen.item('cache-partial-hit').textContent, '80', 'The known half of an incomplete receipt is shown');
+assert.equal(partialScreen.item('cache-partial-calls').textContent, 'Such calls: 2', 'The number of such calls is named');
+assert.match(flatten(partialScreen.item('cache-partial')), /never state the full input|does not include|unknown/i, 'It is not added to the measured pair');
+console.log('Verified the separately reported half of an incomplete receipt.');
+
+// Writes stay conditional and the split is shown only when reported.
+const measuredBucket = { requests: 10, writeTokens: 100, writeReported: 8, exact: { measuredCalls: 8, unknownCalls: 2, hitTokens: 500, missTokens: 500, unclassifiedInputTokens: null, unknownInputCalls: 0 } };
+const withSplit = cacheScreen({ ...measuredBucket, chat: { requests: 6, writeReported: 0, exact: { measuredCalls: 5, unknownCalls: 1, hitTokens: 300, missTokens: 200 } }, auxiliary: { requests: 4, writeReported: 0, exact: { measuredCalls: 3, unknownCalls: 1, hitTokens: 200, missTokens: 100 } } });
+await tick();
+assert(withSplit.item('cache-split'), 'A reported split is shown inside the details');
+assert.equal(withSplit.item('cache-chat-hit').textContent, '300', 'The chat hit count is exact');
+assert.equal(withSplit.item('cache-auxiliary-miss').textContent, '100', 'The auxiliary miss count is exact');
+const splitText = flatten(withSplit.item('cache-split'));
+assert(/Chat requests/.test(splitText) && /Auxiliary requests/.test(splitText), 'Both lanes are named');
+assert.match(flatten(withSplit.item('cache-split')), /9 of 10|5 of 6|3 of 4/, 'Each lane keeps its own coverage');
+
+const unknownWrites = cacheScreen({ ...measuredBucket, writeTokens: null, writeReported: 0 });
+await tick();
+assert.equal(unknownWrites.item('cache-write-coverage').textContent, 'Calls reporting writes: 0 of 10', 'Zero reporting calls is stated as zero');
+assert.equal(unknownWrites.item('cache-write-value').textContent, 'Unknown');
+
+const noSplit = cacheScreen(measuredBucket);
+await tick();
 assert.equal(noSplit.item('cache-split'), undefined, 'No split is invented from totals');
 assert.match(noSplit.item('cache-split-missing').textContent, /no split between chat and auxiliary/, 'The missing split is stated, not divided by guess');
-console.log('Verified the chat and auxiliary cache split, and its absence on older totals.');
+console.log('Verified the conditional write reading and the chat/auxiliary split.');
+
+// A lane with no exact pair keeps unknown counters even while the total has one.
+const laneUnknown = cacheScreen({ ...measuredBucket, chat: { requests: 4, writeReported: 0, exact: { measuredCalls: 0, unknownCalls: 4, hitTokens: null, missTokens: null } } });
+await tick();
+assert.equal(laneUnknown.item('cache-chat-hit').textContent, 'Unknown', 'A lane without a pair never shows zero');
+assert.equal(laneUnknown.item('cache-chat-miss').textContent, 'Unknown');
+assert.equal(laneUnknown.item('cache-hit-value').textContent, '500', 'The measured total is unaffected');
+console.log('Verified an unmeasured lane against a measured total.');
+
+// The same two counts appear on a session detail, since the view is shared.
+const detailCache = tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/overview') return response(200, overview);
+	const detail = /^\/__bili\/sessions\/([^/]+)\/detail$/.exec(target ?? '');
+	if (detail) return response(200, { session: { id: detail[1], title: 'Cache session', blocks: 1 }, blocks: [], events: [], cache: exact(4096, 1024), visibilityMarkers: true });
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+}, new Map([[keyName, fixtureKey]]));
+await tick();
+detailCache.go('#/sessions/' + 'a'.repeat(64));
+await tick();
+await tick();
+assert.equal(detailCache.item('cache-hit-value').textContent, '4,096', 'A session detail shows the same whole hit count');
+assert.equal(detailCache.item('cache-miss-value').textContent, '1,024');
+console.log('Verified the exact pair on a session detail.');
+
+
+// The effort belongs to the alias and is saved with it in one request. It is
+// independent of the conversation's own effort, survives a reopen and is
+// cleared together with the alias.
+const effortTab = (() => {
+	const writes = [];
+	const tabbed = tab(async (url, init) => {
+		const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+		if (init.method === 'PUT') {
+			const written = JSON.parse(init.body);
+			writes.push(written);
+			return response(200, { summaryModel: written.summaryModel, summaryEffort: written.summaryEffort });
+		}
+		if (target === '/__bili/summary-models') return response(200, { models: ['gpt-alpha-1', 'gpt-beta-2'] });
+		if (target === '/__bili/overview') return response(200, { ...overview, summaryModel: 'gpt-alpha-1', summaryEffort: 'high' });
+		return response(200, { visibilityMarkers: true, handoffHistory: false });
+	}, new Map([[keyName, fixtureKey]]));
+	tabbed.writes = writes;
+	return tabbed;
+})();
+await tick();
+assert.equal(effortTab.item('summary-effort-row').textContent, 'High', 'The collapsed row states the saved level beside the alias');
+effortTab.click('summary-model-edit');
+await tick();
+await tick();
+assert.equal(effortTab.item('summary-model-effort').value, 'high', 'The editor opens on the stored level');
+assert.equal(effortTab.item('summary-model-effort').childNodes.map(n => n.value).join(','), ',low,medium,high,xhigh', 'The provider default and every level are offered');
+assert.equal(effortTab.item('summary-model-save').disabled, true, 'Opening the editor writes nothing and enables no save');
+
+const effortSelect = effortTab.item('summary-model-effort');
+effortSelect.value = 'xhigh';
+effortSelect.events.change({ preventDefault() { } });
+await tick();
+assert.equal(effortTab.item('summary-model-save').disabled, undefined, 'Changing only the effort enables one save');
+effortTab.click('summary-model-save');
+await tick();
+await tick();
+assert.deepEqual(effortTab.writes, [{ summaryModel: 'gpt-alpha-1', summaryEffort: 'xhigh' }], 'The alias and its own effort travel in one request');
+assert.equal(effortTab.item('summary-effort-row').textContent, 'Extra high', 'The confirmed level is visible again in the collapsed row');
+
+effortTab.click('summary-model-edit');
+await tick();
+await tick();
+assert.equal(effortTab.item('summary-model-effort').value, 'xhigh', 'Reopening shows the stored pair, not the conversation effort');
+const back = effortTab.item('summary-model-effort');
+back.value = '';
+back.events.change({ preventDefault() { } });
+await tick();
+effortTab.click('summary-model-save');
+await tick();
+await tick();
+assert.deepEqual(effortTab.writes.at(-1), { summaryModel: 'gpt-alpha-1', summaryEffort: '' }, 'The provider default is saved as an empty level');
+assert.equal(effortTab.item('summary-effort-row').textContent, 'Provider default');
+console.log('Verified an independent effort choice, its atomic save, the provider default and a reopen.');
+
+// A server that answers with something other than the pair that was sent has
+// not stored it: the row keeps the previous confirmed pair and the answer is
+// reported, never adopted and never called saved.
+const mismatched = (() => {
+	const tabbed = tab(async (url, init) => {
+		const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+		if (init.method === 'PUT') return response(200, { summaryModel: 'gpt-alpha-1', summaryEffort: 'high' });
+		if (target === '/__bili/summary-models') return response(200, { models: ['gpt-alpha-1', 'gpt-beta-2'] });
+		if (target === '/__bili/overview') return response(200, { ...overview, summaryModel: 'gpt-alpha-1', summaryEffort: 'low' });
+		return response(200, { visibilityMarkers: true, handoffHistory: false });
+	}, new Map([[keyName, fixtureKey]]));
+	return tabbed;
+})();
+await tick();
+mismatched.click('summary-model-edit');
+await tick();
+await tick();
+mismatched.item('summary-model-select').value = 'gpt-beta-2';
+mismatched.item('summary-model-select').events.change({ preventDefault() { } });
+await tick();
+const mismatchEffort = mismatched.item('summary-model-effort');
+mismatchEffort.value = 'xhigh';
+mismatchEffort.events.change({ preventDefault() { } });
+await tick();
+mismatched.click('summary-model-save');
+await tick();
+await tick();
+assert.equal(mismatched.item('summary-model-value').textContent, 'gpt-alpha-1', 'A different alias in the answer is not adopted');
+assert.equal(mismatched.item('summary-effort-row').textContent, 'Low', 'A different level in the answer is not adopted');
+assert.equal(mismatched.item('summary-model-status').attrs['data-tone'], 'bad', 'An unconfirmed pair is reported as a failure');
+assert.match(mismatched.item('summary-model-status').textContent, /did not confirm/i, 'The message names what failed to come back');
+assert(mismatched.item('summary-model-select'), 'The editor stays open so the answer can be retried or checked');
+assert.equal(mismatched.item('summary-model-save').disabled, undefined, 'The reader can try the save again');
+console.log('Verified that an answer with a different pair is reported, not saved.');
+
+// A server that confirms only the alias leaves the pair unconfirmed.
+const aliasOnly = (() => {
+	const tabbed = tab(async (url, init) => {
+		const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+		if (init.method === 'PUT') return response(200, { summaryModel: JSON.parse(init.body).summaryModel });
+		if (target === '/__bili/summary-models') return response(200, { models: ['gpt-alpha-1', 'gpt-beta-2'] });
+		if (target === '/__bili/overview') return response(200, { ...overview, summaryModel: 'gpt-alpha-1', summaryEffort: 'low' });
+		return response(200, { visibilityMarkers: true, handoffHistory: false });
+	}, new Map([[keyName, fixtureKey]]));
+	return tabbed;
+})();
+await tick();
+aliasOnly.click('summary-model-edit');
+await tick();
+await tick();
+aliasOnly.item('summary-model-select').value = 'gpt-beta-2';
+aliasOnly.item('summary-model-select').events.change({ preventDefault() { } });
+await tick();
+aliasOnly.click('summary-model-save');
+await tick();
+await tick();
+assert.equal(aliasOnly.item('summary-model-value').textContent, 'gpt-alpha-1', 'An alias without a level is not adopted as the saved pair');
+assert.equal(aliasOnly.item('summary-model-status').attrs['data-tone'], 'bad', 'A half-confirmed save is not called saved');
+console.log('Verified that a half-confirmed save is reported as unconfirmed.');
+
+
+// An existing alias with no stored level, a reset of the pair, and the chat
+// mode where no dedicated request exists to carry an effort.
+const legacyAlias = tab(async (url, init) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (init.method === 'PUT') {
+		const written = JSON.parse(init.body);
+		return response(200, { summaryModel: written.summaryModel, summaryEffort: written.summaryEffort });
+	}
+	if (target === '/__bili/summary-models') return response(200, { models: ['gpt-alpha-1'] });
+	if (target === '/__bili/overview') return response(200, { ...overview, summaryModel: 'gpt-alpha-1' });
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+}, new Map([[keyName, fixtureKey]]));
+await tick();
+assert.equal(legacyAlias.item('summary-effort-row').textContent, 'Provider default', 'An alias without a stored level reports the provider default unchanged');
+legacyAlias.click('summary-model-edit');
+await tick();
+await tick();
+assert.equal(legacyAlias.item('summary-model-effort').value, '', 'The editor keeps the unchanged default');
+assert.equal(legacyAlias.item('summary-model-save').disabled, true, 'Nothing is saved when nothing changed');
+
+// Choosing the chat model hides the effort and drops any level with it.
+legacyAlias.item('summary-model-select').value = '';
+legacyAlias.item('summary-model-select').events.change({ preventDefault() { } });
+await tick();
+assert.equal(legacyAlias.item('summary-model-effort'), undefined, 'The chat mode offers no dedicated effort');
+assert.equal(legacyAlias.item('summary-effort-inline'), undefined, 'No inline note is shown without a dedicated model');
+assert.match(legacyAlias.item('summary-effort-help').textContent, /belongs to a dedicated model/i, 'The reason the control is absent is stated');
+legacyAlias.click('summary-model-save');
+await tick();
+await tick();
+assert.equal(legacyAlias.item('summary-effort-row'), undefined, 'The chat mode shows no effort in the row');
+assert.equal(legacyAlias.item('summary-model-value').textContent, 'Same as chat');
+console.log('Verified an unchanged legacy alias, the dropped pair on reset and the chat-mode control.');
 
 // Leaving Overview drops the extra list and the key field with the editor.
 const teardown = tab(async (url, init) => {

@@ -31,8 +31,8 @@ type overflowSection struct {
 }
 
 // summaryBody builds the standalone auxiliary request. It carries the chosen
-// model and the prompt only: no conversation, no client tools, no reasoning
-// effort, cache key or provider targeting of the caller's own model.
+// model, its own effort, and the prompt. It never inherits the chat effort,
+// tools, cache key or provider targeting.
 func (t *kernelTurn) summaryBody(model, content string, stream, wantTitle bool) []byte {
 	task := overflowSummaryTask
 	if wantTitle {
@@ -40,18 +40,28 @@ func (t *kernelTurn) summaryBody(model, content string, stream, wantTitle bool) 
 	}
 	msg := map[string]any{"model": model, "stream": stream}
 	user := map[string]string{"role": "user", "content": content}
+	withEffort := t.summaryModel != "" && t.summaryEffort != ""
 	switch t.req.Format {
 	case chat:
 		msg["messages"] = []map[string]string{{"role": "system", "content": task}, user}
+		if withEffort {
+			msg["reasoning_effort"] = t.summaryEffort
+		}
 	case claude:
 		msg["system"] = task
 		msg["max_tokens"] = 1600
 		msg["messages"] = []map[string]string{user}
+		if withEffort {
+			msg["output_config"] = map[string]string{"effort": t.summaryEffort}
+		}
 	case responses:
 		msg["store"] = false
 		msg["instructions"] = task
 		msg["max_output_tokens"] = 1600
 		msg["input"] = []map[string]string{user}
+		if withEffort {
+			msg["reasoning"] = map[string]string{"effort": t.summaryEffort}
+		}
 	}
 	body, _ := json.Marshal(msg)
 	return body
@@ -190,7 +200,7 @@ func summaryText(text string) (string, *rpcError) {
 // dedicated summarizer names itself so the worker can apply the stricter fold
 // rule to a block that another model wrote.
 func (t *kernelTurn) overflowFields() map[string]any {
-	fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original, "summaryModel": t.summaryModel, "revision": t.revision}
+	fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original, "summaryModel": t.summaryModel, "summaryEffort": t.summaryEffort, "revision": t.revision}
 	if t.summaryModel != "" {
 		fields["dedicated"] = true
 	}
