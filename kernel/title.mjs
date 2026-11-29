@@ -40,7 +40,7 @@ function jobSubject(s) {
 		if (fenced) {
 			if (inAssignment && !/^#{1,6}\s+(?:target|task|change|acceptance|context)\s*:?$/i.test(line)) {
 				assignment = headline(line);
-				inAssignment = false;
+				if (assignment) inAssignment = false;
 			}
 			continue;
 		}
@@ -56,15 +56,16 @@ function jobSubject(s) {
 
 function subject(raw) {
 	let s = text(raw).replace(serviceBlock, '\n').replace(/<\/?(?:chat|user)>/gi, '').trim();
-	if (prologue.test(s) || /^⁂/u.test(s)) {
-		const split = [...s.matchAll(/^(?:#{1,6}\s+)?(?:user request|user|запрос пользователя|пользователь)\s*[:：]\s*/gim)].at(-1);
-		if (!split) return '';
-		s = s.slice(split.index + split[0].length).trimStart();
-	}
-	while (agentOpen.test(s)) {
-		const end = /<\/dsh-agent-message\s*>/i.exec(s);
-		if (!end) return '';
-		s = s.slice(end.index + end[0].length).trimStart();
+	for (; ;) {
+		if (agentOpen.test(s)) {
+			const end = /<\/dsh-agent-message\s*>/i.exec(s);
+			if (!end) return '';
+			s = s.slice(end.index + end[0].length).trimStart();
+		} else if (prologue.test(s) || /^⁂/u.test(s)) {
+			const split = [...s.matchAll(/^(?:#{1,6}\s+)?(?:user request|user|запрос пользователя|пользователь)\s*[:：]\s*/gim)].at(-1);
+			if (!split) return '';
+			s = s.slice(split.index + split[0].length).trimStart();
+		} else break;
 	}
 	const schedule = cronOpen.exec(s);
 	if (schedule) s = schedule[1]?.trim() || s.slice(schedule[0].length).trim();

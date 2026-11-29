@@ -168,9 +168,9 @@ test('automation titles use the job intent, assignment or schedule name instead 
 	const agent = '<dsh-agent-message>{"senderSessionId":"session-fixture"}</dsh-agent-message>';
 	const cases = [
 		['<job>\nBackground bash job. Command:\n```\nWhy it was started: NOT_THE_TASK\n```\nWhy it was started: Verify the export manifest\n</job>\n<sources>private output</sources>', 'Verify the export manifest'],
-		['<job>\nBackground subagent. Its assignment (excerpt):\n```\n# Target\nInspect the release notes\n```\n</job>', 'Inspect the release notes'],
+		['<job>\nBackground subagent. Its assignment (excerpt):\n```\n# Target\nFacts:\nInspect the release notes\n```\n</job>', 'Inspect the release notes'],
 		['[cron:00000000-0000-0000-0000-000000000001 Daily inventory] Daily inventory', 'Daily inventory'],
-		[agent + '\nCompare the two reports', 'Compare the two reports'],
+		[agent + '\nToday: 2026-01-01\nUser request: Compare the two reports', 'Compare the two reports'],
 		['Explain what the <job> tag means', 'Explain what the <job> tag means'],
 		['<job>\nCommand:\n```\nWhy it was started: PRIVATE_OUTPUT\n```\n</job>\n<sources>Why it was started: MORE_OUTPUT</sources>', '', 'job'],
 		[agent, '', 'agent'],
@@ -194,13 +194,17 @@ test('old request-sourced wrapper titles recover on read or the next real turn',
 	const [header, record] = (await readFile(path, 'utf8')).split('\n').map(line => JSON.parse(line));
 	for (const obj of [header, record]) { obj.title = '<job>'; obj.titleSource = 'request'; delete obj.titleKind; }
 	record.handoff = { messages: [{ role: 'user', contentType: 'text', text: 'Validate the library index' }] };
-	const prior = JSON.stringify(header) + '\n' + JSON.stringify(record);
-	await writeFile(path, prior);
+	for (const oldTitle of ['<job>', '{"senderSessionId":"session-fixture"}']) {
+		header.title = record.title = oldTitle;
+		const prior = JSON.stringify(header) + '\n' + JSON.stringify(record);
+		await writeFile(path, prior);
+		const reopened = createHost(dir);
+		const page = await reopened({ op: 'dashboard', target: '/__bili/sessions?q=library' });
+		assert.deepEqual(page.sessions.map(r => [r.id, r.title]), [[session, 'Validate the library index']]);
+		assert.equal((await reopened({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` })).session.title, page.sessions[0].title);
+		assert.equal(await readFile(path, 'utf8'), prior, 'Dashboard reads must not migrate the session file');
+	}
 	const api = createHost(dir);
-	const page = await api({ op: 'dashboard', target: '/__bili/sessions?q=library' });
-	assert.deepEqual(page.sessions.map(r => [r.id, r.title]), [[session, 'Validate the library index']]);
-	assert.equal((await api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` })).session.title, page.sessions[0].title);
-	assert.equal(await readFile(path, 'utf8'), prior, 'Dashboard reads must not migrate the session file');
 	await api({ ...request, body: { ...request.body, messages: [...request.body.messages, { role: 'user', content: 'Review the shipment' }] } });
 	const after = await createHost(dir)({ op: 'dashboard', target: '/__bili/sessions?q=shipment' });
 	assert.equal(after.sessions[0]?.title, 'Review the shipment');

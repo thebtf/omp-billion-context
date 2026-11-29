@@ -178,13 +178,15 @@ export function createStore(root) {
 			if (rows.has(id)) continue;
 			let { cacheStats, boundary: _boundary, ...summary } = meta;
 			const indexedTitle = displayName(summary);
-			if ((!summary.savingsCoverage && summary.blocks > 0) || (!indexedTitle.title && (!summary.titleSource || (summary.title && indexedTitle.titleKind)))) {
+			if ((!summary.savingsCoverage && summary.blocks > 0) || (!indexedTitle.title && (!summary.titleSource || summary.title))) {
 				const record = await get(id);
 				if (!record || rows.has(id)) continue;
 				summary = row(record);
 				cacheStats = record.cacheStats;
+			} else {
+				Object.assign(summary, indexedTitle);
 			}
-			rows.set(id, { ...summary, ...displayName(summary) });
+			rows.set(id, summary);
 			if (cacheStats) caches.set(id, cacheStats);
 		}
 		await scanLegacy(root);
