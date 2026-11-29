@@ -101,17 +101,21 @@ func TestRejectedStreamOpenRecordsOneCacheObservation(t *testing.T) {
 	}
 }
 
-func TestPaybackFollowsStreamProtocolNotTransportEOF(t *testing.T) {
+func TestPaybackRequiresAValidProtocolResponse(t *testing.T) {
 	for _, tc := range []struct {
-		name, frame string
-		eof, want   bool
+		name, frame       string
+		stream, eof, want bool
 	}{
-		{"terminal before EOF", "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":900,\"prompt_tokens_details\":{\"cached_tokens\":800}}}\n\ndata: [DONE]\n\n", false, true},
-		{"EOF before terminal", `{"choices":[],"usage":{"prompt_tokens":900,"prompt_tokens_details":{"cached_tokens":800}}}`, true, false},
+		{"terminal before EOF", "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":900,\"prompt_tokens_details\":{\"cached_tokens\":800}}}\n\ndata: [DONE]\n\n", true, false, true},
+		{"EOF before terminal", `{"choices":[],"usage":{"prompt_tokens":900,"prompt_tokens_details":{"cached_tokens":800}}}`, true, true, false},
+		{"completed JSON", `{"choices":[{"message":{"content":"done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":900,"prompt_tokens_details":{"cached_tokens":800}}}`, false, false, true},
+		{"incomplete private tool in HTTP 200", `{"choices":[{"message":{"tool_calls":[{"id":"fold","function":{"name":"compress","arguments":"{}"}}]},"finish_reason":"length"}],"usage":{"prompt_tokens":900,"prompt_tokens_details":{"cached_tokens":800}}}`, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newPlugin(func(method string, _ any, into any) *rpcError {
 				switch method {
+				case hostModelExecute:
+					*into.(*hostModelResponse) = hostModelResponse{StatusCode: 200, Body: []byte(tc.frame)}
 				case hostModelExecuteStream:
 					*into.(*hostModelResponse) = hostModelResponse{StatusCode: 200, StreamID: "fixture"}
 				case hostModelStreamRead:
@@ -120,12 +124,15 @@ func TestPaybackFollowsStreamProtocolNotTransportEOF(t *testing.T) {
 				return nil
 			})
 			t.Cleanup(p.shutdown)
-			body := json.RawMessage(`{"model":"fixture","messages":[{"role":"user","content":"next"}],"stream":true}`)
+			body, err := json.Marshal(map[string]any{"model": "fixture", "messages": []map[string]string{{"role": "user", "content": "next"}}, "stream": tc.stream})
+			if err != nil {
+				t.Fatal(err)
+			}
 			var seen []map[string]json.RawMessage
 			p.startEngine = func(context.Context, context.Context) (engine, error) {
 				return lifecycleWorker(t, func(op string, fields map[string]json.RawMessage) (any, string) {
 					if op == "prepare" {
-						return map[string]any{"body": body, "projection": "b1"}, ""
+						return map[string]any{"body": json.RawMessage(body), "projection": "b1"}, ""
 					}
 					if op == "cache" {
 						seen = append(seen, fields)
@@ -133,7 +140,7 @@ func TestPaybackFollowsStreamProtocolNotTransportEOF(t *testing.T) {
 					return map[string]any{}, ""
 				}), nil
 			}
-			turn := kernelTurn{p: p, req: executorRequest{Model: "fixture", Stream: true, Format: chat, SourceFormat: chat}, original: body, session: strings.Repeat("a", 64)}
+			turn := kernelTurn{p: p, req: executorRequest{Model: "fixture", Stream: tc.stream, Format: chat, SourceFormat: chat}, original: body, session: strings.Repeat("a", 64)}
 			_, f := turn.run(context.Background(), func([]byte) error { return nil })
 			if (f == nil) != tc.want || len(seen) != 1 {
 				t.Fatalf("failure %v, observations %d", f, len(seen))

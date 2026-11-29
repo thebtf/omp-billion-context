@@ -320,7 +320,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		if err := ctx.Err(); err != nil {
 			return nil, sidecarFailure(err)
 		}
-		call, finishStreamUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, phase, prepared.Projection, t.p.call)
+		call, settleUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, phase, prepared.Projection, t.p.call)
 		req := t.request(bound, stream)
 		var res hostModelResponse
 		var round kernelRound
@@ -340,7 +340,6 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 					}
 					return deliver(frame)
 				}, capture)
-				finishStreamUsage(failure == nil)
 			} else if failure == nil {
 				failure = providerFailure(res)
 			}
@@ -360,6 +359,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 				}
 			}
 		}
+		settleUsage(failure == nil)
 		if failure != nil {
 			if (!foldTried || advisoryApplied) && !summaryLost && !prepared.UntrackedReplay && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
 				foldTried, advisoryApplied = true, false

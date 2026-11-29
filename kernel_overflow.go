@@ -87,8 +87,10 @@ func (t *kernelTurn) summarize(ctx context.Context, model, content string, prefe
 	if !*preferStream {
 		body := t.summaryBody(model, content, false, wantTitle)
 		var reply hostModelResponse
-		call, _ := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", "", t.p.call)
-		if f := call(hostModelExecute, t.auxiliary(model, body, false), &reply); f != nil && !(t.req.Format == claude && f.HTTPStatus == 502 && strings.Contains(strings.ToLower(f.Message), "empty")) {
+		call, settleUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", "", t.p.call)
+		f := call(hostModelExecute, t.auxiliary(model, body, false), &reply)
+		settleUsage(f == nil && reply.StatusCode >= 200 && reply.StatusCode < 300)
+		if f != nil && !(t.req.Format == claude && f.HTTPStatus == 502 && strings.Contains(strings.ToLower(f.Message), "empty")) {
 			return "", f
 		}
 		if reply.StatusCode != 0 && (reply.StatusCode < 200 || reply.StatusCode >= 300) {

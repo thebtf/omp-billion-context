@@ -138,8 +138,6 @@ func (p *plugin) cacheObserved(ctx context.Context, session string, format proto
 				usage.record(response.Body)
 				mu.Unlock()
 			}
-			response, ok := into.(*hostModelResponse)
-			commit(failure == nil && ok && response != nil && response.StatusCode >= 200 && response.StatusCode < 300)
 		case hostModelExecuteStream:
 			response, ok := into.(*hostModelResponse)
 			if failure != nil || !ok || response == nil || response.StreamID == "" || response.StatusCode < 200 || response.StatusCode >= 300 {
