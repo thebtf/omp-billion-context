@@ -56,7 +56,7 @@ func TestProtectedBundledFold(t *testing.T) {
 				case hostModelExecuteStream:
 					calls = append(calls, bytes.Clone(value.(hostModelRequest).Body))
 					if len(calls) == 1 {
-						frames = compressEvents(map[string]string{"startId": "m00001", "endId": tc.last, "summary": summary})
+						frames = compressEvents(map[string]string{"startId": "m00002", "endId": tc.last, "summary": summary})
 					} else {
 						frames = answerEvents()
 					}
@@ -87,7 +87,7 @@ func TestProtectedBundledFold(t *testing.T) {
 					history = append(history, trio...)
 				}
 				role := "user"
-				if i%2 != 0 {
+				if i > 0 && i < 10 || i%2 != 0 {
 					role = "assistant"
 				}
 				msg, _ := json.Marshal(map[string]string{"type": "message", "role": role, "content": strings.Repeat(fmt.Sprintf("Turn_%02d ", i), 460)})
