@@ -43,6 +43,7 @@ const summaryAlias = 'synthetic-summary-alias', summaryTarget = 'synthetic-fast-
 const decision = 'Release on Friday only after both required checks pass.';
 const summaryReceipt = 'SUMMARY_FROM_B: ' + decision + ' The later task is still open.';
 const modelTitle = 'Friday release checks';
+const nativeModel = 'native-messages-fixture';
 const auxiliary = [];
 const summaryProvider = createServer(async (req, res) => {
 	const chunks = []; for await (const chunk of req) chunks.push(chunk);
@@ -54,6 +55,32 @@ const summaryProvider = createServer(async (req, res) => {
 		choices: [{ index: 0, message: { role: 'assistant', content: titleLine + (JSON.stringify(body.messages).includes(decision) ? summaryReceipt : 'The older synthetic work is complete. The latest user request must still be checked separately.') }, finish_reason: 'stop' }],
 		usage: { prompt_tokens: 500, completion_tokens: 24, total_tokens: 524 },
 	}));
+});
+
+// A native Messages receiver keeps the replayed checkpoint observable on the provider side.
+const nativeRequests = [];
+const nativeMessages = createServer(async (req, res) => {
+	try {
+		const chunks = [];
+		for await (const chunk of req) chunks.push(chunk);
+		const body = JSON.parse(Buffer.concat(chunks));
+		nativeRequests.push({ path: req.url, auth: req.headers['x-api-key'] ?? req.headers.authorization, body });
+		const message = { id: 'msg_native_fixture', type: 'message', role: 'assistant', model: body.model };
+		if (!body.stream) {
+			res.writeHead(200, { 'content-type': 'application/json' });
+			return res.end(JSON.stringify({ ...message, content: [{ type: 'text', text: 'native-ok' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 5, output_tokens: 1 } }));
+		}
+		res.writeHead(200, { 'content-type': 'text/event-stream' });
+		const frame = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+		frame('message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 5, output_tokens: 0 } } });
+		frame('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+		frame('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'native-ok' } });
+		frame('content_block_stop', { type: 'content_block_stop', index: 0 });
+		frame('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } });
+		return res.end('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+	} catch {
+		res.writeHead(500).end();
+	}
 });
 
 const upstream = createServer(async (req, res) => {
@@ -260,6 +287,7 @@ async function ready(url, record, headers) {
 try {
 	const upstreamUrl = `http://127.0.0.1:${await listen(upstream)}`;
 	const summaryUrl = `http://127.0.0.1:${await listen(summaryProvider)}`;
+	const nativeUrl = `http://127.0.0.1:${await listen(nativeMessages)}`;
 	const pluginDir = join(scratch, 'custom-native-store');
 	const dataRoot = join(pluginDir, 'omp-billion-context');
 	const cpaPort = await freePort();
@@ -277,7 +305,7 @@ try {
 		};
 		assert.notEqual(await digest(pluginPath), await digest(replacementLibrary), 'Replacement must be a distinct native image built from the same source');
 	}
-	await writeFile(cpaConfig, `host: 127.0.0.1\nport: ${cpaPort}\nauth-dir: ${JSON.stringify(join(scratch, 'auth'))}\napi-keys: [${clientKey}, synthetic-other-client]\nrouting:\n  strategy: fill-first\nremote-management:\n  secret-key: ${managementKey}\n  disable-control-panel: true\nplugins:\n  enabled: true\n  dir: ${JSON.stringify(pluginDir)}\n  configs:\n    omp-billion-context:\n      enabled: true\nopenai-compatibility:\n  - name: fake\n    base-url: ${upstreamUrl}/v1\n    api-key-entries:\n      - api-key: ${upstreamKey}\n      - api-key: synthetic-cpa-backup\n    models:\n      - name: ${target}\n        alias: ${model}\n      - name: ${preflightModel}\n  - name: summary-fixture\n    base-url: ${summaryUrl}/v1\n    api-key-entries:\n      - api-key: synthetic-summary-provider\n    models:\n      - name: ${summaryTarget}\n        alias: ${summaryAlias}\n`);
+	await writeFile(cpaConfig, `host: 127.0.0.1\nport: ${cpaPort}\nauth-dir: ${JSON.stringify(join(scratch, 'auth'))}\naccess:\n  api-keys: [${clientKey}, synthetic-other-client]\nrouting:\n  strategy: fill-first\nremote-management:\n  secret-key: ${managementKey}\n  disable-control-panel: true\nplugins:\n  enabled: true\n  dir: ${JSON.stringify(pluginDir)}\n  configs:\n    omp-billion-context:\n      enabled: true\napi-keys:\n  claude:\n    - name: native-messages-test\n      base-url: ${nativeUrl}\n      request-retry: 0\n      keys:\n        - api-key: synthetic-native-only\n      models:\n        - name: claude-sonnet-4-6\n          alias: ${nativeModel}\nopenai-compatibility:\n  - name: fake\n    base-url: ${upstreamUrl}/v1\n    api-key-entries:\n      - api-key: ${upstreamKey}\n      - api-key: synthetic-cpa-backup\n    models:\n      - name: ${target}\n        alias: ${model}\n      - name: ${preflightModel}\n  - name: summary-fixture\n    base-url: ${summaryUrl}/v1\n    api-key-entries:\n      - api-key: synthetic-summary-provider\n    models:\n      - name: ${summaryTarget}\n        alias: ${summaryAlias}\n`);
 	const cpa = start(cpaPath, ['-config', cpaConfig, '-local-model', '-password', localPassword], {});
 	await startHeartbeat(cpa, cpaUrl);
 	const managementHeaders = { 'x-management-key': managementKey };
@@ -790,10 +818,59 @@ try {
 		assert.equal(resolve(entry.path), activeLibrary, 'Disable/re-enable must keep the same selected library');
 		return entry;
 	}
+	const nativeHistory = Array.from({ length: 37 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${decision} Step ${i}: ` + `trace_${i} `.repeat(2700) }));
+	const nativeHeaders = { 'x-acp-session': 'provider-owned-replay', 'anthropic-beta': 'compact-2026-01-12' };
+	const edits = { edits: [{ type: 'compact_20260112' }] };
+	const checkpoint = { type: 'compaction', content: 'Native checkpoint: preserve the original outcome.' };
+	const baseNative = { model: nativeModel, max_tokens: 512, messages: nativeHistory };
+	assert.equal((await saveSummary(summaryAlias)).status, 200);
+	const beforeAux = auxiliary.length;
+	const seed = await call('messages', baseNative, nativeHeaders);
+	assert.equal(seed.status, 200, await seed.text());
+	assert(auxiliary.length > beforeAux, 'The positive control must exercise the configured summary provider');
+	assert(JSON.stringify(nativeRequests.at(-1).body.messages).includes(summaryReceipt), 'The native receiver must first see an actual bili fold in this history');
+
+	async function nativeReceipts() {
+		const results = [];
+		for (const [endpoint, request, receiver] of [
+			['messages', { ...baseNative, context_management: edits }, nativeRequests],
+			['messages', { ...baseNative, stream: true, messages: [...nativeHistory, { role: 'assistant', content: [checkpoint] }, { role: 'user', content: 'Continue from the native checkpoint.' }] }, nativeRequests],
+			['responses', { model, input: nativeHistory, store: true, stream: true, context_management: [{ type: 'compaction', compact_threshold: 100000 }] }, requests],
+		]) {
+			const before = receiver.length, all = nativeRequests.length + requests.length, summaries = auxiliary.length;
+			const result = await call(endpoint, request, nativeHeaders);
+			const text = await result.text();
+			assert.equal(result.status, 200, text.slice(0, 1000));
+			assert.equal(nativeRequests.length + requests.length, all + 1, 'Exactly one call must reach a main provider');
+			assert.equal(receiver.length, before + 1);
+			assert.equal(auxiliary.length, summaries, 'Native context management must not ask for a bili summary');
+			const { path, auth, body } = receiver.at(-1);
+			assert(!JSON.stringify(body.messages).includes('SUMMARY_FROM_B'));
+			assert.equal(body.tools?.length ?? 0, 0);
+			if (endpoint === 'messages') {
+				if (request.context_management) assert.deepEqual(body.context_management, edits);
+				else assert.deepEqual(body.messages.at(-2).content, [checkpoint]);
+				assert(text.includes('msg_native_fixture'));
+				if (request.stream) assert(text.includes('message_stop'));
+			} else {
+				const events = text.split(/\r?\n/).filter(line => line.startsWith('data: {')).map(line => JSON.parse(line.slice(6)));
+				const id = events.find(e => e.type === 'response.created')?.response.id;
+				assert(id);
+				assert.equal(events.find(e => e.type === 'response.completed')?.response.id, id);
+			}
+			results.push({ path, auth, messages: body.messages, tools: body.tools, edits: body.context_management, model: body.model, stream: body.stream });
+		}
+		return results;
+	}
 	const disableLogStart = cpa.log.length;
 	await setEnabled(false);
 	await eventually(async () => (await engineDirs()).length === 0 && cpa.log.slice(disableLogStart).split('\n').some(line => line.includes('plugin unloaded') && line.includes(basename(activeLibrary))), 'Disable did not complete native shutdown and cleanup');
+	const pluginOff = await nativeReceipts();
 	const reenabled = await setEnabled(true);
+	assert.deepEqual(await nativeReceipts(), pluginOff, 'Native requests must reach the provider as on unmodified CPA');
+	assert.deepEqual(await engineDirs(), [], 'Declining an externally managed request must not start a worker');
+	console.log('Provider-owned context: three enabled/disabled pairs, one main call each, no auxiliary calls or cold worker; native Messages checkpoint and stream completion preserved');
+	assert.equal((await saveSummary('')).status, 200);
 	assert.equal(reenabled.metadata?.version, pluginVersion, 'Reinitialized native metadata must match VERSION');
 	const reopenedShell = await fetch(cpaUrl + menu.path, { signal: AbortSignal.timeout(3000) });
 	assert.equal(reopenedShell.status, 200, await reopenedShell.text());
@@ -998,7 +1075,7 @@ try {
 		if (record.child.exitCode === null && record.child.signalCode === null) record.child.kill('SIGKILL');
 		await waitForExit(record, 5000);
 	}));
-	for (const provider of [upstream, summaryProvider]) {
+	for (const provider of [upstream, summaryProvider, nativeMessages]) {
 		provider.closeAllConnections();
 		if (provider.listening) await new Promise(done => provider.close(done));
 	}
