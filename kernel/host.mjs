@@ -1,4 +1,5 @@
 import { prepareHandoff, finishHandoff } from './handoff.mjs';
+import { startPayback, paybackProjection, observePayback } from './payback.mjs';
 import { markFold, observeCache } from './cache.mjs';
 import { createCore, createInitialState, defaultConfig, defaultCountTokens, coveredMessageIds, parseCompressArgs, COMPRESS_TOOL, COMPRESS_TOOL_OPENAI, COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL, ACP_STATUS_TOOL_OPENAI, ACP_STATUS_TOOL_RESPONSES } from 'acp-kernel';
 import { openaiToCore, coreToOpenai, responsesToCore, patchResponsesInput, anthropicToCore, coreToAnthropic } from 'acp-kernel/wire';
@@ -75,7 +76,12 @@ export function createHost(directory) {
 		}
 		if (request.op === 'cache') {
 			const record = await store.get(request.session);
-			if (record) { observeCache(record, request.phase, request.usage ?? {}); await store.put(record); }
+			if (record) {
+				const usage = request.usage ?? {};
+				observeCache(record, request.phase, usage);
+				if (request.phase !== 'auxiliary' && request.completed) observePayback(record, request.projection, usage);
+				await store.put(record);
+			}
 			return {};
 		}
 		const adapter = Object.hasOwn(formats, request.format) && formats[request.format];
@@ -137,6 +143,7 @@ export function createHost(directory) {
 			record.state = turn.state;
 			if (dedicated) record.summaryRanges = (turn.nudge?.compressibleRanges ?? []).slice(0, 128).map(r => [r.startRef, r.endRef]);
 			else delete record.summaryRanges;
+			const projection = paybackProjection(record, turn.messages);
 			const handoffTurn = prepareHandoff(record, messages, store.handoffConsent);
 			record.updatedAt = now;
 			await store.put(record);
@@ -145,13 +152,13 @@ export function createHost(directory) {
 			const projected = turn.messages.map(m => m.role === 'system' && summaryIds.has(m.id) ? { ...m, role: 'user' } : m);
 			if (dedicated) {
 				const body = turn.state.blocks.some(b => b.active) ? dedicatedBody(request.format, request.body, decoded, projected) : request.body;
-				return { body, ...(handoffTurn ? { handoffTurn } : {}), summaryModel, foldRecommended: Boolean(turn.nudge?.shouldInject && record.summaryRanges.length) };
+				return { body, projection, ...(handoffTurn ? { handoffTurn } : {}), summaryModel, foldRecommended: Boolean(turn.nudge?.shouldInject && record.summaryRanges.length) };
 			}
 			if (request.singleResponse && request.format === 'openai-response') {
 				const body = turn.state.blocks.some(b => b.active) ? { ...request.body, input: patchResponsesInput(decoded, projected) } : request.body;
-				return { body, ...(handoffTurn ? { handoffTurn } : {}), foldRecommended: turn.nudge?.shouldInject === true && turn.nudge.compressibleRanges?.length > 0 };
+				return { body, projection, ...(handoffTurn ? { handoffTurn } : {}), foldRecommended: turn.nudge?.shouldInject === true && turn.nudge.compressibleRanges?.length > 0 };
 			}
-			return { body: encode(request.format, request.body, decoded, projected, request.feedback, tools), ...(handoffTurn ? { handoffTurn } : {}) };
+			return { body: encode(request.format, request.body, decoded, projected, request.feedback, tools), projection, ...(handoffTurn ? { handoffTurn } : {}) };
 		}
 		if (!dedicated && !tools.some(t => nameOf(t) === request.name)) throw new Error('Tool belongs to the calling client');
 		if (request.name === 'acp_status') {
@@ -199,6 +206,8 @@ export function createHost(directory) {
 		if (dedicated && (delta === null || delta <= 0)) return reject('The proposed summary did not reduce the measured context. No fold was saved.');
 		const proposedTitle = dedicated && wantsModelTitle(record) ? cleanTitle(request.sessionTitle) : '';
 		if (proposedTitle) { record.title = proposedTitle; record.titleSource = 'model'; }
+		const additions = folded.state.blocks.slice(record.state.blocks.length);
+		startPayback(record, additions, request.auxiliarySummary === true);
 		markFold(record);
 		record.lastFoldAt = now;
 		// Kernel 0.0.101 clones compression state without the preceding replay identity.

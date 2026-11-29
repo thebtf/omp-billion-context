@@ -601,6 +601,8 @@ try {
 	assert.equal(foldedRows.length, 1, 'Only the original caller folded this fixture');
 	const foldedSessionId = foldedRows[0].id;
 	assert(foldedSessionId);
+	const streamPayback = (await (await readWebUI(`/__bili/sessions/${foldedSessionId}/detail`)).json()).payback;
+	assert.equal(streamPayback?.requests, 2, 'Both protocol-complete streamed replies carried the saved summary');
 	console.log('Bundled bili folded history; CPA preserved the account, cache key and prefix; caller state stayed isolated');
 
 	const largeStoredInput = Array.from({ length: 32 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: (`STORED_HISTORY_${i} `).repeat(2400) }));
@@ -626,6 +628,13 @@ try {
 		const message = await result.text();
 		assert.equal(result.status, 200, message);
 		assert.equal(repair.calls, 3, 'One rejected tool, one repaired tool and one final answer');
+		const { latestFold } = await (await readWebUI('/__bili/overview')).json();
+		const detail = await (await readWebUI(`/__bili/sessions/${latestFold.session.id}/detail`)).json();
+		assert.deepEqual(detail.payback, latestFold.payback);
+		assert.equal(detail.payback.requests, 1, 'Only the final provider request carried the committed fold');
+		assert.equal(detail.payback.status, 'measuring');
+		assert(Number.isSafeInteger(detail.payback.rereadTokens));
+		console.log('CPA fold payback: identical receipt in Overview and Session; one observed replay, no extra model call');
 		assert.match(message, /smoke-ok/);
 		assert(!message.includes('call_repair_') && !message.includes('x'.repeat(100)));
 		assert.equal(message.includes('[ACP]'), notifications, 'Only the successful marker is visible, and only when enabled');

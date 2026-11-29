@@ -917,6 +917,27 @@
 			margin: .65rem 0;
 		}
 
+		.fold-payback {
+			margin-block: 1rem;
+		}
+
+		.fold-payback h3 {
+			margin: 0;
+			font-size: 1rem;
+		}
+
+		.fold-payback p {
+			margin-block: .4rem;
+		}
+
+		.fold-payback .cache-readings {
+			flex-wrap: wrap;
+		}
+
+		.fold-payback details {
+			margin-top: .5rem;
+		}
+
 		.cache-readings dt {
 			font-size: .8rem;
 			color: var(--ink-2);
@@ -2810,6 +2831,22 @@
 				return h('nav', {class: 'journal-nav', 'aria-label': copy.journal}, ['overview', 'sessions', 'settings'].map(k => h('a', {href: '#/' + k, 'aria-current': (k === route || k === 'sessions' && route === 'detail') ? 'page' : null, text: copy[k]})));
 			}
 
+			function foldPaybackView(value) {
+				const c = {
+					en: {title: 'Fold payback', paid: 'Paid back', pending: 'Not yet paid back', measuring: 'Measuring the cache refill', no_gain: 'No saving per request', waiting: 'Waiting for replay', unknown: 'Insufficient measurements', observed: 'Working requests', threshold: 'Requests to break even', reread: 'Estimated input tokens re-read', details: 'How this is estimated', profile: 'Standalone reference rates: cache read 0.1×, cache write 1×, output 4× the input rate. This is an estimate for the latest fold operation, not a bill.', extra: 'The separate summarizer’s input is not included in this estimate.'},
+					ru: {title: 'Окупаемость свёртки', paid: 'Окупилась', pending: 'Пока не окупилась', measuring: 'Измеряем повторное чтение', no_gain: 'Нет экономии на запросе', waiting: 'Ожидаем повторный запрос', unknown: 'Недостаточно замеров', observed: 'Прошло рабочих запросов', threshold: 'Запросов до окупаемости, всего', reread: 'Оценка перечитывания, токены', details: 'Как считается', profile: 'Базовые коэффициенты standalone: чтение кеша — 0,1×, запись — 1×, выход — 4× от цены входа. Это оценка последней операции, не счёт за использование.', extra: 'Вход отдельного запроса суммаризации в эту оценку не входит.'},
+					zh: {title: '折叠回本', paid: '已回本', pending: '尚未回本', measuring: '正在测量缓存重建', no_gain: '每次请求无节省', waiting: '等待重放', unknown: '测量不足', observed: '已观察到的工作请求', threshold: '回本所需请求总数', reread: '估计重读的输入 token', details: '估算方法', profile: '独立版参考倍率：缓存读 0.1×、写 1×、输出 4× 输入价格。这是最近一次折叠的估计，不是账单。', extra: '估算不含单独摘要请求的输入。'},
+				}[language];
+				const state = value?.status ?? 'unknown';
+				const reading = (label, n) => finite(n) === null ? null : h('div', {}, h('dt', {text: label}), h('dd', {text: formatNumber(n)}));
+				return h('section', {class: 'fold-payback', 'aria-labelledby': 'payback-heading'},
+					h('h3', {id: 'payback-heading', text: c.title}),
+					h('p', {id: 'payback-state', text: c[state] ?? c.unknown}),
+					value ? h('dl', {class: 'cache-readings'}, reading(c.observed, value.requests), reading(c.threshold, value.breakEvenRequests), reading(c.reread, value.rereadTokens)) : null,
+					value?.auxiliary ? h('p', {class: 'muted', text: c.extra}) : null,
+					h('details', {}, h('summary', {text: c.details}), h('p', {class: 'muted', text: c.profile})));
+			}
+
 			function latestFoldView(fold) {
 				const c = ledgerCopy();
 				const body = [];
@@ -2819,6 +2856,7 @@
 						h('p', {text: t('overview.kernelEstimate')}));
 					if (Array.isArray(fold.events) && fold.events.length) body.push(h('ol', {class: 'latest-events'}, fold.events.map(e => h('li', {},
 						h('time', {datetime: e.at, title: formatDate(e.at), text: formatDate(e.at, true)}), h('span', {class: 'event-kind', 'data-tone': eventTone(e.kind), text: eventLabel(e.kind)})))));
+					body.push(foldPaybackView(fold.payback));
 					body.push(h('a', {class: 'link', href: '#/sessions/' + fold.session.id, text: c.inspect + ' · ' + text(fold.block.id)}));
 				} else body.push(h('p', {class: 'muted', text: c.empty}));
 				return h('aside', {class: 'fold-receipt'}, h('h2', {text: c.last}), body);
@@ -3329,6 +3367,7 @@
 					facts,
 					handoffView(view.id),
 					providerCacheView(data),
+					blocks.length || data.payback ? foldPaybackView(data.payback) : null,
 					h('section', {class: 'section', 'aria-labelledby': 'blocks-heading'},
 						h('div', {class: 'section-head'}, h('h2', {id: 'blocks-heading', text: t('detail.blocks')})),
 						blocksTable),

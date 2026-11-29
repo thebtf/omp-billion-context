@@ -1,5 +1,6 @@
 import { displayName } from './title.mjs';
 import { sessionHandoff } from './handoff.mjs';
+import { paybackView } from './payback.mjs';
 import { cacheView } from './cache.mjs';
 import { defaultCountTokens } from 'acp-kernel';
 import { createHash, randomUUID } from 'node:crypto';
@@ -238,14 +239,14 @@ export function createStore(root) {
 			const record = await get(id);
 			if (!record) return null;
 			if (detail[2] === 'handoff') return sessionHandoff(record);
-			return { session: row(record), cache: cacheView([record.cacheStats]), blocks: record.blockList ?? [], events: record.events ?? [] };
+			return { session: row(record), payback: paybackView(record), cache: cacheView([record.cacheStats]), blocks: record.blockList ?? [], events: record.events ?? [] };
 		}
 		const list = [...rows.values()].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '') || a.id.localeCompare(b.id));
 		if (url.pathname === '/__bili/overview') {
 			const total = key => list.some(item => item[key] == null) ? null : list.reduce((n, item) => n + item[key], 0);
 			const latest = list.filter(s => s.lastFoldAt && !s.legacy).sort((a, b) => b.lastFoldAt.localeCompare(a.lastFoldAt))[0];
 			const recentFold = latest ? await get(latest.id) : null;
-			const latestFold = recentFold ? { session: latest, block: recentFold.blockList.at(-1) ?? null, events: recentFold.events.slice(-3).reverse() } : null;
+			const latestFold = recentFold ? { session: latest, payback: paybackView(recentFold), block: recentFold.blockList.at(-1) ?? null, events: recentFold.events.slice(-3).reverse() } : null;
 			const tokensSaved = total('tokensSaved');
 			const lastSummary = list.reduce((latest, item) => item.lastSummary && (!latest || item.lastSummary.at > latest.at) ? item.lastSummary : latest, null);
 			return { summaryModel, lastSummary, latestFold, cache: cacheView(caches.values()), sessions: list.length, blocks: total('blocks'), tokensSaved, ...(tokensSaved === null ? { savingsCoverage: knownPart(list) } : {}), recent: list.slice(0, 12), visibilityMarkers: visibility };

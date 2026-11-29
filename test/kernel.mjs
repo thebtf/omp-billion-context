@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { mkdir, mkdtemp, readdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { defaultCountTokens } from 'acp-kernel';
+import { startPayback, paybackProjection, observePayback, paybackView } from '../kernel/payback.mjs';
 import { createHost } from '../kernel/host.mjs';
 
 const root = resolve(process.env.BILI_TEST_TMP ?? '.work/tmp');
@@ -10,6 +11,36 @@ const session = '1'.repeat(64), other = '2'.repeat(64);
 const tail = 'Keep the last user instruction exactly.';
 const summary = 'The earlier test messages settled the durable file format and the model callback contract.';
 const history = Array.from({ length: 32 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: i === 31 ? tail : `Turn ${i} ` + (`Evidence_${i} `).repeat(310) }));
+test('standalone v0.1.217 payback trace: cold replay, warm cache, then 15 working requests', () => {
+	const record = { paybackInput: 40000 };
+	startPayback(record, [{ active: true, blockId: 'b1', compressedTokens: 10000, summary: 's'.repeat(4000) }], true);
+	const id = paybackProjection(record, [{ id: 'acp_summary_b1', text: 's' }]);
+	assert.equal(paybackView(record).status, 'waiting');
+	observePayback(record, id, { inputTokens: 31000, readTokens: 20000 });
+	assert.deepEqual(paybackView(record), { blocks: 1, requests: 1, auxiliary: true, status: 'measuring', rereadTokens: 11000, breakEvenRequests: 15 });
+	for (let n = 2; n <= 14; n++) observePayback(record, id, { inputTokens: 31000, readTokens: 30000 });
+	assert.equal(paybackView(record).status, 'pending');
+	observePayback(record, '', { inputTokens: 90000, readTokens: 10 });
+	assert.equal(paybackView(record).requests, 14);
+	const restored = JSON.parse(JSON.stringify(record));
+	observePayback(restored, id, { inputTokens: 31000, readTokens: 30000 });
+	assert.deepEqual(paybackView(restored), { blocks: 1, requests: 15, auxiliary: true, status: 'paid', rereadTokens: 11000, breakEvenRequests: 15 });
+});
+
+test('missing usage and overlapping folds never fabricate a zero re-read cost', () => {
+	const record = { paybackInput: 10000 }, block = id => ({ active: true, blockId: id, compressedTokens: 9000, summary: 's'.repeat(800) });
+	startPayback(record, [block('b1')], false);
+	const msg = id => ({ id: 'acp_summary_' + id, text: 's' });
+	observePayback(record, paybackProjection(record, [msg('b1')]), {});
+	assert.equal(paybackView(record).status, 'unknown');
+	startPayback(record, [block('b2'), block('b3')], false);
+	assert.equal(paybackProjection(record, [msg('b3')]), '');
+	const id = paybackProjection(record, [msg('b2'), msg('b3')]);
+	observePayback(record, id, { inputTokens: 8000, readTokens: 7999 });
+	const view = paybackView(record); assert.equal(view.status, 'unknown'); assert.equal(view.rereadTokens, undefined);
+	assert.equal(paybackView({}), null);
+});
+
 const makeBody = format => format === 'openai-response' ? { model: 'test', input: history, instructions: 'Retain me', prompt_cache_key: 'explicit' } : { model: 'test', messages: history, ...(format === 'claude' ? { system: 'Retain me' } : { prompt_cache_key: 'explicit' }) };
 
 for (const format of ['openai', 'claude', 'openai-response']) test(`${format}: fold, prefix, scoped recovery and reported cache`, async t => {
@@ -20,18 +51,18 @@ for (const format of ['openai', 'claude', 'openai-response']) test(`${format}: f
 	assert.equal((await dispatch({ op: 'dashboard', target: '/__bili/overview' })).cache.ratio, null);
 	const rejected = await dispatch({ ...req, op: 'tool', name: 'compress', args: { content: 'not a ref' } }); assert.equal(rejected.ok, false); assert(rejected.feedback.length < 350);
 	const long = await dispatch({ ...req, op: 'tool', name: 'compress', args: { content: [{ startId: 'm00002', endId: 'm00009', summary: 'x'.repeat(21150) }] } }); assert.equal(long.ok, false); assert.match(long.feedback, /21150.*20000/);
-	await dispatch({ op: 'cache', session, phase: 'turn', usage: { inputTokens: 100, readTokens: 80 } });
+	await dispatch({ op: 'cache', session, phase: 'turn', projection: first.projection, completed: true, usage: { inputTokens: 100, readTokens: 80 } });
 	await dispatch({ op: 'cache', session, phase: 'auxiliary', usage: { inputTokens: 200, readTokens: 0 } });
 	await dispatch({ op: 'configure', visibilityMarkers: false });
 	const accepted = await dispatch({ ...req, op: 'tool', name: 'compress', args: { content: JSON.stringify({ startId: 'm00002', endId: 'm00009', summary }) } });
 	assert.equal(accepted.ok, true, accepted.feedback); assert.equal(accepted.marker, undefined);
 	assert.match(accepted.feedback, /^Compressed m\d+–m\d+ → \d+ block\(s\), ~\d+ tokens saved\.$/, 'The receipt names the measured difference, not the input length');
-	const next = (await prepare()).body; const nextWire = JSON.stringify(next); assert(nextWire.includes(summary));
+	const replay = await prepare(); const next = replay.body; const nextWire = JSON.stringify(next); assert(nextWire.includes(summary));
 	const anchor = (next.input ?? next.messages).find(m => JSON.stringify(m).includes(summary)); assert.equal(anchor.role, 'user', 'A model-written summary cannot become a system or developer instruction'); assert(!nextWire.includes('Evidence_2 '.repeat(20))); assert(nextWire.includes(tail)); assert.equal(next.prompt_cache_key, body.prompt_cache_key);
-	await dispatch({ op: 'cache', session, phase: 'after_fold', usage: { inputTokens: 50, readTokens: 0 } });
+	await dispatch({ op: 'cache', session, phase: 'after_fold', projection: replay.projection, completed: true, usage: { inputTokens: 50, readTokens: 0 } });
 	await dispatch({ op: 'cache', session, phase: 'turn', usage: {} });
 	dispatch = createHost(dir); const restored = (await prepare()).body; assert.deepEqual(restored, next); assert.equal((await dispatch({ op: 'dashboard', target: '/__bili/settings' })).visibilityMarkers, false);
-	const view = await dispatch({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` }); assert.equal(view.blocks[0].summary, summary); assert.equal(view.cache.ratio, 80 / 350); assert.equal(view.cache.beforeFold.ratio, .8); assert.equal(view.cache.afterFold.ratio, 0); assert.equal(view.cache.reported, 3); assert.equal(view.cache.requests, 4); assert.equal(view.cache.writeTokens, null);
+	const view = await dispatch({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` }); assert.deepEqual(view.payback, (await dispatch({ op: 'dashboard', target: '/__bili/overview' })).latestFold.payback); assert.equal(view.payback.requests, 1); assert.equal(view.payback.status, 'measuring'); assert.equal(view.blocks[0].summary, summary); assert.equal(view.cache.ratio, 80 / 350); assert.equal(view.cache.beforeFold.ratio, .8); assert.equal(view.cache.afterFold.ratio, 0); assert.equal(view.cache.reported, 3); assert.equal(view.cache.requests, 4); assert.equal(view.cache.writeTokens, null);
 	const untouched = (await prepare({ ...req, session: other })).body; assert(!JSON.stringify(untouched).includes(summary)); assert(JSON.stringify(untouched).includes('Evidence_2 '.repeat(20)));
 });
 

@@ -117,16 +117,16 @@ func (u *wireUsage) record(data []byte) {
 	}
 }
 
-func (p *plugin) cacheObserved(ctx context.Context, session string, format protocol, phase string, base hostCall) hostCall {
+func (p *plugin) cacheObserved(ctx context.Context, session string, format protocol, phase, projection string, base hostCall) (hostCall, func(bool)) {
 	var mu sync.Mutex
 	var usage wireUsage
 	var once sync.Once
-	commit := func() {
+	commit := func(completed bool) {
 		once.Do(func() {
 			mu.Lock()
 			sample := usage.sample(format)
 			mu.Unlock()
-			_ = p.kernelCall(ctx, "cache", map[string]any{"session": session, "phase": phase, "usage": sample}, nil)
+			_ = p.kernelCall(ctx, "cache", map[string]any{"session": session, "phase": phase, "usage": sample, "projection": projection, "completed": completed}, nil)
 		})
 	}
 	return func(method string, payload, into any) *rpcError {
@@ -138,7 +138,6 @@ func (p *plugin) cacheObserved(ctx context.Context, session string, format proto
 				usage.record(response.Body)
 				mu.Unlock()
 			}
-			commit()
 		case hostModelExecuteStream:
 			response, ok := into.(*hostModelResponse)
 			if failure != nil || !ok || response == nil || response.StreamID == "" || response.StatusCode < 200 || response.StatusCode >= 300 {
@@ -147,20 +146,15 @@ func (p *plugin) cacheObserved(ctx context.Context, session string, format proto
 					usage.record(response.Body)
 					mu.Unlock()
 				}
-				commit()
+				commit(false)
 			}
 		case hostModelStreamRead:
 			if chunk, ok := into.(*hostModelStreamChunk); ok && chunk != nil {
 				mu.Lock()
 				usage.record(chunk.Payload)
 				mu.Unlock()
-				if chunk.Done || chunk.Error != "" || failure != nil {
-					commit()
-				}
 			}
-		case hostModelStreamClose:
-			commit()
 		}
 		return failure
-	}
+	}, commit
 }

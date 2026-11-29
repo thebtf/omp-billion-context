@@ -268,6 +268,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			Body            json.RawMessage
 			FoldRecommended bool
 			UntrackedReplay bool
+			Projection      string
 			HandoffTurn     string
 			SummaryModel    string
 		}
@@ -309,6 +310,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		fallback := len(t.groups) > 0 && !t.groups.intact(prepared.Body)
 		if fallback {
 			prepared.Body = t.original
+			prepared.Projection = ""
 			t.p.protectedFallbacks.Add(1)
 		}
 		bound, stream, err := bindModelBody(prepared.Body, t.req.Model)
@@ -318,7 +320,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		if err := ctx.Err(); err != nil {
 			return nil, sidecarFailure(err)
 		}
-		call := t.p.cacheObserved(ctx, t.session, t.req.Format, phase, t.p.call)
+		call, settleUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, phase, prepared.Projection, t.p.call)
 		req := t.request(bound, stream)
 		var res hostModelResponse
 		var round kernelRound
@@ -357,6 +359,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 				}
 			}
 		}
+		settleUsage(failure == nil)
 		if failure != nil {
 			if (!foldTried || advisoryApplied) && !summaryLost && !prepared.UntrackedReplay && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
 				foldTried, advisoryApplied = true, false
