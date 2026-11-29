@@ -326,6 +326,34 @@ func TestSnapshotsCannotBorrowCountsFromAnotherPacket(t *testing.T) {
 	}
 }
 
+func TestReceiptFieldsIgnoreUnrelatedMetadataAndReadEscapedKeys(t *testing.T) {
+	got := sampleJSON(t, chat, `{"vendorField":true,"us\u0061ge":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":80,"vendorField":1}}}`)
+	if got["missTokens"] != float64(20) {
+		t.Fatal(got)
+	}
+	for _, raw := range []string{`{"usage":{"prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20,"cache_write_tokens":40}}`, `{"usage":{"prompt_cache_hit_tokens":80,"prompt_tokens_details":{"cached_tokens":60}}}`} {
+		if got := sampleJSON(t, chat, raw); len(got) != 0 {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestCacheRecoversAtSplitCRLFAfterOversize(t *testing.T) {
+	var u wireUsage
+	u.record([]byte("data:" + strings.Repeat("x", maxSSEFrameBytes) + "\r\n"))
+	u.record([]byte("\r"))
+	u.record([]byte("\ndata: {\"usage\":{\"prompt_tokens\":100,\"prompt_cache_hit_tokens\":80}}\r\n\r\n"))
+	if got := u.sample(chat); got.Miss == nil || *got.Miss != 20 {
+		t.Fatal(got)
+	}
+	u.record([]byte(`{"text":"`))
+	u.record([]byte(strings.Repeat("a", maxSSEFrameBytes)))
+	u.finish()
+	if got := u.sample(chat); got.Miss != nil {
+		t.Fatal(got)
+	}
+}
+
 func TestCacheFrameBoundaries(t *testing.T) {
 	const payload = `{"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":80}}}`
 	var raw, sse, oversized wireUsage

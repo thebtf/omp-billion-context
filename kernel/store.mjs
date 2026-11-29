@@ -1,7 +1,7 @@
 import { displayName } from './title.mjs';
 import { sessionHandoff } from './handoff.mjs';
 import { paybackView } from './payback.mjs';
-import { cacheView, observeCache } from './cache.mjs';
+import { cacheView, observeCache, validPassthrough } from './cache.mjs';
 import { defaultCountTokens } from 'acp-kernel';
 import { createHash, randomUUID } from 'node:crypto';
 import { open, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
@@ -201,17 +201,21 @@ export function createStore(root) {
 	}
 	// Untracked replays may report usage but must never modify a saved branch or handoff.
 	async function readPassthrough(id) {
-		if (passthrough.has(id)) return passthrough.get(id);
+		if (passthrough.get(id)) return passthrough.get(id);
 		try {
 			const stats = JSON.parse(await readFile(join(dir, id + '.cache')));
-			if (!passthrough.has(id)) passthrough.set(id, stats);
-		} catch (error) { if (error.code !== 'ENOENT') throw error; }
+			if (!passthrough.get(id)) passthrough.set(id, validPassthrough(stats) ? stats : null);
+		} catch (error) {
+			if (error.code !== 'ENOENT' && !passthrough.get(id)) passthrough.set(id, null);
+		}
 		return passthrough.get(id);
 	}
 	async function recordPassthrough(id, usage, phase) {
 		if (!keyPattern.test(id)) throw new Error('Invalid session ID');
 		await ready();
-		const record = { cacheStats: structuredClone(await readPassthrough(id)) };
+		const previous = await readPassthrough(id);
+		if (previous === null) throw new Error('Cannot replace unreadable cache measurements');
+		const record = { cacheStats: structuredClone(previous) };
 		observeCache(record, phase === 'auxiliary' ? phase : 'passthrough', usage);
 		await save(join(dir, id + '.cache'), JSON.stringify(record.cacheStats));
 		passthrough.set(id, record.cacheStats);

@@ -32,6 +32,24 @@ function add(total, sample) {
 	}
 }
 
+const tokenFields = ['hitTokens', 'missTokens', 'partialHitTokens', 'unclassifiedTokens'];
+const callFields = ['measuredCalls', 'unclassifiedCalls', 'partialHitCalls'];
+const storedTokens = v => valid(v) || (typeof v === 'string' && /^(?:0|[1-9]\d{0,31})$/.test(v));
+
+export function validPassthrough(stats) {
+	if (!stats?.total || !stats.before || !stats.after) return false;
+	return ['total', 'before', 'after', 'chat', 'auxiliary'].every(name => {
+		const b = stats[name];
+		if (!b) return b === undefined;
+		if (!Object.keys(empty()).every(k => Number.isInteger(b[k]) && b[k] >= 0) || !valid(b.requests)) return false;
+		if (!callFields.every(k => b[k] === undefined || valid(b[k]))) return false;
+		if (!tokenFields.every(k => b[k] === undefined || storedTokens(b[k]))) return false;
+		return (b.measuredCalls ?? 0) + (b.unclassifiedCalls ?? 0) + (b.partialHitCalls ?? 0) <= b.requests &&
+			(!b.measuredCalls || (storedTokens(b.hitTokens) && storedTokens(b.missTokens))) &&
+			(!b.partialHitCalls || storedTokens(b.partialHitTokens)) && (!b.unclassifiedCalls || storedTokens(b.unclassifiedTokens));
+	});
+}
+
 export function observeCache(record, phase, sample) {
 	const stats = record.cacheStats ??= { total: empty(), before: empty(), after: empty() };
 	add(stats.total, sample);
@@ -75,6 +93,7 @@ export function cacheView(records) {
 	}
 	return {
 		...display(merged.total),
+		unavailableRecords: records.filter(record => record === null).length,
 		chat: merged.chat.requests ? display(merged.chat) : null,
 		auxiliary: merged.auxiliary.requests ? display(merged.auxiliary) : null,
 		beforeFold: merged.before.requests ? display(merged.before) : null, afterFold: merged.after.requests ? display(merged.after) : null

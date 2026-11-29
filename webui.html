@@ -2050,6 +2050,7 @@
 					'cache.unknownValue': '{unknown} of {observed}',
 					'cache.unknownInputValue': 'Input unknown: {calls} of {observed}',
 					'cache.scope': 'Recorded model calls that bili observed. A cancelled turn or a failed write may leave no record, and requests that bypass bili are not in these sums. An older measurement still appears in the call coverage below.',
+					'cache.unreadable': 'Incomplete totals: unreadable cache records ({n}) are excluded.',
 					'cache.none': 'No call reported an exact cache pair yet, so hits and misses are unknown, not zero.',
 					'cache.partialTitle': 'Known part of incomplete receipts',
 					'cache.partialRead': 'Reported as read from cache in calls without the full input',
@@ -2269,6 +2270,7 @@
 					'cache.unknownValue': '{unknown} из {observed}',
 					'cache.unknownInputValue': 'Вход неизвестен: {calls} из {observed}',
 					'cache.scope': 'Только вызовы, записанные bili. Запросы в обход плагина сюда не входят. Старые записи без точной разбивки учтены в охвате.',
+					'cache.unreadable': 'Итог неполный: не удалось прочитать записей кеша: {n}.',
 					'cache.none': 'Пока ни один вызов не сообщил точную пару, поэтому попадания и промахи неизвестны, а не равны нулю.',
 					'cache.partialTitle': 'Известная часть неполных отчётов',
 					'cache.partialRead': 'Сообщено как чтение из кеша в вызовах без полного входа',
@@ -2488,6 +2490,7 @@
 					'cache.unknownValue': '{unknown} / {observed}',
 					'cache.unknownInputValue': '输入未知：{calls} / {observed}',
 					'cache.scope': 'bili 记录到的模型调用。被取消的一轮请求或写入失败可能没有留下记录，绕过 bili 的请求不计入这些总数。较早的测量仍会出现在下面的调用覆盖范围中。',
+					'cache.unreadable': '统计不完整：已排除 {n} 份无法读取的缓存记录。',
 					'cache.none': '尚未有调用给出精确的成对数据，因此命中与未命中是未知，而不是零。',
 					'cache.partialTitle': '不完整回执中已知的部分',
 					'cache.partialRead': '未给出完整输入量的调用中，回执声称的缓存读取量',
@@ -3179,6 +3182,7 @@
 				const body = [
 					h('div', {class: 'cache-head'}, h('h2', {id: 'cache-label', text: t('cache.title')})),
 					h('p', {class: 'cache-scope', id: 'cache-scope', text: t('cache.scope')}),
+					data?.cache?.unavailableRecords > 0 ? h('p', {class: 'cache-none', role: 'note', text: fill(t('cache.unreadable'), {n: formatNumber(data.cache.unavailableRecords)})}) : null,
 					c.measured !== null && c.measured > 0n ? null
 						: h('p', {class: 'cache-none', id: 'cache-none', role: 'note', text: t('cache.none')}),
 					pairs,

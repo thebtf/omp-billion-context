@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"sync"
 )
@@ -127,11 +128,45 @@ func cacheCount(raw json.RawMessage) usageCount {
 	return count
 }
 
+// Decode only the provider fields we use. Unrelated metadata has no effect on their spelling or uniqueness.
+func receiptObject(raw []byte, keys ...string) (map[string]json.RawMessage, bool) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	t, err := d.Token()
+	if err != nil || t != json.Delim('{') {
+		return nil, false
+	}
+	fields := make(map[string]json.RawMessage, len(keys))
+	for d.More() {
+		t, err := d.Token()
+		key, ok := t.(string)
+		if err != nil || !ok {
+			return nil, false
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil {
+			return nil, false
+		}
+		if !slices.Contains(keys, key) {
+			continue
+		}
+		if fields[key] != nil {
+			return nil, false
+		}
+		fields[key] = value
+	}
+	_, err = d.Token()
+	return fields, err == nil
+}
+
+func mightContainUsage(raw []byte) bool {
+	return bytes.Contains(raw, []byte(`"usage"`)) || bytes.Contains(raw, []byte(`\u`))
+}
+
 func detailCounts(raw json.RawMessage) (usageCount, usageCount) {
 	if raw == nil {
 		return usageCount{}, usageCount{}
 	}
-	fields, ok := exactReplayObject(raw)
+	fields, ok := receiptObject(raw, "cached_tokens", "cache_write_tokens", "cached_creation_tokens", "cache_creation_tokens")
 	if !ok {
 		return usageCount{seen: true}, usageCount{seen: true}
 	}
@@ -149,13 +184,13 @@ func (u *wireUsage) packet(data []byte) {
 		u.clearReceipt()
 		return
 	}
-	if !bytes.Contains(data, []byte(`"usage"`)) {
+	if !mightContainUsage(data) {
 		return
 	}
 	if !json.Valid(data) {
 		return
 	}
-	root, ok := exactReplayObject(data)
+	root, ok := receiptObject(data, "type", "usage", "response", "message")
 	if !ok {
 		u.clearReceipt()
 		return
@@ -163,13 +198,13 @@ func (u *wireUsage) packet(data []byte) {
 	raw := root["usage"]
 	for _, key := range []string{"response", "message"} {
 		if nested := root[key]; nested != nil {
-			if fields, ok := exactReplayObject(nested); ok && fields["usage"] != nil {
+			if fields, ok := receiptObject(nested, "usage"); ok && fields["usage"] != nil {
 				if raw != nil {
 					u.clearReceipt()
 					return
 				}
 				raw = fields["usage"]
-			} else if !ok && bytes.Contains(nested, []byte(`"usage"`)) {
+			} else if !ok && mightContainUsage(nested) {
 				u.clearReceipt()
 				return
 			}
@@ -178,7 +213,7 @@ func (u *wireUsage) packet(data []byte) {
 	if raw == nil || bytes.Equal(raw, []byte("null")) {
 		return
 	}
-	fields, ok := exactReplayObject(raw)
+	fields, ok := receiptObject(raw, "input_tokens", "prompt_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "cache_write_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens", "prompt_tokens_details", "input_tokens_details")
 	if !ok {
 		u.clearReceipt()
 		return
@@ -243,7 +278,7 @@ func openaiSample(total, cached, write, hit, miss usageCount) providerCacheUsage
 		if limit == nil || *written <= *limit {
 			s.Write = written
 		} else {
-			s.Read, s.Miss = nil, nil
+			s.Read, s.Miss, s.Input = nil, nil, total.known()
 		}
 	}
 	return s
@@ -256,7 +291,7 @@ func openaiSample(total, cached, write, hit, miss usageCount) providerCacheUsage
 // known, because translators write cached_tokens: 0 into records that never
 // carried cache information.
 func openaiCachePair(total, cached, hit, miss usageCount) (*int64, *int64) {
-	if total.broken() || cached.broken() || hit.broken() || miss.broken() {
+	if total.broken() || combine(cached, hit).broken() || miss.broken() {
 		return nil, nil
 	}
 	if hits, misses := hit.known(), miss.known(); hits != nil && misses != nil {
@@ -377,6 +412,8 @@ func (u *wireUsage) record(data []byte) {
 		if !nl {
 			if !u.discardFrame {
 				u.pending = append(u.pending, line...)
+			} else if !u.longLine && len(u.pending) == 0 && bytes.Equal(line, []byte{'\r'}) {
+				u.pending = append(u.pending, '\r')
 			} else if len(line) > 0 {
 				u.longLine = true
 			}
@@ -408,6 +445,9 @@ func (u *wireUsage) flush() {
 }
 
 func (u *wireUsage) finish() {
+	if u.discardBody {
+		u.clearReceipt()
+	}
 	if len(u.pending) > 0 && !u.discardFrame {
 		u.frame.add(bytes.TrimSuffix(u.pending, []byte{'\r'}))
 	}
@@ -431,7 +471,9 @@ func (p *plugin) cacheObserved(ctx context.Context, session string, format proto
 			usage.finish()
 			sample := usage.sample(format)
 			mu.Unlock()
-			_ = p.kernelCall(ctx, "cache", map[string]any{"session": session, "phase": phase, "usage": sample, "projection": projection, "completed": completed}, nil)
+			reportCtx, cancel := context.WithTimeout(ctx, handoffReportTimeout)
+			defer cancel()
+			_ = p.kernelCall(reportCtx, "cache", map[string]any{"session": session, "phase": phase, "usage": sample, "projection": projection, "completed": completed}, nil)
 		})
 	}
 	return func(method string, payload, into any) *rpcError {

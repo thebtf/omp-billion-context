@@ -67,6 +67,18 @@ test('passthrough usage survives restart without changing replay evidence or cre
 	assert.deepEqual(overview.cache.exact, detail.cache.exact); assert.equal(detail.cache.exact.hitTokens, 160); assert.equal(detail.cache.exact.missTokens, 40); assert.equal(await readFile(path, 'utf8'), saved);
 });
 
+test('unreadable passthrough receipts are reported separately and never overwritten', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'cache-incomplete-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const req = { op: 'cache', phase: 'passthrough', usage: { inputTokens: 100, readTokens: 80, missTokens: 20 } };
+	const api = createHost(dir); await api({ ...req, session }); await api({ ...req, session: other });
+	const path = join(dir, 'kernel-v1', other + '.cache'); const good = JSON.parse(await readFile(path, 'utf8')); good.total.hitTokens = 'broken';
+	for (const bad of ['{', JSON.stringify(good)]) {
+		await writeFile(path, bad); const reopened = createHost(dir); const { cache } = await reopened({ op: 'dashboard', target: '/__bili/overview' });
+		assert.equal(cache.unavailableRecords, 1); assert.equal(cache.exact.hitTokens, 80); assert.equal(cache.exact.missTokens, 20);
+		await assert.rejects(reopened({ ...req, session: other }), /unreadable/); assert.equal(await readFile(path, 'utf8'), bad);
+	}
+});
+
 for (const format of ['openai', 'claude', 'openai-response']) test(`${format}: fold, prefix, scoped recovery and reported cache`, async t => {
 	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-check-')); t.after(() => rm(dir, { recursive: true, force: true }));
 	let dispatch = createHost(dir); const body = makeBody(format);
