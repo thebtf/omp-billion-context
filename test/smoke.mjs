@@ -830,6 +830,118 @@ try {
 	assert(auxiliary.length > beforeAux, 'The positive control must exercise the configured summary provider');
 	assert(JSON.stringify(nativeRequests.at(-1).body.messages).includes(summaryReceipt), 'The native receiver must first see an actual bili fold in this history');
 
+	// Replay witness: a saved fold is bound to the exact history that produced it.
+	// The successful and the failed tool pair differ only in is_error, so the
+	// provider's own ingress shows whether the corrected error or the stale
+	// summary arrived. Everything below is read from the receiver, not from a
+	// decision label.
+	const witnessTool = { name: 'lookup', description: 'Synthetic witness lookup', input_schema: { type: 'object', properties: { query: { type: 'string' } } } };
+	const witnessCallId = 'toolu_witness_fixture';
+	const witnessResult = 'synthetic tool output witnessresult ' + 'row evidence '.repeat(1500);
+	const witnessHistory = isError => [
+		{ role: 'user', content: `${decision} Keep this instruction.` },
+		{ role: 'assistant', content: [{ type: 'tool_use', id: witnessCallId, name: 'lookup', input: { query: 'synthetic rows' } }] },
+		{ role: 'user', content: [{ type: 'tool_result', tool_use_id: witnessCallId, content: witnessResult, is_error: isError }] },
+		...Array.from({ length: 30 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `Witness ${i}: ${decision} ` + (`witness_${i} `).repeat(1600) })),
+		{ role: 'user', content: 'Continue the synthetic witness task.' },
+	];
+	const witnessBody = isError => ({ model: nativeModel, max_tokens: 512, tools: [witnessTool], messages: witnessHistory(isError) });
+	const witnessHeaders = { 'x-acp-session': 'replay-witness-messages' };
+	const blockText = block => typeof block?.content === 'string' ? block.content : (block?.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('');
+	const toolResultOf = body => body.messages.flatMap(m => Array.isArray(m.content) ? m.content : []).find(block => block?.type === 'tool_result' && block.tool_use_id === witnessCallId);
+	const toolNamesOf = body => (body.tools ?? []).map(tool => tool.name ?? tool.function?.name);
+	const witnessAppend = [...witnessHistory(false), { role: 'assistant', content: [{ type: 'text', text: 'native-ok' }] }, { role: 'user', content: 'Witness append: keep the saved fold.' }];
+
+	const foldCount = nativeRequests.length, foldAux = auxiliary.length;
+	const witnessFoldReply = await call('messages', witnessBody(false), witnessHeaders);
+	assert.equal(witnessFoldReply.status, 200, await witnessFoldReply.text());
+	assert.equal(nativeRequests.length, foldCount + 1, 'The witness fold must reach the main provider exactly once');
+	assert.equal(auxiliary.slice(foldAux).length, 1, 'The witness fold must ask the configured summarizer once');
+	const witnessReplay = nativeRequests.at(-1).body;
+	const witnessWire = JSON.stringify(witnessReplay.messages);
+	assert(witnessWire.includes(summaryReceipt), 'The folded turn must publish its summary to the provider');
+	assert(!witnessWire.includes('synthetic tool output'), 'The folded tool result must leave the provider wire');
+	assert(!witnessWire.includes(`witness_3 `.repeat(50)), 'The folded old range must leave the provider wire');
+	assert.deepEqual(toolNamesOf(witnessReplay), ['lookup'], 'A folded turnaround keeps only the client tool');
+	const witnessAnchor = witnessReplay.messages.findIndex(item => JSON.stringify(item).includes(summaryReceipt));
+	assert(witnessAnchor >= 0, 'The folded replay must carry one summary anchor');
+	const witnessFoldView = (await (await readWebUI('/__bili/overview')).json()).latestFold;
+	assert.equal(witnessFoldView?.session.blocks, 1, 'The witness fold must be recorded once');
+	const witnessSessionId = witnessFoldView.session.id;
+
+	// Same ids, same text, same length: only is_error flipped. The provider must
+	// see the corrected failure, one main call, no summary call and no private tool.
+	const flipCount = nativeRequests.length, flipAux = auxiliary.length;
+	const witnessFlipReply = await call('messages', witnessBody(true), witnessHeaders);
+	assert.equal(witnessFlipReply.status, 200, await witnessFlipReply.text());
+	assert.equal(nativeRequests.length, flipCount + 1, 'A divergent replay must reach the main provider exactly once');
+	assert.equal(auxiliary.length, flipAux, 'A divergent replay must not ask the summarizer');
+	const flipped = nativeRequests.at(-1).body;
+	assert(!JSON.stringify(flipped.messages).includes(summaryReceipt), 'The provider must never receive the stale summary');
+	const corrected = toolResultOf(flipped);
+	assert(corrected, 'The corrected tool result must stay on the provider wire');
+	assert.equal(corrected.is_error, true, 'The provider must see the failed tool result');
+	assert.equal(corrected.tool_use_id, witnessCallId, 'The tool result keeps its own id');
+	assert.equal(blockText(corrected), witnessResult, 'Only is_error may differ between the two requests');
+	assert.deepEqual(toolNamesOf(flipped), ['lookup'], 'The bypass keeps the client tool and adds no private tool');
+	assert(JSON.stringify(flipped.messages).includes(`witness_3 `.repeat(50)), 'The bypass sends the current history, not a folded range');
+
+	// An ordinary content edit without an error flag must also refuse the old fold.
+	const edited = witnessBody(false);
+	edited.messages[2].content[0].content = 'Corrected synthetic lookup value';
+	const changedAux = auxiliary.length, changedMain = nativeRequests.length;
+	const changedReply = await call('messages', { ...edited, stream: true }, witnessHeaders);
+	const changedStream = await changedReply.text();
+	assert.equal(changedReply.status, 200, changedStream.slice(0, 1000));
+	assert(changedStream.includes('msg_native_fixture') && changedStream.includes('message_stop'));
+	assert.equal(nativeRequests.length, changedMain + 1); assert.equal(auxiliary.length, changedAux);
+	const changedBody = nativeRequests.at(-1).body;
+	assert.equal(blockText(toolResultOf(changedBody)), 'Corrected synthetic lookup value');
+	assert(!JSON.stringify(changedBody.messages).includes(summaryReceipt));
+	assert.deepEqual(toolNamesOf(changedBody), ['lookup']);
+
+	// A plain append is a true continuation: the summary and the prefix through
+	// it survive, and the client's own tool list is unchanged.
+	const appendCount = nativeRequests.length;
+	const witnessAppendReply = await call('messages', { ...witnessBody(false), messages: witnessAppend }, witnessHeaders);
+	assert.equal(witnessAppendReply.status, 200, await witnessAppendReply.text());
+	assert.equal(nativeRequests.length, appendCount + 1, 'An append must reach the main provider exactly once');
+	const appended = nativeRequests.at(-1).body;
+	assert(JSON.stringify(appended.messages).includes(summaryReceipt), 'An append must reuse the saved summary');
+	assert(!JSON.stringify(appended.messages).includes('synthetic tool output'), 'The saved fold still covers the appended history');
+	assert.equal(JSON.stringify(appended.messages.slice(0, witnessAnchor + 1)), JSON.stringify(witnessReplay.messages.slice(0, witnessAnchor + 1)), 'An append must keep the provider prefix through the summary');
+	assert.deepEqual(toolNamesOf(appended), ['lookup'], 'An append keeps the client tool list');
+
+	// The refused reuse must not overwrite the saved branch: the original
+	// history still yields the same single summary and provider prefix.
+	const reuseCount = nativeRequests.length;
+	const witnessReuseReply = await call('messages', { ...witnessBody(false), messages: witnessAppend }, witnessHeaders);
+	assert.equal(witnessReuseReply.status, 200, await witnessReuseReply.text());
+	assert.equal(nativeRequests.length, reuseCount + 1, 'The original branch must still reach the provider exactly once');
+	const reused = nativeRequests.at(-1).body;
+	assert(JSON.stringify(reused.messages).includes(summaryReceipt), 'A bypass must leave the saved fold reusable');
+	assert(!JSON.stringify(reused.messages).includes('synthetic tool output'), 'The saved fold still covers the old tool result');
+	assert.equal(JSON.stringify(reused.messages.slice(0, witnessAnchor + 1)), JSON.stringify(witnessReplay.messages.slice(0, witnessAnchor + 1)), 'The reused prefix through the summary is unchanged');
+	const witnessAfterBypass = await (await readWebUI(`/__bili/sessions/${witnessSessionId}/detail`)).json();
+	assert.equal(witnessAfterBypass.session.blocks, 1, 'A divergent replay must not add or replace a stored fold');
+	assert(witnessAfterBypass.blocks[0].summary.includes(decision), 'The stored summary survives the bypass');
+
+	// The first request of another session already carries a failed tool result.
+	// It is the same oversized fixture, so a summary would have been offered.
+	const firstCount = nativeRequests.length, firstAux = auxiliary.length;
+	const newHistory = witnessHistory(true);
+	newHistory[0] = { role: 'user', content: 'Separate first request with an existing failed result.' };
+	const firstFailureReply = await call('messages', { ...witnessBody(true), messages: newHistory }, { 'x-acp-session': 'replay-witness-first-failure' });
+	assert.equal(firstFailureReply.status, 200, await firstFailureReply.text());
+	assert.equal(nativeRequests.length, firstCount + 1, 'A first failed tool pair reaches the main provider exactly once');
+	assert.equal(auxiliary.length, firstAux, 'A first failed tool pair must not be summarized');
+	const firstFailed = nativeRequests.at(-1).body;
+	assert(!JSON.stringify(firstFailed.messages).includes(summaryReceipt), 'No summary may be invented for a first failed pair');
+	assert.equal(toolResultOf(firstFailed)?.is_error, true, 'The first request keeps its explicit failure');
+	assert.equal(blockText(toolResultOf(firstFailed)), witnessResult);
+	assert.deepEqual(toolNamesOf(firstFailed), ['lookup']);
+	console.log('Replay witness: fold published, append preserved the prefix, is_error flip reached the provider with the client tool only, and a first failed pair bypassed the summarizer');
+
 	async function nativeReceipts() {
 		const results = [];
 		for (const [endpoint, request, receiver] of [
@@ -928,6 +1040,11 @@ try {
 	assert.equal(restartedListing.plugins.find(plugin => plugin.id === 'omp-billion-context')?.registered, true);
 	assert.deepEqual(await engineDirs(), [], 'Restart must not start an engine before its first supported request');
 	assert.equal((await (await readWebUI('/__bili/settings')).json()).summaryModel, summaryAlias);
+	const restoredReply = await call('messages', { ...witnessBody(false), messages: witnessAppend }, witnessHeaders);
+	assert.equal(restoredReply.status, 200, await restoredReply.text());
+	const restoredWire = nativeRequests.at(-1).body;
+	assert.deepEqual(restoredWire.messages.slice(0, witnessAnchor + 1), witnessReplay.messages.slice(0, witnessAnchor + 1));
+	assert.equal(toolResultOf(restoredWire), undefined, 'A restarted CPA must reuse the witnessed Messages fold');
 	assert.equal((await saveSummary('')).status, 200);
 	const imported = await (await readWebUI('/__bili/overview')).json();
 	assert.equal(imported.tokensSaved, savingsBeforeImport + 1014, 'Archive must contribute 1024 input tokens minus 10 summary tokens despite the stale session zero');

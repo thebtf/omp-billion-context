@@ -92,7 +92,12 @@ func protectedInput(input json.RawMessage) (protectedGroups, bool) {
 
 // Decode opaque items without collapsing duplicate keys, including keys inside
 // arrays such as reasoning summaries and structured tool output.
-func readReplayValue(d *json.Decoder) (any, bool) {
+func readReplayValue(d *json.Decoder) (any, bool) { return readReplayAt(d, 0) }
+
+func readReplayAt(d *json.Decoder, depth int) (any, bool) {
+	if depth > 96 {
+		return nil, false
+	}
 	token, err := d.Token()
 	if err != nil {
 		return nil, false
@@ -112,7 +117,7 @@ func readReplayValue(d *json.Decoder) (any, bool) {
 				return nil, false
 			}
 			seen[folded] = true
-			value, ok := readReplayValue(d)
+			value, ok := readReplayAt(d, depth+1)
 			if !ok {
 				return nil, false
 			}
@@ -123,7 +128,7 @@ func readReplayValue(d *json.Decoder) (any, bool) {
 	case json.Delim('['):
 		list := []any{}
 		for d.More() {
-			value, ok := readReplayValue(d)
+			value, ok := readReplayAt(d, depth+1)
 			if !ok {
 				return nil, false
 			}

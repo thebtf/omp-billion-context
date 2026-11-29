@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readdir, rm, readFile, writeFile } from 'node:fs/promis
 import { join, resolve } from 'node:path';
 import { defaultCountTokens } from 'acp-kernel';
 import { startPayback, paybackProjection, observePayback, paybackView } from '../kernel/payback.mjs';
-import { createHost } from '../kernel/host.mjs';
+import { createCaller as createHost } from './replay-fixture.mjs';
+import './replay-fence.mjs';
 
 const root = resolve(process.env.BILI_TEST_TMP ?? '.work/tmp');
 const session = '1'.repeat(64), other = '2'.repeat(64);

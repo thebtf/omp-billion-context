@@ -19,8 +19,9 @@ const (
 )
 
 var (
-	errKernelExited   = errors.New("compression kernel exited")
-	errKernelProtocol = errors.New("compression kernel broke the framing protocol")
+	errKernelExited          = errors.New("compression kernel exited")
+	errKernelProtocol        = errors.New("compression kernel broke the framing protocol")
+	errKernelRequestTooLarge = errors.New("kernel request is too large")
 )
 
 // kernelRefusal is a framed answer the worker chose to give: the stream stays
@@ -92,7 +93,7 @@ func (k *kernelProcess) call(ctx context.Context, op string, fields map[string]a
 		return err
 	}
 	if len(frame)+1 > kernelMaxFrame {
-		return errors.New("kernel request is too large")
+		return errKernelRequestTooLarge
 	}
 	frame = append(frame, '\n')
 

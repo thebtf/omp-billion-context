@@ -68,7 +68,11 @@ func TestModelRefusalsDoNotRetryOrSaveAFold(t *testing.T) {
 						}
 					}), nil
 				}
-				body, _ := json.Marshal(map[string]any{"model": "fixture", "stream": tc.stream})
+				history := "messages"
+				if tc.format == responses {
+					history = "input"
+				}
+				body, _ := json.Marshal(map[string]any{"model": "fixture", "stream": tc.stream, history: []map[string]string{{"role": "user", "content": "next"}}})
 				turn := kernelTurn{p: plug, req: executorRequest{Model: "fixture", Format: tc.format, SourceFormat: tc.format, Stream: tc.stream}, session: strings.Repeat("a", 64), original: body}
 				_, failure := turn.run(context.Background(), nil)
 				if failure == nil || failure.HTTPStatus != status || !strings.Contains(failure.Message, strconv.Itoa(status)) || strings.Contains(failure.Message, "synthetic diagnostic") {

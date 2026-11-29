@@ -38,37 +38,12 @@ type kernelStream struct {
 
 func readKernelStream(ctx context.Context, format protocol, clientTools map[string]bool, call hostCall, streamID string, emit func([]byte) error, opt ...bool) (kernelRound, *rpcError) {
 	s := kernelStream{format: format, client: clientTools, emit: emit, tools: map[int]*streamedTool{}, hidden: map[int]bool{}, capture: len(opt) > 0 && opt[0]}
-	ref := hostModelStreamRequest{StreamID: streamID}
-	var once sync.Once
-	closed := make(chan struct{})
-	closeIt := func() { once.Do(func() { _ = call(hostModelStreamClose, ref, nil); close(closed) }) }
-	interrupt := context.AfterFunc(ctx, closeIt)
-	defer func() {
-		if interrupt() {
-			closeIt()
-		}
-		<-closed
-	}()
-	for ctx.Err() == nil {
-		var chunk hostModelStreamChunk
-		f := call(hostModelStreamRead, ref, &chunk)
-		if len(chunk.Payload) > 0 {
-			if err := s.consume(chunk.Payload); err != nil {
-				return s.round, err
-			}
-		}
-		if f != nil {
-			return s.round, f
-		}
-		if chunk.Error != "" {
-			return s.round, kernelError("upstream_stream", "The provider stream failed", 502)
-		}
-		if chunk.Done || s.terminal {
-			break
-		}
-	}
-	if ctx.Err() != nil {
-		return s.round, sidecarFailure(ctx.Err())
+	failure := drainHostStream(ctx, call, streamID, func(payload []byte) (bool, *rpcError) {
+		err := s.consume(payload)
+		return s.terminal, err
+	})
+	if failure != nil {
+		return s.round, failure
 	}
 	if !s.terminal && !(format == chat && s.finished) {
 		return s.round, kernelError("incomplete_stream", "The provider stream ended before its terminal event", 502)
@@ -125,6 +100,45 @@ func readKernelStream(ctx context.Context, format protocol, clientTools map[stri
 	answer.finish(format, s.stopReason, s.round.External)
 	s.round.Answer = &answer
 	return s.round, nil
+}
+
+func drainHostStream(ctx context.Context, call hostCall, streamID string, consume func([]byte) (bool, *rpcError)) *rpcError {
+	ref := hostModelStreamRequest{StreamID: streamID}
+	var once sync.Once
+	closed := make(chan struct{})
+	closeIt := func() { once.Do(func() { _ = call(hostModelStreamClose, ref, nil); close(closed) }) }
+	interrupt := context.AfterFunc(ctx, closeIt)
+	defer func() {
+		if interrupt() {
+			closeIt()
+		}
+		<-closed
+	}()
+	for ctx.Err() == nil {
+		var chunk hostModelStreamChunk
+		var terminal bool
+		f := call(hostModelStreamRead, ref, &chunk)
+		if len(chunk.Payload) > 0 {
+			var failure *rpcError
+			terminal, failure = consume(chunk.Payload)
+			if failure != nil {
+				return failure
+			}
+		}
+		if f != nil {
+			return f
+		}
+		if chunk.Error != "" {
+			return kernelError("upstream_stream", "The provider stream failed", 502)
+		}
+		if chunk.Done || terminal {
+			break
+		}
+	}
+	if ctx.Err() != nil {
+		return sidecarFailure(ctx.Err())
+	}
+	return nil
 }
 
 func (s *kernelStream) consume(chunk []byte) *rpcError {

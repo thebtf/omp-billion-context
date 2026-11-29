@@ -84,12 +84,18 @@ func (t *kernelTurn) reportSummary(ctx context.Context, model, outcome string) {
 // empty body, so that one refusal is retried in stream form; every other
 // refusal is returned as it came.
 func (t *kernelTurn) summarize(ctx context.Context, model, content string, preferStream *bool, wantTitle bool) (string, *rpcError) {
+	if err := ctx.Err(); err != nil {
+		return "", sidecarFailure(err)
+	}
 	if !*preferStream {
 		body := t.summaryBody(model, content, false, wantTitle)
 		var reply hostModelResponse
 		call, settleUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", "", t.p.call)
 		f := call(hostModelExecute, t.auxiliary(model, body, false), &reply)
 		settleUsage(f == nil && reply.StatusCode >= 200 && reply.StatusCode < 300)
+		if err := ctx.Err(); err != nil {
+			return "", sidecarFailure(err)
+		}
 		if f != nil && !(t.req.Format == claude && f.HTTPStatus == 502 && strings.Contains(strings.ToLower(f.Message), "empty")) {
 			return "", f
 		}
@@ -184,7 +190,7 @@ func summaryText(text string) (string, *rpcError) {
 // dedicated summarizer names itself so the worker can apply the stricter fold
 // rule to a block that another model wrote.
 func (t *kernelTurn) overflowFields() map[string]any {
-	fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original, "summaryModel": t.summaryModel}
+	fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original, "summaryModel": t.summaryModel, "revision": t.revision}
 	if t.summaryModel != "" {
 		fields["dedicated"] = true
 	}
