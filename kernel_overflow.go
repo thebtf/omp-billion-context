@@ -87,7 +87,7 @@ func (t *kernelTurn) summarize(ctx context.Context, model, content string, prefe
 	if !*preferStream {
 		body := t.summaryBody(model, content, false, wantTitle)
 		var reply hostModelResponse
-		call := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", t.p.call)
+		call := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", "", t.p.call)
 		if f := call(hostModelExecute, t.auxiliary(model, body, false), &reply); f != nil && !(t.req.Format == claude && f.HTTPStatus == 502 && strings.Contains(strings.ToLower(f.Message), "empty")) {
 			return "", f
 		}
@@ -101,7 +101,7 @@ func (t *kernelTurn) summarize(ctx context.Context, model, content string, prefe
 	}
 	body := t.summaryBody(model, content, true, wantTitle)
 	var reply hostModelResponse
-	call := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", t.p.call)
+	call := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", "", t.p.call)
 	if f := call(hostModelExecuteStream, t.auxiliary(model, body, true), &reply); f != nil {
 		return "", f
 	}
@@ -243,6 +243,7 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required bool) (bool, 
 		ranges = append(ranges, map[string]string{"startId": s.StartID, "endId": s.EndID, "summary": text})
 	}
 	fields["name"] = "compress"
+	fields["auxiliarySummary"] = true
 	fields["args"] = map[string]any{"content": ranges}
 	var result struct {
 		OK       bool

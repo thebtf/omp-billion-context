@@ -626,6 +626,13 @@ try {
 		const message = await result.text();
 		assert.equal(result.status, 200, message);
 		assert.equal(repair.calls, 3, 'One rejected tool, one repaired tool and one final answer');
+		const { latestFold } = await (await readWebUI('/__bili/overview')).json();
+		const detail = await (await readWebUI(`/__bili/sessions/${latestFold.session.id}/detail`)).json();
+		assert.deepEqual(detail.payback, latestFold.payback);
+		assert.equal(detail.payback.requests, 1, 'Only the final provider request carried the committed fold');
+		assert.equal(detail.payback.status, 'measuring');
+		assert(Number.isSafeInteger(detail.payback.rereadTokens));
+		console.log('CPA fold payback: identical receipt in Overview and Session; one observed replay, no extra model call');
 		assert.match(message, /smoke-ok/);
 		assert(!message.includes('call_repair_') && !message.includes('x'.repeat(100)));
 		assert.equal(message.includes('[ACP]'), notifications, 'Only the successful marker is visible, and only when enabled');

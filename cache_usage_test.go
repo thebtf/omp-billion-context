@@ -79,7 +79,7 @@ func TestRejectedStreamOpenRecordsOneCacheObservation(t *testing.T) {
 			}), nil
 		}
 		t.Cleanup(p.shutdown)
-		observe := p.cacheObserved(context.Background(), strings.Repeat("a", 64), chat, "turn", func(method string, _ any, into any) *rpcError {
+		observe := p.cacheObserved(context.Background(), strings.Repeat("a", 64), chat, "turn", "base", func(method string, _ any, into any) *rpcError {
 			if method == hostModelExecuteStream {
 				*into.(*hostModelResponse) = hostModelResponse{StatusCode: tc.status, StreamID: tc.id, Body: []byte(tc.body)}
 			}
