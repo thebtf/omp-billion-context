@@ -102,36 +102,91 @@ func (p *plugin) handleManagement(raw []byte) managementResponse {
 	if req.Method != http.MethodPut || target.Path != biliWebUIRoot+"settings" {
 		return managementError(http.StatusMethodNotAllowed, "Only dashboard settings can be changed here")
 	}
-	const expected = "Expected one dashboard setting with its documented type"
-	if len(req.Body) > 2048 || !json.Valid(req.Body) {
-		return managementError(http.StatusBadRequest, expected)
+	fields, ok := dashboardSettings(req.Body)
+	if !ok {
+		return managementError(http.StatusBadRequest, expectedSettings)
 	}
-	settings := json.NewDecoder(bytes.NewReader(req.Body))
-	opening, _ := settings.Token()
-	key, _ := settings.Token()
-	value, _ := settings.Token()
-	name, _ := key.(string)
-	if opening != json.Delim('{') || settings.More() {
-		return managementError(http.StatusBadRequest, expected)
-	}
-	if name == "summaryModel" {
-		alias, ok := value.(string)
-		if !ok || alias != "" && !validSummaryAlias(alias) {
-			return managementError(http.StatusBadRequest, expected)
-		}
-		// Virtual router aliases can exist only in the caller-scoped /v1/models catalog.
-		// CPA resolves the selected ID and enforces that caller’s access at execution.
-		return p.dashboardOperation("configure", map[string]any{name: alias}, nil)
-	}
-	enabled, boolean := value.(bool)
-	if (name != "visibilityMarkers" && name != "handoffHistory") || !boolean {
-		return managementError(http.StatusBadRequest, expected)
-	}
-	return p.dashboardOperation("configure", map[string]any{name: enabled}, nil)
+	return p.dashboardOperation("configure", fields, nil)
 }
+
+const expectedSettings = "Expected one dashboard setting with its documented type"
+
+// summaryEfforts are the levels an operator can pin on the dedicated
+// summarizer. The empty string leaves the provider default in place and is the
+// only level that makes sense without a chosen alias.
+var summaryEfforts = []string{"", "low", "medium", "high", "xhigh"}
+
+func validSummaryEffort(level string) bool { return slices.Contains(summaryEfforts, level) }
 
 func validSummaryAlias(id string) bool {
 	return id != "" && len(id) <= 256 && strings.TrimSpace(id) == id && strings.IndexFunc(id, unicode.IsControl) < 0
+}
+
+// dashboardSettings reads one authenticated write and returns the fields the
+// worker is asked to store. A summary alias and its effort travel as one pair:
+// both are validated before anything is written, so an invalid level never
+// leaves the alias saved with a level that belongs to the previous model. The
+// alias alone stays accepted for clients that predate the level, and no level
+// is kept for the conversation's own model.
+func dashboardSettings(body []byte) (map[string]any, bool) {
+	if len(body) > 2048 || !json.Valid(body) {
+		return nil, false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if opening, err := decoder.Token(); err != nil || opening != json.Delim('{') {
+		return nil, false
+	}
+	values := make(map[string]any, 2)
+	for decoder.More() {
+		token, err := decoder.Token()
+		name, ok := token.(string)
+		if err != nil || !ok || len(values) == 2 {
+			return nil, false
+		}
+		if _, duplicate := values[name]; duplicate {
+			return nil, false
+		}
+		var value any
+		if err := decoder.Decode(&value); err != nil {
+			return nil, false
+		}
+		values[name] = value
+	}
+	if _, err := decoder.Token(); err != nil {
+		return nil, false
+	}
+	switch len(values) {
+	case 1:
+		if raw, paired := values["summaryModel"]; paired {
+			alias, ok := raw.(string)
+			if !ok || alias != "" && !validSummaryAlias(alias) {
+				return nil, false
+			}
+			// Virtual router aliases can exist only in the caller-scoped /v1/models catalog.
+			// CPA resolves the selected ID and enforces that caller’s access at execution.
+			return map[string]any{"summaryModel": alias}, true
+		}
+		for _, name := range []string{"visibilityMarkers", "handoffHistory"} {
+			if enabled, boolean := values[name].(bool); boolean {
+				return map[string]any{name: enabled}, true
+			}
+		}
+		return nil, false
+	case 2:
+		alias, model := values["summaryModel"].(string)
+		level, effort := values["summaryEffort"].(string)
+		if !model || !effort || !validSummaryEffort(level) || alias != "" && !validSummaryAlias(alias) {
+			return nil, false
+		}
+		// A level belongs to a chosen model. Without one the provider default is
+		// the only honest pairing, so a stray level cannot be stored at all.
+		if alias == "" && level != "" {
+			return nil, false
+		}
+		return map[string]any{"summaryModel": alias, "summaryEffort": level}, true
+	default:
+		return nil, false
+	}
 }
 
 func (p *plugin) summaryModels() ([]string, *managementResponse) {

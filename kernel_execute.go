@@ -194,8 +194,9 @@ type kernelTurn struct {
 	// summaryModel is the alias the worker reports for the summary, empty when
 	// the conversation's own model writes it. marker is the worker's own
 	// confirmation of a fold it just applied.
-	summaryModel string
-	marker       string
+	summaryModel  string
+	summaryEffort string
+	marker        string
 }
 
 func (t *kernelTurn) request(body []byte, stream bool) hostModelRequest {
@@ -271,6 +272,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		} else {
 			fields["revision"] = t.revision
 			fields["summaryModel"] = t.summaryModel
+			fields["summaryEffort"] = t.summaryEffort
 		}
 		if singleResponse {
 			fields["singleResponse"] = true
@@ -282,6 +284,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			Projection      string
 			HandoffTurn     string
 			SummaryModel    string
+			SummaryEffort   string
 		}
 		if err := t.p.kernelCall(ctx, "prepare", fields, &prepared); err != nil {
 			if loop == 0 && errors.Is(err, errKernelRequestTooLarge) {
@@ -299,7 +302,10 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		// request; a round without one copies nothing and keeps no earlier text.
 		turn = prepared.HandoffTurn
 		capture := turn != ""
-		t.summaryModel = strings.TrimSpace(prepared.SummaryModel)
+		if loop == 0 {
+			t.summaryModel = strings.TrimSpace(prepared.SummaryModel)
+			t.summaryEffort = prepared.SummaryEffort
+		}
 		dedicated := t.summaryModel != ""
 		// A dedicated summarizer folds before the conversation model is asked for
 		// a draft, so the expensive model never writes the summary itself.
@@ -431,7 +437,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 				// the tool, so the refusal itself is the error.
 				return nil, kernelError("compression_refused", "A separate summary model is configured; compression from the conversation model is not applied", 422)
 			}
-			fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original, "name": cmd.Name, "args": cmd.Args, "summaryModel": t.summaryModel, "revision": t.revision}
+			fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original, "name": cmd.Name, "args": cmd.Args, "summaryModel": t.summaryModel, "summaryEffort": t.summaryEffort, "revision": t.revision}
 			// The selected summarizer is named on every fold call so the core can
 			// require a net-positive, structurally valid fold of its summary.
 			if dedicated {

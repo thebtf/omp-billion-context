@@ -1,7 +1,7 @@
 import { computeFoldEconomics, decomposeSample, defaultCountTokens } from 'acp-kernel';
+import { measuredCachePair } from './cache.mjs';
 
 const valid = value => Number.isSafeInteger(value) && value >= 0;
-const paired = usage => valid(usage.inputTokens) && valid(usage.readTokens) && usage.readTokens <= usage.inputTokens;
 
 export function startPayback(record, blocks, auxiliary) {
 	const previous = record.payback;
@@ -34,11 +34,11 @@ export function paybackProjection(record, messages) {
 
 export function observePayback(record, projection, usage) {
 	if (!projection) return;
-	const known = paired(usage);
+	const known = measuredCachePair(usage);
 	const f = record.payback;
 	if (f && projection !== f.ids.at(-1)) return;
 	if (!f && projection !== 'base') return;
-	record.paybackInput = known ? usage.inputTokens : null;
+	record.paybackInput = valid(usage.inputTokens) ? usage.inputTokens : null;
 	if (!f) return;
 	f.requests++;
 	if (!known) {

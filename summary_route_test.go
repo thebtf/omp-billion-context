@@ -270,6 +270,39 @@ func TestSessionTitleIsSeparateFromTheFold(t *testing.T) {
 	}
 }
 
+func TestOnlyDedicatedSummaryRequestsCarryConfiguredEffort(t *testing.T) {
+	for _, format := range []protocol{chat, claude, responses} {
+		for _, stream := range []bool{false, true} {
+			for _, model := range []string{"", "separate"} {
+				turn := kernelTurn{req: executorRequest{Format: format, Model: "chat"}, summaryModel: model, summaryEffort: "low", original: json.RawMessage(`{"reasoning_effort":"xhigh"}`)}
+				data := turn.summaryBody(model, "old segment", stream, false)
+				var got struct {
+					Flat      string `json:"reasoning_effort"`
+					Reasoning struct{ Effort string }
+					Output    struct{ Effort string } `json:"output_config"`
+				}
+				if err := json.Unmarshal(data, &got); err != nil {
+					t.Fatal(err)
+				}
+				var flat, reasoning, output string
+				if model != "" {
+					switch format {
+					case chat:
+						flat = "low"
+					case responses:
+						reasoning = "low"
+					case claude:
+						output = "low"
+					}
+				}
+				if got.Flat != flat || got.Reasoning.Effort != reasoning || got.Output.Effort != output || bytes.Contains(data, []byte("xhigh")) {
+					t.Fatalf("%s dedicated=%q stream=%t: unexpected effort %+v", format, model, stream, got)
+				}
+			}
+		}
+	}
+}
+
 func TestSummaryBodyIsStandaloneInEveryProtocol(t *testing.T) {
 	for _, tc := range []struct {
 		format protocol

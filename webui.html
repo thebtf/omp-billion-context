@@ -903,11 +903,70 @@
 			margin: 0;
 		}
 
-		.cache-head strong {
-			font-size: 1.45rem;
+		.cache-scope {
+			max-width: 68ch;
+			margin: .35rem 0 0;
+			color: var(--ink-2);
+			font-size: .8125rem;
+			line-height: 1.5;
+		}
+
+		.cache-none {
+			max-width: 60ch;
+			margin: .7rem 0 0;
+			color: var(--ink-2);
+			font-size: .875rem;
+		}
+
+		/* Hits and misses share one row, one size and one weight: neither is the
+		   headline, and neither is hidden behind the other. */
+		.cache-pairs {
+			display: grid;
+			grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+			gap: .5rem 2rem;
+			margin: .85rem 0 .35rem;
+			padding: .7rem 0;
+			border-block: 1px solid var(--rule);
+		}
+
+		.cache-pairs>div {
+			min-width: 0;
+		}
+
+		.cache-pairs dt {
+			font-size: .8125rem;
+			color: var(--ink-2);
+		}
+
+		.cache-pairs dd {
+			margin: .1rem 0 0;
+			font-size: 1.35rem;
 			font-weight: 650;
-			color: var(--accent);
+			line-height: 1.2;
 			font-variant-numeric: tabular-nums;
+		}
+
+		.cache-exact,
+		.cache-unknown {
+			overflow-wrap: anywhere;
+			font-variant-numeric: tabular-nums;
+		}
+
+		/* A whole token count is never wrapped or cut: the pair sizes itself to
+		   the longest count it actually holds. */
+		.cache-pairs .cache-exact {
+			display: block;
+			font-size: clamp(.8125rem, 1.25vw, 1.35rem);
+			letter-spacing: -.015em;
+			white-space: nowrap;
+			overflow-x: auto;
+			scrollbar-width: thin;
+		}
+
+		.cache-unknown {
+			color: var(--ink-2);
+			font-size: 1.0625rem;
+			font-weight: 550;
 		}
 
 		.cache-readings {
@@ -915,6 +974,51 @@
 			flex-wrap: wrap;
 			gap: .6rem 2rem;
 			margin: .65rem 0;
+		}
+
+		.cache-share-row {
+			min-width: 12rem;
+		}
+
+		.cache-share-note {
+			display: block;
+			max-width: 30ch;
+			margin-top: .15rem;
+			color: var(--ink-2);
+			font-size: .75rem;
+			font-weight: 400;
+			line-height: 1.4;
+		}
+
+		.cache-lanes {
+			display: grid;
+			grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+			gap: .5rem 1.75rem;
+			margin-bottom: .5rem;
+		}
+
+		.cache-lane-title {
+			margin: 0 0 .1rem;
+			font-size: .8125rem;
+			font-weight: 620;
+			color: var(--ink);
+		}
+
+		.cache-lane .cache-readings {
+			gap: .3rem 1.4rem;
+			margin: .2rem 0;
+		}
+
+		.cache-partial {
+			margin: 0 0 .7rem;
+			padding: 0 0 .7rem;
+			border-bottom: 1px solid var(--rule);
+		}
+
+		.cache-partial-title {
+			margin: .2rem 0 .3rem;
+			font-size: .9rem;
+			font-weight: 620;
 		}
 
 		.fold-payback {
@@ -949,9 +1053,13 @@
 			font-variant-numeric: tabular-nums;
 		}
 
-		.cache-split-block {
+		.cache-split-block,
+		.cache-fold-block {
 			margin: 0 0 .7rem;
 			padding: 0 0 .7rem;
+		}
+
+		.cache-split-block {
 			border-bottom: 1px solid var(--rule);
 		}
 
@@ -1192,6 +1300,32 @@
 			background: var(--input);
 			color: var(--ink);
 			font: inherit;
+		}
+
+		.summary-model-effort {
+			margin-top: .85rem;
+			padding-top: .75rem;
+			border-top: 1px solid var(--rule);
+		}
+
+		.summary-model-effort select {
+			max-width: 16rem;
+		}
+
+		.summary-model-effort .summary-model-note {
+			margin-top: .35rem;
+		}
+
+		/* The saved level stays readable in the collapsed row, beside the alias
+		   it belongs to and at the same weight as the alias. */
+		.summary-model-effort-value {
+			padding: .05rem .4rem;
+			border: 1px solid var(--rule-strong);
+			border-radius: 2px;
+			color: var(--ink-2);
+			font-size: .8125rem;
+			font-weight: 550;
+			white-space: nowrap;
 		}
 
 		.summary-model-actions {
@@ -1747,10 +1881,20 @@
 				line-height: 1.15;
 			}
 
+			/* Three fixed columns squeeze a labelled reading into a sliver on a
+			   phone, so the grid takes as many columns as its labels actually need. */
 			.journal .cache-readings {
 				display: grid;
-				grid-template-columns: repeat(3, minmax(0, 1fr));
-				gap: .5rem;
+				grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+				gap: .65rem 1rem;
+			}
+
+			.cache-lanes {
+				grid-template-columns: minmax(0, 1fr);
+			}
+
+			.cache-pairs {
+				grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
 			}
 
 			.savings-unit {
@@ -1880,10 +2024,54 @@
 					'summaryModel.cancel': 'Cancel',
 					'summaryModel.saving': 'Saving on the server…',
 					'summaryModel.saved': 'Saved on the server.',
+					'summaryModel.unconfirmed': 'The server did not confirm the model and effort that were sent. Nothing changed here; reload and check the setting.',
 					'summaryModel.last': 'Last auxiliary attempt: requested alias «{model}»',
+					'summaryEffort.label': 'Reasoning effort',
+					'summaryEffort.selectLabel': 'Reasoning effort for summaries',
+					'summaryEffort.default': 'Provider default',
+					'summaryEffort.low': 'Low',
+					'summaryEffort.medium': 'Medium',
+					'summaryEffort.high': 'High',
+					'summaryEffort.xhigh': 'Extra high',
+					'summaryEffort.help': 'Sent with the summarizer’s own request, separately from the conversation’s effort. The chat model keeps its own reasoning effort.',
+					'summaryEffort.inline': 'A dedicated summary model with its own effort is used only for summaries bili makes itself. Inline work keeps the conversation’s settings.',
+					'summaryEffort.chatNote': 'A reasoning effort belongs to a dedicated model. Choose one first.',
 					'summaryModel.outcome.saved': 'summary saved',
 					'summaryModel.outcome.failed': 'summary failed',
 					'summaryModel.outcome.skipped': 'summary skipped',
+					'cache.title': 'Provider cache',
+					'cache.hit': 'Tokens from cache',
+					'cache.miss': 'Tokens not from cache',
+					'cache.hitShort': 'From cache',
+					'cache.missShort': 'Not from cache',
+					'cache.coverage': 'Measured calls',
+					'cache.coverageValue': '{measured} of {observed}',
+					'cache.unknown': 'Calls without an exact split',
+					'cache.unknownValue': '{unknown} of {observed}',
+					'cache.unknownInputValue': 'Input unknown: {calls} of {observed}',
+					'cache.scope': 'Recorded model calls that bili observed. A cancelled turn or a failed write may leave no record, and requests that bypass bili are not in these sums. An older measurement still appears in the call coverage below.',
+					'cache.none': 'No call reported an exact cache pair yet, so hits and misses are unknown, not zero.',
+					'cache.partialTitle': 'Known part of incomplete receipts',
+					'cache.partialRead': 'Reported as read from cache in calls without the full input',
+					'cache.partialCalls': 'Such calls: {calls}',
+					'cache.partialNote': 'Reported separately. These receipts never state the full input, so their misses are unknown and they stay out of the two totals.',
+					'cache.unclassified': 'Reported input volume',
+					'cache.unclassifiedNote': 'Input volume that was reported without telling which half came from cache. It is not counted as either a hit or a miss.',
+					'cache.share': 'Share within measured calls',
+					'cache.shareNote': 'Share of the same measured pair above. Calls without an exact pair are outside it.',
+					'cache.write': 'Tokens written to cache',
+					'cache.writeCoverage': 'Calls reporting writes: {n} of {observed}',
+					'cache.foldSplit': 'Before and after a fold',
+					'cache.foldSplitNote': 'Two groups of the calls above, counted separately. This compares the groups; it does not attribute a change to a fold.',
+					'cache.splitTitle': 'Chat and auxiliary requests',
+					'cache.chat': 'Chat requests',
+					'cache.auxiliary': 'Auxiliary requests',
+					'cache.splitNote': 'Counted separately from this version on. The totals above keep their own figures; an older measurement has no split and is not divided by guesswork.',
+					'cache.splitMissing': 'This measurement has no split between chat and auxiliary requests.',
+					'cache.unknownValueText': 'Unknown',
+					'cache.details': 'Coverage and method',
+					'cache.beforeFold': 'Before a fold',
+					'cache.afterFold': 'After a fold',
 					'app.tagline': 'Compression ledger for this CPA installation',
 					'lang.group': 'Language',
 					'refresh': 'Refresh',
@@ -2055,10 +2243,54 @@
 					'summaryModel.cancel': 'Отмена',
 					'summaryModel.saving': 'Сохраняем на сервере…',
 					'summaryModel.saved': 'Сохранено на сервере.',
+					'summaryModel.unconfirmed': 'Сервер не подтвердил отправленные модель и усилие. Здесь ничего не изменилось: перезагрузите и проверьте настройку.',
 					'summaryModel.last': 'Последняя служебная попытка: запрошен alias «{model}»',
+					'summaryEffort.label': 'Усилие рассуждения',
+					'summaryEffort.selectLabel': 'Усилие рассуждения для свёртки',
+					'summaryEffort.default': 'По умолчанию у провайдера',
+					'summaryEffort.low': 'Низкое',
+					'summaryEffort.medium': 'Среднее',
+					'summaryEffort.high': 'Высокое',
+					'summaryEffort.xhigh': 'Очень высокое',
+					'summaryEffort.help': 'Передаётся с собственным запросом суммаризатора, отдельно от усилия разговора. Модель чата сохраняет своё.',
+					'summaryEffort.inline': 'Отдельная модель свёртки со своим усилием работает только там, где сводку делает сам bili. В обычном чате остаются настройки разговора.',
+					'summaryEffort.chatNote': 'Усилие относится к отдельной модели. Сначала выберите её.',
 					'summaryModel.outcome.saved': 'сводка сохранена',
 					'summaryModel.outcome.failed': 'сводка не удалась',
 					'summaryModel.outcome.skipped': 'сводка пропущена',
+					'cache.title': 'Кеш провайдера',
+					'cache.hit': 'Токены из кеша',
+					'cache.miss': 'Токены мимо кеша',
+					'cache.hitShort': 'Из кеша',
+					'cache.missShort': 'Мимо кеша',
+					'cache.coverage': 'Измеренных вызовов',
+					'cache.coverageValue': '{measured} из {observed}',
+					'cache.unknown': 'Вызовы без точной разбивки',
+					'cache.unknownValue': '{unknown} из {observed}',
+					'cache.unknownInputValue': 'Вход неизвестен: {calls} из {observed}',
+					'cache.scope': 'Только вызовы, записанные bili. Запросы в обход плагина сюда не входят. Старые записи без точной разбивки учтены в охвате.',
+					'cache.none': 'Пока ни один вызов не сообщил точную пару, поэтому попадания и промахи неизвестны, а не равны нулю.',
+					'cache.partialTitle': 'Известная часть неполных отчётов',
+					'cache.partialRead': 'Сообщено как чтение из кеша в вызовах без полного входа',
+					'cache.partialCalls': 'Таких вызовов: {calls}',
+					'cache.partialNote': 'Показано отдельно. Эти отчёты не сообщают полный вход, поэтому их промахи неизвестны, и в два итога они не входят.',
+					'cache.unclassified': 'Сообщённый объём входа',
+					'cache.unclassifiedNote': 'Объём входа, для которого не сказано, какая часть пришла из кеша. Он не считается ни попаданием, ни промахом.',
+					'cache.share': 'Доля внутри измеренных вызовов',
+					'cache.shareNote': 'Доля той же измеренной пары выше. Вызовы без точной пары в неё не входят.',
+					'cache.write': 'Токены записи в кеш',
+					'cache.writeCoverage': 'Вызовы с данными о записи: {n} из {observed}',
+					'cache.foldSplit': 'До и после свёртки',
+					'cache.foldSplitNote': 'Две группы этих же вызовов, посчитанные раздельно. Это сравнение групп, а не приписывание изменения свёртке.',
+					'cache.splitTitle': 'Запросы чата и служебные',
+					'cache.chat': 'Запросы чата',
+					'cache.auxiliary': 'Служебные запросы',
+					'cache.splitNote': 'Считаются раздельно начиная с этой версии. Итоги выше сохраняют свои числа; у старого замера разбивки нет, и он не делится догадкой.',
+					'cache.splitMissing': 'У этого замера нет разбивки на запросы чата и служебные.',
+					'cache.unknownValueText': 'Неизвестно',
+					'cache.details': 'Охват и метод',
+					'cache.beforeFold': 'До свёртки',
+					'cache.afterFold': 'После свёртки',
 					'app.tagline': 'Журнал сжатия для этой установки CPA',
 					'lang.group': 'Язык',
 					'refresh': 'Обновить',
@@ -2230,10 +2462,54 @@
 					'summaryModel.cancel': '取消',
 					'summaryModel.saving': '正在保存到服务器…',
 					'summaryModel.saved': '已在服务器上保存。',
+					'summaryModel.unconfirmed': '服务器未确认所发送的模型与力度。此处未做改动：请重新加载并核对设置。',
 					'summaryModel.last': '最近一次辅助尝试：请求的别名「{model}」',
+					'summaryEffort.label': '推理力度',
+					'summaryEffort.selectLabel': '摘要的推理力度',
+					'summaryEffort.default': '提供商默认',
+					'summaryEffort.low': '低',
+					'summaryEffort.medium': '中',
+					'summaryEffort.high': '高',
+					'summaryEffort.xhigh': '极高',
+					'summaryEffort.help': '随摘要器自身的请求发送，与对话的力度分开。对话模型保持自己的推理力度。',
+					'summaryEffort.inline': '带独立力度的专用摘要模型只用于 bili 自己发起的摘要。内联工作沿用对话的设置。',
+					'summaryEffort.chatNote': '推理力度属于专用模型。请先选择模型。',
 					'summaryModel.outcome.saved': '摘要已保存',
 					'summaryModel.outcome.failed': '摘要失败',
 					'summaryModel.outcome.skipped': '摘要已跳过',
+					'cache.title': '提供商缓存',
+					'cache.hit': '来自缓存的 token',
+					'cache.miss': '未命中缓存的 token',
+					'cache.hitShort': '来自缓存',
+					'cache.missShort': '未命中缓存',
+					'cache.coverage': '已测量调用',
+					'cache.coverageValue': '{measured} / {observed}',
+					'cache.unknown': '无精确拆分的调用',
+					'cache.unknownValue': '{unknown} / {observed}',
+					'cache.unknownInputValue': '输入未知：{calls} / {observed}',
+					'cache.scope': 'bili 记录到的模型调用。被取消的一轮请求或写入失败可能没有留下记录，绕过 bili 的请求不计入这些总数。较早的测量仍会出现在下面的调用覆盖范围中。',
+					'cache.none': '尚未有调用给出精确的成对数据，因此命中与未命中是未知，而不是零。',
+					'cache.partialTitle': '不完整回执中已知的部分',
+					'cache.partialRead': '未给出完整输入量的调用中，回执声称的缓存读取量',
+					'cache.partialCalls': '此类调用：{calls}',
+					'cache.partialNote': '单独显示。这些回执从未给出完整输入量，因此其未命中量未知，也不计入上面两个合计。',
+					'cache.unclassified': '已报告的输入量',
+					'cache.unclassifiedNote': '给出了输入总量但未说明其中多少来自缓存。它既不计为命中，也不计为未命中。',
+					'cache.share': '已测量调用内的占比',
+					'cache.shareNote': '上面同一组成对数据的占比。没有精确成对数据的调用不在其中。',
+					'cache.write': '写入缓存的 token',
+					'cache.writeCoverage': '报告缓存写入量的调用：{n} / {observed}',
+					'cache.foldSplit': '压缩前与压缩后',
+					'cache.foldSplitNote': '上述调用中的两组，分别统计。这是两组之间的比较，不代表压缩导致了变化。',
+					'cache.splitTitle': '对话请求与辅助请求',
+					'cache.chat': '对话请求',
+					'cache.auxiliary': '辅助请求',
+					'cache.splitNote': '从本版本起分别统计。上方的合计仍使用各自的数字；较早的测量没有拆分，也不会靠猜测划分。',
+					'cache.splitMissing': '这次测量没有区分对话请求和辅助请求。',
+					'cache.unknownValueText': '未知',
+					'cache.details': '覆盖范围与算法',
+					'cache.beforeFold': '压缩前',
+					'cache.afterFold': '压缩后',
 					'app.tagline': '此 CPA 安装的压缩记录',
 					'lang.group': '语言',
 					'refresh': '刷新',
@@ -2383,6 +2659,10 @@
 			const summaryRecord = {
 				value: null, last: null, token: 0, saving: null, status: null,
 				open: false, draft: '', catalog: emptyCatalog(), catalogToken: 0,
+				// The effort belongs to the saved alias and is stored with it. An empty
+				// string means the provider's own default, which is also what an older
+				// server that never stored a level reports.
+				effort: null, effortDraft: '',
 				// The optional second catalog comes from CPA's own /v1/models with a
 				// client key the operator types here. The key lives only for the length
 				// of one request: it is never stored, never sent to the plugin, and
@@ -2458,6 +2738,26 @@
 
 			function formatNumber(value) {
 				return new Intl.NumberFormat(locale()).format(value);
+			}
+
+			// Exact cache totals can exceed 2^53, so the server sends a JSON safe
+			// integer or a decimal string. Both become a BigInt and are grouped for
+			// display without ever passing through Number, so a large total is shown
+			// whole. null stays null: a missing reading is not a zero.
+			function exactCount(value) {
+				if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? BigInt(value) : null;
+				if (typeof value === 'string' && /^(?:0|[1-9][0-9]*)$/.test(value)) return BigInt(value);
+				return null;
+			}
+
+			function formatExact(value) {
+				const count = exactCount(value);
+				return count === null ? null : formatNumber(count);
+			}
+
+			function fill(text, vars) {
+				for (const field of Object.keys(vars)) text = text.split('{' + field + '}').join(String(vars[field]));
+				return text;
 			}
 
 			function finite(value) {
@@ -2780,46 +3080,160 @@
 						key ? h('button', {type: 'button', class: 'btn', text: t('lock.label'), onclick: lockDashboard}) : null));
 			}
 
+			// Two whole token counts from one confirmed pair, the coverage behind
+			// them and a named scope. A counter is either a count or unknown: a
+			// group with no exact pair never prints zero for its hits or misses,
+			// and an old percentage is never turned into a token count.
+			function cacheBucket(x) {
+				const source = x && typeof x === 'object' ? x : {};
+				const exact = source.exact && typeof source.exact === 'object' ? source.exact : {};
+				const measured = exactCount(exact.measuredCalls);
+				const hitRaw = measured !== null && measured > 0n ? exactCount(exact.hitTokens) : null;
+				const missRaw = measured !== null && measured > 0n ? exactCount(exact.missTokens) : null;
+				return {
+					observed: finite(source.requests) ?? 0,
+					measured,
+					unknown: exactCount(exact.unknownCalls),
+					hitRaw,
+					missRaw,
+					hit: hitRaw === null ? null : formatNumber(hitRaw),
+					miss: missRaw === null ? null : formatNumber(missRaw),
+					unclassified: formatExact(exact.unclassifiedInputTokens),
+					unknownInput: exactCount(exact.unknownInputCalls),
+					partialHit: formatExact(exact.partialHitTokens),
+					partialCalls: exactCount(exact.partialHitCalls),
+					write: formatExact(source.writeTokens),
+					writeReported: finite(source.writeReported),
+				};
+			}
+
+			// The share is derived from the same measured pair that is printed
+			// beside it, so it can never describe a different denominator. Integer
+			// division truncates, so a pair with any misses cannot reach a full
+			// hundred percent however small they are.
+			function measuredShare(bucket) {
+				if (!bucket || bucket.hitRaw === null || bucket.missRaw === null) return null;
+				const total = bucket.hitRaw + bucket.missRaw;
+				if (total === 0n) return null;
+				return bucket.hitRaw * 1000n / total;
+			}
+
+			function formatShare(permille) {
+				return new Intl.NumberFormat(locale(), {style: 'percent', maximumFractionDigits: 1}).format(Number(permille) / 1000);
+			}
+
 			function providerCacheView(data) {
-				const copy = {
-					en: {title: 'Provider cache · share of input tokens', read: 'Tokens read', write: 'Tokens written', coverage: 'Calls reporting cache reads', before: 'Before a fold', after: 'After a fold', compare: 'Compare fold and replay', note: 'Share of input tokens read from cache where both counts were reported. Missing usage is not a cache miss.', unknown: 'Not reported', none: 'No measurements yet', splitTitle: 'Chat and auxiliary requests', chat: 'Chat requests', auxiliary: 'Auxiliary requests', splitNote: 'Counted separately from this version on. The overall figure above keeps its own totals; an older measurement has no split and is not divided by guess.', splitMissing: 'This measurement has no split between chat and auxiliary requests.'},
-					ru: {title: 'Кеш провайдера · доля входных токенов', read: 'Токены из кеша', write: 'Токены записи', coverage: 'Вызовы с данными о чтении', before: 'До свёртки', after: 'После свёртки', compare: 'Сравнить свёртку и повтор', note: 'Доля входных токенов из кеша для вызовов, в которых известны оба числа. Нет сведений — не значит промах.', unknown: 'Нет данных', none: 'Замеров пока нет', splitTitle: 'Запросы чата и служебные', chat: 'Запросы чата', auxiliary: 'Служебные запросы', splitNote: 'Считаются раздельно начиная с этой версии. Общий показатель выше сохраняет свои итоги; у старого замера разбивки нет, и он не делится догадкой.', splitMissing: 'У этого замера нет разбивки на запросы чата и служебные.'},
-					zh: {title: '提供商缓存 · 输入 token 占比', read: '缓存读取量', write: '缓存写入量', coverage: '报告缓存读取量的调用', before: '压缩前', after: '压缩后', compare: '比较压缩前后', note: '只统计同时报告读取量和输入量的调用。未报告不表示缓存未命中。', unknown: '未报告', none: '暂无测量值', splitTitle: '对话请求与辅助请求', chat: '对话请求', auxiliary: '辅助请求', splitNote: '从本版本起分别统计。上方的总体指标仍使用各自的合计；较早的测量没有拆分，也不会靠猜测划分。', splitMissing: '这次测量没有区分对话请求和辅助请求。'}
-				}[language];
-				const c = data?.cache ?? {};
-				const ratio = x => finite(x?.ratio) === null ? copy.unknown : new Intl.NumberFormat(locale(), {style: 'percent', maximumFractionDigits: 1}).format(x.ratio);
-				const metric = (label, value) => h('div', {}, h('dt', {text: label}), h('dd', {text: value}));
-				const writeCoverage = {en: 'Calls reporting writes', ru: 'Вызовы с данными о записи', zh: '报告缓存写入量的调用'}[language];
+				const unknownText = t('cache.unknownValueText');
+				const shown = value => value === null || value === undefined ? unknownText : String(value);
+				const c = cacheBucket(data?.cache);
+				const coverageOf = part => part.measured === null ? unknownText
+					: fill(t('cache.coverageValue'), {measured: formatNumber(part.measured), observed: formatNumber(part.observed)});
+				const valueClass = value => value === unknownText ? 'cache-unknown' : 'cache-exact';
+				const metric = (label, value, id) => h('div', {},
+					h('dt', {text: label}),
+					h('dd', {id, class: valueClass(value), text: value}));
+
+				// The two whole counts carry equal weight. The share is a
+				// subordinate reading of the same pair and never the headline.
+				const pairs = h('dl', {class: 'cache-pairs'},
+					metric(t('cache.hit'), shown(c.hit), 'cache-hit-value'),
+					metric(t('cache.miss'), shown(c.miss), 'cache-miss-value'));
+
+				const shareValue = measuredShare(c);
+				const share = shareValue === null ? null : h('div', {class: 'cache-share-row'},
+					h('dt', {text: t('cache.share')}),
+					h('dd', {},
+						h('span', {id: 'cache-share', class: 'cache-exact', text: formatShare(shareValue)}),
+						h('small', {class: 'cache-share-note', text: t('cache.shareNote')})));
+
+				const writeCoverage = c.writeReported === null ? null
+					: fill(t('cache.writeCoverage'), {n: formatNumber(c.writeReported), observed: formatNumber(c.observed)});
 				const writeMetric = h('div', {},
-					h('dt', {text: copy.write}),
-					h('dd', {id: 'cache-write-value', text: formatMetric(c.writeTokens, copy.unknown)}),
-					finite(c.requests) > 0 && finite(c.writeReported) !== null
-						? h('dd', {}, h('small', {class: 'muted', id: 'cache-write-coverage', text: writeCoverage + ': ' + formatNumber(c.writeReported) + ' / ' + formatNumber(c.requests)})) : null);
-				const coverage = finite(c.requests) && finite(c.reported) !== null ? formatNumber(c.reported) + ' / ' + formatNumber(c.requests) : copy.none;
-				// A split is shown only when the server reported one. Older totals have
-				// no parts, and inventing a division from them would be a guess.
-				const side = x => x && typeof x === 'object' && (finite(x?.requests) !== null || finite(x?.reported) !== null || finite(x?.readTokens) !== null);
-				const split = side(c.chat) || side(c.auxiliary) ? [['chat', c.chat], ['auxiliary', c.auxiliary]] : null;
-				const splitList = split
-					? h('dl', {class: 'cache-readings', id: 'cache-split'},
-						split.flatMap(([name, part]) => [
-							metric(copy[name], ratio(part)),
-							metric(copy.coverage, part && finite(part.requests) !== null && finite(part.reported) !== null ? formatNumber(part.reported) + ' / ' + formatNumber(part.requests) : copy.unknown),
-						]))
+					h('dt', {text: t('cache.write')}),
+					h('dd', {id: 'cache-write-value', text: shown(c.write)}),
+					writeCoverage ? h('dd', {}, h('small', {class: 'muted', id: 'cache-write-coverage', text: writeCoverage})) : null);
+
+				// Input that was reported without saying which half came from cache
+				// is a known amount with an unknown split. It is printed on its own
+				// so it can never be read as either counter above.
+				const unclassifiedBlock = c.unclassified === null ? null
+					: h('div', {class: 'cache-partial', id: 'cache-unclassified'},
+						h('h3', {class: 'cache-partial-title', text: t('cache.unclassified')}),
+						h('p', {}, h('span', {id: 'cache-unclassified-value', class: 'cache-exact', text: c.unclassified})),
+						h('p', {class: 'muted', text: t('cache.unclassifiedNote')}));
+
+				// A receipt that names what was read from cache without stating the
+				// full input has a known hit and an unknown miss. Only the known half
+				// is printed, and it stays out of the two totals.
+				const partialBlock = c.partialHit === null ? null
+					: h('div', {class: 'cache-partial', id: 'cache-partial'},
+						h('h3', {class: 'cache-partial-title', text: t('cache.partialTitle')}),
+						h('dl', {class: 'cache-readings'},
+							h('div', {},
+								h('dt', {text: t('cache.partialRead')}),
+								h('dd', {id: 'cache-partial-hit', class: 'cache-exact', text: c.partialHit}))),
+						c.partialCalls === null ? null
+							: h('p', {id: 'cache-partial-calls', text: fill(t('cache.partialCalls'), {calls: formatNumber(c.partialCalls)})}),
+						h('p', {class: 'muted', text: t('cache.partialNote')}));
+
+				const body = [
+					h('div', {class: 'cache-head'}, h('h2', {id: 'cache-label', text: t('cache.title')})),
+					h('p', {class: 'cache-scope', id: 'cache-scope', text: t('cache.scope')}),
+					c.measured !== null && c.measured > 0n ? null
+						: h('p', {class: 'cache-none', id: 'cache-none', role: 'note', text: t('cache.none')}),
+					pairs,
+					h('dl', {class: 'cache-readings'},
+						h('div', {}, h('dt', {text: t('cache.coverage')}), h('dd', {id: 'cache-coverage', text: coverageOf(c)})),
+						h('div', {}, h('dt', {text: t('cache.unknown')}),
+							h('dd', {
+								id: 'cache-unknown-calls', text: c.unknown === null ? unknownText
+									: fill(t('cache.unknownValue'), {unknown: formatNumber(c.unknown), observed: formatNumber(c.observed)})
+							}),
+							c.unknownInput === null ? null
+								: h('dd', {}, h('small', {
+									class: 'muted', id: 'cache-unknown-input',
+									text: fill(t('cache.unknownInputValue'), {calls: formatNumber(c.unknownInput), observed: formatNumber(c.observed)})
+								}))),
+						writeMetric,
+						share),
+					unclassifiedBlock,
+					partialBlock,
+				];
+
+				const lane = (label, part, ids) => h('div', {class: 'cache-lane'},
+					h('h4', {class: 'cache-lane-title', text: label}),
+					h('dl', {class: 'cache-readings'},
+						metric(t('cache.hitShort'), shown(part.hit), ids[0]),
+						metric(t('cache.missShort'), shown(part.miss), ids[1]),
+						h('div', {}, h('dt', {text: t('cache.coverage')}), h('dd', {id: ids[2], text: coverageOf(part)}))));
+
+				const declared = part => part.observed > 0 || (part.measured !== null && part.measured > 0n);
+				const lanes = [['chat', cacheBucket(data?.cache?.chat)], ['auxiliary', cacheBucket(data?.cache?.auxiliary)]]
+					.filter(([, part]) => declared(part));
+				const splitBlock = lanes.length
+					? h('div', {class: 'cache-split-block'},
+						h('h3', {class: 'cache-split-title', text: t('cache.splitTitle')}),
+						h('div', {class: 'cache-lanes', id: 'cache-split'}, lanes.map(([name, part]) => lane(t('cache.' + name), part, ['cache-' + name + '-hit', 'cache-' + name + '-miss', 'cache-' + name + '-coverage']))),
+						h('p', {class: 'muted', text: t('cache.splitNote')}))
+					: h('p', {class: 'muted', id: 'cache-split-missing', text: t('cache.splitMissing')});
+
+				const before = cacheBucket(data?.cache?.beforeFold);
+				const after = cacheBucket(data?.cache?.afterFold);
+				const foldBlock = declared(before) || declared(after)
+					? h('div', {class: 'cache-fold-block'},
+						h('h3', {class: 'cache-split-title', text: t('cache.foldSplit')}),
+						h('div', {class: 'cache-lanes'},
+							declared(before) ? lane(t('cache.beforeFold'), before, ['cache-before-hit', 'cache-before-miss', 'cache-before-coverage']) : null,
+							declared(after) ? lane(t('cache.afterFold'), after, ['cache-after-hit', 'cache-after-miss', 'cache-after-coverage']) : null),
+						h('p', {class: 'muted', text: t('cache.foldSplitNote')}))
 					: null;
-				return h('section', {class: 'provider-cache', 'aria-labelledby': 'cache-label'},
-					h('div', {class: 'cache-head'}, h('h2', {id: 'cache-label', text: copy.title}), h('strong', {id: 'cache-share', text: ratio(c)})),
-					h('dl', {class: 'cache-readings'}, metric(copy.read, formatMetric(c.readTokens, copy.unknown)), writeMetric, metric(copy.coverage, coverage)),
-					h('details', {class: 'cache-comparison'},
-						h('summary', {text: copy.compare}),
-						splitList
-							? h('div', {class: 'cache-split-block'},
-								h('h3', {class: 'cache-split-title', text: copy.splitTitle}),
-								splitList,
-								h('p', {class: 'muted', text: copy.splitNote}))
-							: h('p', {class: 'muted', id: 'cache-split-missing', text: copy.splitMissing}),
-						h('dl', {class: 'cache-readings'}, metric(copy.before, ratio(c.beforeFold)), metric(copy.after, ratio(c.afterFold))),
-						h('p', {class: 'muted', text: copy.note})));
+
+				if (splitBlock || foldBlock) body.push(h('details', {class: 'cache-comparison'},
+					h('summary', {text: t('cache.details')}),
+					splitBlock,
+					foldBlock));
+
+				return h('section', {class: 'provider-cache', 'aria-labelledby': 'cache-label'}, body);
 			}
 
 			function ledgerCopy() {
@@ -2930,6 +3344,17 @@
 				return value ? t('summaryModel.helpModel', {model: value}) : t('summaryModel.helpChat');
 			}
 
+			const effortLevels = ['', 'low', 'medium', 'high', 'xhigh'];
+			const effortLabel = level => level === '' || level === null ? t('summaryEffort.default') : t('summaryEffort.' + level);
+			function validEffort(level) {return effortLevels.includes(level);}
+
+			// An effort belongs to a dedicated alias. Only a dedicated alias has a
+			// stored level at all; the chat mode keeps the conversation's own.
+			function savedEffort() {
+				const value = summaryRecord.effort;
+				return typeof value === 'string' && validEffort(value) ? value : '';
+			}
+
 			function summaryModelView() {
 				const saving = summaryRecord.saving;
 				const value = summaryRecord.value;
@@ -2946,13 +3371,18 @@
 				const complete = catalog.phase === 'ready' && extra.phase === 'ready';
 				const draft = summaryRecord.draft;
 				const selectable = draft === '' || models.includes(draft);
-				const changed = draft !== (reported ? value : '');
 				const busy = Boolean(saving) || catalog.phase === 'loading';
 				const valueText = typeof shown === 'string' && shown ? shown : t('summaryModel.chat');
 				const status = summaryRecord.status;
+				// The collapsed row states the saved pair, so the chosen effort is
+				// visible without reopening the editor.
+				const rowEffort = reported && value ? savedEffort() : '';
 				const row = h('div', {class: 'summary-model-row'},
 					h('h2', {class: 'summary-model-label', id: 'summary-model-title', text: t('summaryModel.label')}),
 					h('span', {class: 'summary-model-value', id: 'summary-model-value', text: valueText}),
+					reported && value
+						? h('span', {class: 'summary-model-effort-value', id: 'summary-effort-row', title: t('summaryEffort.label'), text: effortLabel(rowEffort)})
+						: null,
 					h('button', {
 						type: 'button', id: 'summary-model-edit', class: 'btn small',
 						'aria-expanded': String(summaryRecord.open),
@@ -2972,10 +3402,40 @@
 					}, options);
 					select.value = draft;
 					select.addEventListener('change', () => {
+						const previous = summaryRecord.draft;
 						summaryRecord.draft = select.value;
+						// Moving from the chat model to a dedicated alias is the first
+						// distinct choice, so it starts at the low level the operator can
+						// still override, reset to the provider default, or keep.
+						if (previous === '' && select.value !== '') summaryRecord.effortDraft = 'low';
+						if (select.value === '') summaryRecord.effortDraft = '';
 						summaryRecord.status = null;
 						render();
 					});
+
+					// The effort selector sits beside the model. It is hidden in the
+					// chat mode, where no dedicated request exists to carry it.
+					const effortDraft = validEffort(summaryRecord.effortDraft) ? summaryRecord.effortDraft : '';
+					const effortChanged = draft !== '' && effortDraft !== savedEffort();
+					const changed = draft !== (reported ? value : '') || effortChanged;
+					const effortSelect = h('select', {
+						id: 'summary-model-effort', 'aria-describedby': 'summary-effort-help',
+						disabled: busy,
+					}, effortLevels.map(level => h('option', {value: level, text: effortLabel(level)})));
+					effortSelect.value = effortDraft;
+					effortSelect.addEventListener('change', () => {
+						summaryRecord.effortDraft = effortSelect.value;
+						summaryRecord.status = null;
+						render();
+					});
+					const effortBlock = draft === ''
+						? h('p', {class: 'summary-model-note', id: 'summary-effort-help', text: t('summaryEffort.chatNote')})
+						: h('div', {class: 'summary-model-effort'},
+							h('label', {for: 'summary-model-effort', text: t('summaryEffort.selectLabel')}),
+							effortSelect,
+							h('p', {class: 'summary-model-note', id: 'summary-effort-help', text: t('summaryEffort.help')}),
+							h('p', {class: 'summary-model-note', id: 'summary-effort-inline', text: t('summaryEffort.inline')}));
+
 					const catalogNote = catalog.phase === 'loading' ? t('summaryModel.loading')
 						: catalog.phase === 'failed' ? t('summaryModel.loadFailed')
 							: value && complete && !models.includes(value) ? t('summaryModel.stale', {model: value})
@@ -3019,6 +3479,7 @@
 					},
 						h('label', {for: 'summary-model-select', text: t('summaryModel.selectLabel')}),
 						select,
+						effortBlock,
 						catalogNote ? h('p', {class: 'summary-model-note', text: catalogNote}) : null,
 						h('p', {class: 'summary-model-note', id: 'summary-model-preview', text: draft === '' ? t('summaryModel.previewChat') : t('summaryModel.previewModel', {model: draft})}),
 						h('div', {class: 'summary-model-actions'}, save, h('button', {
@@ -3039,6 +3500,7 @@
 				summaryRecord.open = true;
 				summaryRecord.status = null;
 				summaryRecord.draft = typeof summaryRecord.value === 'string' ? summaryRecord.value : '';
+				summaryRecord.effortDraft = savedEffort();
 				render();
 				focusByID('summary-model-select');
 				loadSummaryModels();
@@ -3048,6 +3510,7 @@
 				summaryRecord.catalogToken++;
 				summaryRecord.open = false;
 				summaryRecord.draft = '';
+				summaryRecord.effortDraft = '';
 				summaryRecord.status = null;
 				summaryRecord.catalog = {phase: 'idle', models: []};
 				summaryModelDropExtra();
@@ -3130,6 +3593,7 @@
 				summaryRecord.catalogToken++;
 				summaryRecord.open = false;
 				summaryRecord.draft = '';
+				summaryRecord.effortDraft = '';
 				summaryRecord.status = null;
 				summaryRecord.catalog = {phase: 'idle', models: []};
 				summaryModelDropExtra();
@@ -3140,12 +3604,19 @@
 				summaryRecord.saving = null;
 				summaryRecord.value = null;
 				summaryRecord.last = null;
+				summaryRecord.effort = null;
 				dropSummaryEditor();
 			}
 
+			// A stored effort is kept only for a dedicated alias. An older server
+			// that never stored a level reports nothing, and that reads as the
+			// provider's default rather than as a change.
 			function adoptSummary(data) {
 				if (summaryRecord.saving) return;
-				if (viewState.summaryEpoch === summaryEpoch && typeof data.summaryModel === 'string') summaryRecord.value = data.summaryModel;
+				if (viewState.summaryEpoch === summaryEpoch) {
+					if (typeof data.summaryModel === 'string') summaryRecord.value = data.summaryModel;
+					summaryRecord.effort = typeof data.summaryEffort === 'string' && validEffort(data.summaryEffort) ? data.summaryEffort : '';
+				}
 				if (!('lastSummary' in data)) return;
 				const last = data.lastSummary;
 				summaryRecord.last = last && typeof last === 'object' && typeof last.model === 'string' && last.model
@@ -3188,20 +3659,24 @@
 				render();
 			}
 
+			// One request carries the pair: the alias and the effort that belongs to
+			// it. A reset sends the empty alias with an empty effort, so the server
+			// never keeps a level for a model that is no longer chosen.
 			async function saveSummaryModel() {
 				if (summaryRecord.saving) return;
 				const wanted = summaryRecord.draft;
 				if (typeof wanted !== 'string') return;
 				const known = catalogChoices();
 				if (wanted !== '' && !known.includes(wanted)) return;
+				const wantedEffort = wanted === '' ? '' : (validEffort(summaryRecord.effortDraft) ? summaryRecord.effortDraft : '');
 				const token = ++summaryRecord.token;
-				summaryRecord.saving = {wanted};
+				summaryRecord.saving = {wanted, effort: wantedEffort};
 				summaryRecord.status = {tone: null, key: 'summaryModel.saving'};
 				render();
 				let response = null;
 				let body = null;
 				try {
-					response = await read('/__bili/settings', {method: 'PUT', body: {summaryModel: wanted}, signal: AbortSignal.timeout(20000)});
+					response = await read('/__bili/settings', {method: 'PUT', body: {summaryModel: wanted, summaryEffort: wantedEffort}, signal: AbortSignal.timeout(20000)});
 					if (response.ok) body = await response.json();
 				} catch {
 					response = null;
@@ -3226,22 +3701,31 @@
 					return;
 				}
 				const confirmed = body && typeof body === 'object' ? body.summaryModel : undefined;
-				if (typeof confirmed === 'string') {
+				const confirmedEffort = body && typeof body === 'object' && typeof body.summaryEffort === 'string' && validEffort(body.summaryEffort) ? body.summaryEffort : null;
+				// Both halves must come back as sent before anything is called saved
+				// and before the row shows them. A server that answers with a
+				// different alias or level has not stored what was asked for, so the
+				// previous confirmed pair stays on screen and the write is reported
+				// as a failure instead of being adopted.
+				if (confirmed === wanted && (confirmed === '' || confirmedEffort === wantedEffort)) {
 					summaryEpoch++;
-					summaryRecord.value = confirmed;
-					if (viewState.phase === 'ready' && viewState.data && typeof viewState.data === 'object') viewState.data.summaryModel = confirmed;
-				}
-				if (confirmed === wanted) {
+					summaryRecord.value = wanted;
+					summaryRecord.effort = wanted === '' ? '' : wantedEffort;
+					if (viewState.phase === 'ready' && viewState.data && typeof viewState.data === 'object') {
+						viewState.data.summaryModel = summaryRecord.value;
+						viewState.data.summaryEffort = summaryRecord.effort;
+					}
 					summaryRecord.status = {tone: 'ok', key: 'summaryModel.saved'};
 					summaryRecord.open = false;
 					summaryRecord.draft = '';
+					summaryRecord.effortDraft = '';
 					summaryRecord.catalog = {phase: 'idle', models: []};
 					summaryModelDropExtra();
 					render();
 					focusByID('summary-model-edit');
 					return;
 				}
-				summaryRecord.status = {tone: 'bad', key: 'settings.failed'};
+				summaryRecord.status = {tone: 'bad', key: 'summaryModel.unconfirmed'};
 				render();
 			}
 
