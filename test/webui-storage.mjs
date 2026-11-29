@@ -700,7 +700,7 @@ assert.match(emptyScreen.item('cache-scope').textContent, /cancelled turn or a f
 assert.match(emptyScreen.item('cache-scope').textContent, /bypass bili are not in these sums/i, 'The scope never claims all traffic');
 assert.match(emptyScreen.item('cache-scope').textContent, /older measurement/i, 'Legacy measurements keep their place in the coverage');
 assert.equal(emptyScreen.item('cache-unknown-input').textContent, 'Input unknown: 5 of 7', 'The calls with no known input are named separately');
-assert.equal(emptyScreen.item('cache-share'), undefined, 'Without a measured pair no share is shown');
+assert.equal(emptyScreen.item('cache-share').textContent, 'Unknown', 'The headline cannot infer a rate from unclassified input');
 console.log('Verified the unknown state, its coverage, unclassified input and the named scope.');
 
 // An explicit zero is a measured fact and differs from an absent reading.
@@ -709,7 +709,12 @@ await tick();
 assert.equal(zeroScreen.item('cache-hit-value').textContent, '0', 'A measured zero is printed as zero');
 assert.equal(zeroScreen.item('cache-miss-value').textContent, '500');
 assert.equal(zeroScreen.item('cache-share').textContent, '0%');
-console.log('Verified that an explicit zero differs from an absent reading.');
+const smallShare = cacheScreen(exact(1, 10000));
+const zeroInput = cacheScreen(exact(0, 0));
+await tick();
+assert.equal(smallShare.item('cache-share').textContent, '<0.1%', 'A small confirmed hit is not a full miss');
+assert.equal(zeroInput.item('cache-share').textContent, 'Unknown', 'Zero measured input has no rate');
+console.log('Verified full misses, small positive shares and empty input separately.');
 
 // The known half of an incomplete receipt is named on its own.
 const partialScreen = cacheScreen(exact('1000', '2000', { partialHitTokens: 80, partialHitCalls: 2 }));
@@ -764,6 +769,7 @@ await tick();
 await tick();
 assert.equal(detailCache.item('cache-hit-value').textContent, '4,096', 'A session detail shows the same whole hit count');
 assert.equal(detailCache.item('cache-miss-value').textContent, '1,024');
+assert.equal(detailCache.item('cache-share').textContent, '80%');
 console.log('Verified the exact pair on a session detail.');
 
 
