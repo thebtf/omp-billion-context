@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -52,6 +55,77 @@ func TestClassifyReportsActionableBypassReasons(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got, _, _ := classify("model", tc.format, tc.headers, tc.metadata, []byte(tc.payload)); got != tc.want {
 				t.Fatalf("classify = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRouteLeavesContextManagementWithTheProvider(t *testing.T) {
+	const input = `"input":[{"role":"user","content":"explain compaction"}]`
+	const messages = `"messages":[{"role":"user","content":"explain compaction"}]`
+	for _, tc := range []struct {
+		name     string
+		format   protocol
+		fields   string
+		eligible bool
+	}{
+		{"responses strategy", responses, input + `,"context_management":[{"type":"compaction"}]`, false},
+		{"future strategy", responses, input + `,"context_management":[{"type":"future"}]`, false},
+		{"empty strategy and store", responses, input + `,"context_management":[  ],"store":true`, true},
+		{"duplicate declaration", responses, input + `,"context_management":[{}],"context_management":[]`, false},
+		{"unknown item", responses, `"input":[{"type":"future"}]`, false},
+		{"ambiguous discriminator", responses, `"input":[{"type":"compaction","type":"message","role":"user","content":"hello"}]`, false},
+		{"unknown message part", responses, `"input":[{"role":"assistant","content":[{"type":"future"}]}]`, false},
+		{"unknown role", responses, `"input":[{"role":"future","content":"hello"}]`, false},
+		{"messages compaction", claude, messages + `,"context_management":{"edits":[{"type":"compact_20260112"}]}`, false},
+		{"messages tool clearing", claude, messages + `,"context_management":{"edits":[{"type":"clear_tool_uses_20250919"}]}`, false},
+		{"messages empty edits", claude, messages + `,"context_management":{"edits":[]}`, true},
+		{"unknown editing field", claude, messages + `,"context_management":{"future":true,"edits":[]}`, false},
+		{"duplicate edits", claude, messages + `,"context_management":{"edits":[{}],"edits":[]}`, false},
+		{"messages checkpoint", claude, `"messages":[{"role":"assistant","content":[{"type":"text","text":"before"},{"type":"compaction","content":"native summary"}]}]`, false},
+		{"unknown block", claude, `"messages":[{"role":"assistant","content":[{"type":"future"}]}]`, false},
+		{"tool data is not a directive", claude, `"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"lookup","input":{"type":"compaction"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"compaction"}]}]`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPlugin(nil)
+			t.Cleanup(p.shutdown)
+			body, err := json.Marshal(routeRequest{RequestedModel: "model", SourceFormat: tc.format, Headers: http.Header{"X-Session-Id": {"s"}}, Metadata: map[string]any{"caller_scope": "fixture", "request_path": paths[tc.format]}, Body: []byte("{" + tc.fields + "}")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, failure := p.handle("model.route", body)
+			if failure != nil || result.(routeResponse).Handled != tc.eligible {
+				t.Fatalf("route returned %+v, %+v; eligible=%v", result, failure, tc.eligible)
+			}
+		})
+	}
+}
+
+func TestIncompatibleNativeExecutionDoesNotDispatch(t *testing.T) {
+	for _, tc := range []struct {
+		format        protocol
+		plain, native string
+	}{
+		{responses, `{"input":"question"}`, `{"input":"question","context_management":[{"type":"compaction"}]}`},
+		{claude, `{"messages":[{"role":"user","content":"question"}]}`, `{"messages":[{"role":"assistant","content":[{"type":"compaction","content":"checkpoint"}]}]}`},
+	} {
+		t.Run(string(tc.format), func(t *testing.T) {
+			p := newPlugin(func(method string, _ any, _ any) *rpcError {
+				t.Errorf("unexpected host callback %s", method)
+				return &rpcError{Code: "unexpected"}
+			})
+			t.Cleanup(p.shutdown)
+			p.startEngine = func(context.Context, context.Context) (engine, error) {
+				t.Error("unexpected worker start")
+				return engine{}, errors.New("unexpected worker")
+			}
+			for _, pair := range [][2]string{{tc.plain, tc.native}, {tc.native, tc.plain}, {"", tc.native}} {
+				for _, stream := range []bool{false, true} {
+					_, failure := p.execute(executorRequest{Model: "model", SourceFormat: tc.format, Format: tc.format, Stream: stream, Headers: http.Header{"X-Session-Id": {"s"}}, Metadata: map[string]any{"caller_scope": "fixture", "request_path": paths[tc.format]}, OriginalRequest: []byte(pair[0]), Payload: []byte(pair[1])})
+					if failure == nil || failure.Code != "unsupported_request" || failure.HTTPStatus != http.StatusBadRequest {
+						t.Fatalf("stream=%t: unexpected result %+v", stream, failure)
+					}
+				}
 			}
 		})
 	}

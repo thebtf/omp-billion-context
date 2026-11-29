@@ -33,16 +33,12 @@ func (p *plugin) executeWithTimeout(req executorRequest, timeout time.Duration) 
 	if session == "" || paths[req.SourceFormat] == "" || req.SourceFormat != req.Format || req.Alt != "" || !json.Valid(req.Payload) {
 		return nil, kernelError("unsupported_request", "Request cannot be compressed safely", 400)
 	}
-	if req.SourceFormat == chat && !bytes.Equal(original, req.Payload) {
-		reason, _, _ := classify(req.Model, chat, req.Headers, req.Metadata, req.Payload)
-		if reason != compressible {
-			return nil, kernelError("unsupported_request", "Incompatible Chat execution payload", 400)
-		}
-	}
-	if req.SourceFormat == responses && !bytes.Equal(original, req.Payload) {
-		reason, _, actual := classify(req.Model, responses, req.Headers, req.Metadata, req.Payload)
+	// The router sees the original; the executor must also admit the actual
+	// payload. Once claimed there is no CPA redispatch API for an incompatible pair.
+	if !bytes.Equal(original, req.Payload) {
+		reason, _, actual := classify(req.Model, req.Format, req.Headers, req.Metadata, req.Payload)
 		if reason != compressible || len(actual) != len(groups) || (len(groups) > 0 && !groups.intact(req.Payload)) {
-			return nil, kernelError("unsupported_request", "Incompatible Responses execution payload", 400)
+			return nil, kernelError("unsupported_request", "Incompatible execution payload", 400)
 		}
 	}
 	ctx, cancel := context.WithTimeout(p.ctx, timeout)

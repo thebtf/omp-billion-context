@@ -138,30 +138,31 @@ func readReplayValue(d *json.Decoder) (any, bool) {
 
 // Go's struct decoder matches keys case-insensitively and accepts duplicates.
 // A provider is not required to resolve those ambiguities the same way.
-func exactReplayField(object []byte, name string) (json.RawMessage, bool) {
+func exactReplayObject(object []byte) (map[string]json.RawMessage, bool) {
 	d := json.NewDecoder(bytes.NewReader(object))
 	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
 		return nil, false
 	}
-	seen := map[string]bool{}
-	var field, scratch json.RawMessage
+	fields := make(map[string]json.RawMessage)
 	for d.More() {
 		tok, err := d.Token()
 		key, ok := tok.(string)
-		if err != nil || !ok || seen[key] || strings.ToLower(key) != key {
+		if err != nil || !ok || fields[key] != nil || strings.ToLower(key) != key {
 			return nil, false
 		}
-		seen[key] = true
-		if key == name {
-			if err := d.Decode(&field); err != nil {
-				return nil, false
-			}
-		} else if err := d.Decode(&scratch); err != nil {
+		var raw json.RawMessage
+		if err := d.Decode(&raw); err != nil {
 			return nil, false
 		}
+		fields[key] = raw
 	}
 	_, err := d.Token()
-	return field, err == nil
+	return fields, err == nil
+}
+
+func exactReplayField(object []byte, name string) (json.RawMessage, bool) {
+	fields, ok := exactReplayObject(object)
+	return fields[name], ok
 }
 
 func currentTurn(raw json.RawMessage) bool {

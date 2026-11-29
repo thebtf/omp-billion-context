@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -27,6 +28,8 @@ const (
 	serverConversation skipReason = "server_conversation"
 	backgroundRequest  skipReason = "background"
 	compactInput       skipReason = "compaction_input"
+	contextEdits       skipReason = "context_management"
+	unknownHistory     skipReason = "unsupported_history"
 	itemReference      skipReason = "item_reference"
 	encryptedReasoning skipReason = "encrypted_reasoning"
 	reasoningContext   skipReason = "reasoning_context"
@@ -107,11 +110,29 @@ func classify(model string, format protocol, headers http.Header, metadata map[s
 		return emptyConversation, "", nil
 	}
 	opening := body.Messages
-	if format == responses {
-		reasoning, exact := exactReplayField(payload, "reasoning")
+	var reasoning json.RawMessage
+	if format == responses || format == claude {
+		fields, exact := exactReplayObject(payload)
 		if !exact {
 			return invalidPayload, "", nil
 		}
+		if !emptyContextManagement(format, fields["context_management"]) {
+			return contextEdits, "", nil
+		}
+		reasoning = fields["reasoning"]
+	}
+	if format == claude {
+		for _, message := range body.Messages {
+			item, ok := exactReplayObject(message)
+			if !ok || !replayRole(format, item["role"]) {
+				return invalidPayload, "", nil
+			}
+			if reason := contentOwnership(format, item["content"]); reason != compressible {
+				return reason, "", nil
+			}
+		}
+	}
+	if format == responses {
 		if len(body.Input) == 0 {
 			return emptyConversation, "", nil
 		}
@@ -129,20 +150,31 @@ func classify(model string, format protocol, headers http.Header, metadata map[s
 			}
 			hasEncrypted := false
 			for _, raw := range opening {
-				var item struct {
-					Type             string          `json:"type"`
-					EncryptedContent json.RawMessage `json:"encrypted_content"`
-				}
-				if json.Unmarshal(raw, &item) != nil {
+				item, exact := exactReplayObject(raw)
+				if !exact {
 					return invalidPayload, "", nil
 				}
-				switch item.Type {
+				var kind string
+				if rawType := item["type"]; rawType != nil && (rawType[0] != '"' || json.Unmarshal(rawType, &kind) != nil || kind == "") {
+					return unknownHistory, "", nil
+				}
+				switch kind {
 				case "compaction", "compaction_trigger", "compaction_summary":
 					return compactInput, "", nil
 				case "item_reference":
 					return itemReference, "", nil
+				case "", "message":
+					if !replayRole(format, item["role"]) {
+						return unknownHistory, "", nil
+					}
+					if reason := contentOwnership(format, item["content"]); reason != compressible {
+						return reason, "", nil
+					}
+				case "reasoning", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output":
+				default:
+					return unknownHistory, "", nil
 				}
-				if len(item.EncryptedContent) != 0 {
+				if len(item["encrypted_content"]) != 0 {
 					hasEncrypted = true
 				}
 			}
@@ -206,6 +238,73 @@ func classify(model string, format protocol, headers http.Header, metadata map[s
 		return unusableSessionID, "", nil
 	}
 	return compressible, session, groups
+}
+
+// Only a protocol-defined empty edit list permits bili to own compaction.
+// Unknown strategies and malformed declarations stay on the native route.
+func emptyContextManagement(format protocol, raw json.RawMessage) bool {
+	if raw == nil {
+		return true
+	}
+	if format == claude {
+		fields, ok := exactReplayObject(raw)
+		if !ok || len(fields) != 1 {
+			return false
+		}
+		raw = fields["edits"]
+	}
+	return len(raw) >= 2 && raw[0] == '[' && raw[len(raw)-1] == ']' && len(bytes.TrimSpace(raw[1:len(raw)-1])) == 0
+}
+
+func replayRole(format protocol, raw json.RawMessage) bool {
+	var role string
+	if json.Unmarshal(raw, &role) != nil {
+		return false
+	}
+	switch role {
+	case "user", "assistant":
+		return true
+	case "developer", "system":
+		return format == responses
+	}
+	return false
+}
+
+// Read the block discriminator, never text, tool arguments or result payloads.
+func contentOwnership(format protocol, content json.RawMessage) skipReason {
+	if len(content) == 0 {
+		return invalidPayload
+	}
+	if content[0] == '"' {
+		return compressible
+	}
+	var blocks []json.RawMessage
+	if content[0] != '[' || json.Unmarshal(content, &blocks) != nil {
+		return unknownHistory
+	}
+	for _, block := range blocks {
+		raw, ok := exactReplayField(block, "type")
+		var kind string
+		if !ok || json.Unmarshal(raw, &kind) != nil {
+			return unknownHistory
+		}
+		if kind == "compaction" {
+			return compactInput
+		}
+		if format == claude {
+			switch kind {
+			case "text", "tool_use", "tool_result", "thinking", "redacted_thinking", "image":
+				continue
+			}
+		} else {
+			switch kind {
+			case "input_text", "output_text", "input_image":
+				continue
+			}
+		}
+		return unknownHistory
+	}
+	return compressible
 }
 
 func newUserTurn(raw json.RawMessage) bool {
