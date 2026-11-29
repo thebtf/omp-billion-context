@@ -8,7 +8,7 @@ function eligible(m, covered) {
 	if (!m || !m.text || typeof m.text !== 'string' || covered.has(m.id) || hasMediaPayload(m)) return false;
 	if (m.rawAnthropicBlock || m.rawOpenaiContent || m.rawOpenaiContentParts || m.encrypted_content || m.summaryOfBlockId || m.id.startsWith('acp_summary_')) return false;
 	if (injected.test(m.text)) return false;
-	return (m.contentType === 'text' && (m.role === 'user' || m.role === 'assistant')) ||
+	return (m.contentType === 'text' && m.role === 'assistant') ||
 		(m.contentType === 'tool-call' && m.role === 'assistant') || (m.contentType === 'tool-result' && m.role === 'tool');
 }
 
@@ -68,6 +68,8 @@ export function summarySegments(record, messages, config, collectIds = false) {
 		};
 		for (let i = start; i <= end && segments.length < maxSegments; i++) {
 			const m = messages[i];
+			// User messages remain in place between selected assistant/tool entries.
+			if (m.role === 'user' && m.contentType !== 'tool-result') continue;
 			if (!eligible(m, covered) || m.contentType === 'tool-result') { flush(); continue; }
 			let to = i;
 			if (m.contentType === 'tool-call') {

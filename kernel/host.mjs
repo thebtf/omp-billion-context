@@ -8,14 +8,14 @@ import { summarySegments, evidenceRefs } from './summary.mjs';
 import { createStore, updateSavings, foldSavings } from './store.mjs';
 
 const core = createCore();
-const baseConfig = defaultConfig(200000);
+const baseConfig = { ...defaultConfig(200000), neverPreserveRecentTools: [] };
 const formats = {
 	openai: { decode: openaiToCore, tools: [COMPRESS_TOOL_OPENAI, ACP_STATUS_TOOL_OPENAI] },
 	'openai-response': { decode: decodeResponses, tools: [COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL_RESPONSES] },
 	claude: { decode: anthropicToCore, tools: [COMPRESS_TOOL, ACP_STATUS_TOOL] },
 };
 const nameOf = tool => tool.function?.name ?? tool.name;
-const guidance = 'ACP context management: when older work can be summarized, call compress with message refs and a faithful summary. Keep decisions, constraints, and unresolved work. Use acp_status to inspect the current ranges. The <acp> tags annotate history internally: never copy them into a visible reply. Continue the original task after compression.';
+const guidance = 'ACP context management: summarize only completed assistant work or tool exchanges. Never include user messages in a range. Call compress with message refs and a faithful summary. Keep decisions, constraints, and unresolved work. Use acp_status to inspect the current ranges. The <acp> tags annotate history internally: never copy them into a visible reply. Continue the original task after compression.';
 
 function decodeResponses(body) {
 	const view = responsesToCore(body);
@@ -88,6 +88,7 @@ export function createHost(directory) {
 		if (!adapter || !request.body || !['prepare', 'tool', 'overflow'].includes(request.op)) throw new Error('Unsupported kernel operation');
 		const decoded = adapter.decode(request.body);
 		const messages = decoded.msgs;
+		const users = new Map(messages.filter(m => m.role === 'user' && m.contentType !== 'tool-result').map(m => [m.id, m]));
 		// One user turn can span dozens of tool calls. Its request and results must survive both emergency truncation and an accepted fold.
 		const lastUser = messages.findLastIndex(m => m.role === 'user' && m.contentType !== 'tool-result');
 		const activeLength = lastUser < 0 ? messages.length : messages.length - lastUser;
@@ -100,24 +101,9 @@ export function createHost(directory) {
 		const tokens = messages.reduce((n, m) => n + defaultCountTokens(m.text ?? ''), 0);
 		const tools = adapter.tools.filter(t => !(request.body.tools ?? []).some(existing => nameOf(existing) === nameOf(t)));
 		if (request.op === 'overflow') {
-			if (dedicated) {
-				const planned = summarySegments(record, messages, config, true);
-				const segments = request.proactive ? planned.slice(0, 1) : planned;
-				return { segments: segments.map(({ startId, endId, content }) => ({ startId, endId, content })), titleSegment: wantsModelTitle(record) ? taskSegment(messages, segments) : '' };
-			}
-			const covered = new Set(record.state.blocks.filter(b => b.active).flatMap(b => b.effectiveMessageIds));
-			const segments = []; let chars = 0, group = null;
-			const goal = messages.reduce((n, m) => n + (m.text?.length ?? 0), 0) * 0.6;
-			for (const m of messages.slice(0, -config.preserveRecentMessages)) {
-				if (chars >= goal || segments.length >= 8) break;
-				const ref = record.state.messageRefs.byRaw[m.id];
-				if (covered.has(m.id) || !ref || !m.text || m.contentType === 'reasoning' || m.role === 'system' || m.role === 'developer') { group = null; continue; }
-				const line = `${ref} ${m.role}: ${m.text}\n`;
-				if (line.length > 128000) { group = null; continue; }
-				if (!group || group.content.length + line.length > 128000) { group = { startId: ref, endId: ref, content: '' }; segments.push(group); }
-				group.endId = ref; group.content += line; chars += line.length;
-			}
-			return { segments: segments.filter(s => s.content.length >= config.compress.minCompressRange) };
+			const planned = summarySegments(record, messages, config, true);
+			const segments = request.proactive ? planned.slice(0, 1) : planned;
+			return { segments: segments.map(({ startId, endId, content }) => ({ startId, endId, content })), titleSegment: dedicated && wantsModelTitle(record) ? taskSegment(messages, segments) : '' };
 		}
 		if (request.op === 'prepare') {
 			async function untracked(result) {
@@ -132,7 +118,7 @@ export function createHost(directory) {
 				const previous = record.state.lastPassIds ?? [];
 				const covered = coveredMessageIds(record.state);
 				// An ID or first-message fingerprint can be reused for a branch. Only append-only history can inherit saved folds.
-				if (!previous.length || previous.some((id, i) => messages[i]?.id !== id) || messages.slice(previous.length).some(m => covered.has(m.id))) {
+				if (!previous.length || previous.some((id, i) => messages[i]?.id !== id) || messages.slice(previous.length).some(m => covered.has(m.id)) || messages.some(m => users.has(m.id) && covered.has(m.id))) {
 					return untracked({ body: request.body, ...(dedicated ? { summaryModel } : {}), untrackedReplay: true });
 				}
 			}
@@ -141,15 +127,15 @@ export function createHost(directory) {
 			else applyRequestTitle(record, messages);
 			const turn = core.processTurn({ messages, state: record.state, config, tokenCount: tokens, renderTags: dedicated || request.singleResponse ? 'none' : 'text-only' });
 			record.state = turn.state;
-			if (dedicated) record.summaryRanges = (turn.nudge?.compressibleRanges ?? []).slice(0, 128).map(r => [r.startRef, r.endRef]);
-			else delete record.summaryRanges;
+			record.summaryRanges = (turn.nudge?.compressibleRanges ?? []).slice(0, 128).map(r => [r.startRef, r.endRef]);
 			const projection = paybackProjection(record, turn.messages);
 			const handoffTurn = prepareHandoff(record, messages, store.handoffConsent);
 			record.updatedAt = now;
 			await store.put(record);
 			// The kernel marks summaries as system for its internal pruning pipeline. On the wire they carry conversation data, not instructions.
 			const summaryIds = new Set(turn.state.blocks.map(b => 'acp_summary_' + b.blockId));
-			const projected = turn.messages.map(m => m.role === 'system' && summaryIds.has(m.id) ? { ...m, role: 'user' } : m);
+			// Emergency truncation and ACP annotations must not rewrite user-authored text.
+			const projected = turn.messages.map(m => users.get(m.id) ?? (m.role === 'system' && summaryIds.has(m.id) ? { ...m, role: 'user' } : m));
 			if (dedicated) {
 				const body = turn.state.blocks.some(b => b.active) ? dedicatedBody(request.format, request.body, decoded, projected) : request.body;
 				return { body, projection, ...(handoffTurn ? { handoffTurn } : {}), summaryModel, foldRecommended: Boolean(turn.nudge?.shouldInject && record.summaryRanges.length) };
@@ -183,19 +169,25 @@ export function createHost(directory) {
 		for (const range of ranges) {
 			if (range.summary.length > config.compress.maxSummaryLength) return reject(`Summary has ${range.summary.length} characters; limit ${config.compress.maxSummaryLength}. Shorten it or split the range.`);
 		}
-		let planned;
-		if (dedicated) {
+		let planned, protectedMessageIds;
+		if (dedicated || request.auxiliarySummary === true) {
 			planned = new Map(summarySegments(record, messages, config, true).map(s => [s.startId + ':' + s.endId, s.ids]));
 			if (!ranges.every(r => planned.has(r.startRef + ':' + r.endRef))) return reject('The proposed fold no longer matches the safe segments for this turn.');
+			// The plan already excludes the kernel's recent zone. Carve out intervening user
+			// messages; the coverage check below must still see and refuse any boundary expansion.
+			protectedMessageIds = new Set(Array.from(users.keys(), id => record.state.messageRefs.byRaw[id]));
 			for (const r of ranges) {
 				const refs = evidenceRefs(messages, planned.get(r.startRef + ':' + r.endRef));
 				if ([...refs].some(id => !new RegExp('\\b' + id + '\\b').test(r.summary))) return reject('The summary omitted a concrete identifier from a constraint or error. No fold was saved.');
 			}
 		}
-		const folded = core.applyCompression({ messages, state: structuredClone(record.state), config, ranges });
+		const folded = core.applyCompression({ messages, state: structuredClone(record.state), config, ranges, protectedMessageIds });
 		if (folded.result.errors.length || !folded.result.blocksCreated) return reject(folded.result.errors[0] ?? 'No eligible messages in this range. Use acp_status for current references.');
+		const additions = folded.state.blocks.slice(record.state.blocks.length);
+		if (additions.some(b => b.effectiveMessageIds.some(id => users.has(id)))) {
+			return reject('This range includes user messages. Choose completed assistant work or tool results only. No fold was saved.');
+		}
 		if (planned) {
-			const additions = folded.state.blocks.slice(record.state.blocks.length);
 			if (additions.length !== ranges.length || additions.some(b => {
 				const supplied = planned.get(b.startRef + ':' + b.endRef);
 				return !supplied || b.directBlockIds.length || b.effectiveMessageIds.some(id => !supplied.has(id));
@@ -206,7 +198,6 @@ export function createHost(directory) {
 		if (dedicated && (delta === null || delta <= 0)) return reject('The proposed summary did not reduce the measured context. No fold was saved.');
 		const proposedTitle = dedicated && wantsModelTitle(record) ? cleanTitle(request.sessionTitle) : '';
 		if (proposedTitle) { record.title = proposedTitle; record.titleSource = 'model'; }
-		const additions = folded.state.blocks.slice(record.state.blocks.length);
 		startPayback(record, additions, request.auxiliarySummary === true);
 		markFold(record);
 		record.lastFoldAt = now;

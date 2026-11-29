@@ -82,7 +82,7 @@ const upstream = createServer(async (req, res) => {
 			const attempt = ++repair.calls;
 			if (attempt <= 2) {
 				const summary = attempt === 1 && repair.kind === 'length' ? 'x'.repeat(21150) : foldSummary;
-				const content = attempt === 1 && repair.kind === 'format' ? 'invalid range header' : JSON.stringify({ startId: 'm00001', endId: 'm00004', summary });
+				const content = attempt === 1 && repair.kind === 'format' ? 'invalid range header' : JSON.stringify({ startId: 'm00002', endId: 'm00002', summary });
 				const tool = { id: `call_repair_${attempt}`, type: 'function', function: { name: 'compress', arguments: JSON.stringify({ content }) } };
 				res.writeHead(200, { 'content-type': 'application/json' });
 				return res.end(JSON.stringify({ ...base, object: 'chat.completion', usage: { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 80 }, completion_tokens: 1, total_tokens: 101 }, choices: [{ index: 0, message: { role: 'assistant', content: null, tool_calls: [tool] }, finish_reason: 'tool_calls' }] }));
@@ -107,7 +107,7 @@ const upstream = createServer(async (req, res) => {
 			if (preambleProbe || (!requestedFold && JSON.stringify(body.messages).includes(foldMarker))) {
 				preambleProbe = false;
 				requestedFold = true;
-				const argumentsJSON = JSON.stringify({ content: [{ startId: 'm00001', endId: 'm00004', summary: foldSummary }] });
+				const argumentsJSON = JSON.stringify({ content: [{ startId: 'm00002', endId: 'm00002', summary: foldSummary }] });
 				const tool = { index: 0, id: 'call_smoke', type: 'function', function: { name: 'compress', arguments: argumentsJSON } };
 				const response = { ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [tool] }, finish_reason: null }] };
 				const completed = { ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] };
@@ -544,7 +544,7 @@ try {
 
 	const history = Array.from({ length: 12 }, (_, index) => ({
 		role: index % 2 ? 'assistant' : 'user',
-		content: `Turn ${index}: ${(index < 4 ? `${foldMarker}${index} ` : 'Recent synthetic context ').repeat(150)}`,
+		content: `Turn ${index}: ${(index < 4 ? `${foldMarker}${index} ` : 'Recent synthetic context ').repeat(320)}`,
 	}));
 	const setHandoffHistory = handoffHistory => bridge(bridgeTarget('/__bili/settings'), {
 		method: 'PUT', headers: { ...managementHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ handoffHistory }),
@@ -566,9 +566,8 @@ try {
 	const replay = requests.slice(beforeFold + 1).find(({ body }) => JSON.stringify(body.messages).includes(foldSummary));
 	assert(replay, 'billion-context must replay the request with the model-generated summary');
 	const replayInput = JSON.stringify(replay.body.messages);
-	for (let index = 1; index < 4; index++) {
-		assert(!replayInput.includes(`${foldMarker}${index} `.repeat(10)), `The replay must omit the full text of folded turn ${index}`);
-	}
+	assert(!replayInput.includes(`${foldMarker}1 `.repeat(10)), 'The folded assistant reply must leave the wire');
+	assert(replayInput.includes(history[0].content) && replayInput.includes(history[2].content), 'Both surrounding user turns must survive verbatim');
 	assert(replayInput.includes('Turn 11:'), 'The replay must preserve the recent conversation');
 	const cacheFields = body => ({ key: body.prompt_cache_key, model: body.model });
 	const anchor = replay.body.messages.findIndex(item => JSON.stringify(item).includes(foldSummary));

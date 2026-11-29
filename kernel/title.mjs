@@ -57,8 +57,12 @@ export function applyRequestTitle(record, messages) {
 }
 
 export function taskSegment(messages, segments) {
-	for (const segment of segments) {
-		if (messages.some(m => segment.ids.has(m.id) && messageTitle(m))) return segment.startId;
+	const segmentOf = new Map();
+	for (const segment of segments) for (const id of segment.ids) segmentOf.set(id, segment.startId);
+	let hasTask = false;
+	for (const m of messages) {
+		if (m.role === 'user' && m.contentType !== 'tool-result') hasTask = Boolean(messageTitle(m));
+		if (hasTask && segmentOf.has(m.id)) return segmentOf.get(m.id);
 	}
 	return '';
 }
