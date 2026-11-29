@@ -61,7 +61,7 @@ Multi-choice Chat Completions (`n > 1`) stay on the native CPA route. Each choic
 
 A fold necessarily rewrites part of the prompt. The integration tests observe the provider-side cache key, credential and unchanged prefix across a fold and its next turn. They do not measure a live provider's cache hit rate. CPA's own routing strategy still applies: an actual account switch, expiry or model switch can invalidate a warm cache. Nested model calls may appear as separate traces in LLM Tracing.
 
-A reused session ID or matching opening message is not proof of shared history. With saved folds, bili passes a divergent replay through intact rather than importing summaries from another branch.
+Bili reuses a saved fold only when the request still contains the same verified history prefix and context settings. Appending new turns and restarting CPA preserve that proof. Changing an earlier tool result, tool definition or system instruction leaves the saved branch alone and sends the current conversation to the main model without a summary call. A history containing an explicitly failed Messages tool result also stays intact. Existing handoffs and blocks remain readable. Folds saved before 0.5.3 have no replay proof and are not automatically reused.
 
 During a tool loop, bili protects the current user request and all subsequent messages from emergency truncation and new folds, even when the loop exceeds five messages. Earlier history is still eligible. Dedicated summaries that omit a recognized error code or ticket identifier from a constraint or failure are refused before the block is stored. This check does not verify every fact or paraphrase. A fold is a model-written summary, not a lossless archive.
 

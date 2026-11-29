@@ -15,6 +15,20 @@ const formats = {
 	claude: { decode: anthropicToCore, tools: [COMPRESS_TOOL, ACP_STATUS_TOOL] },
 };
 const nameOf = tool => tool.function?.name ?? tool.name;
+const digestPattern = /^[0-9a-f]{64}$/;
+const turnPattern = /^[0-9a-f]{32}$/;
+const validTurn = value => typeof value === 'string' && turnPattern.test(value);
+const digest = value => typeof value === 'string' && digestPattern.test(value);
+const validReplay = saved => saved?.version === 1 && Number.isSafeInteger(saved.count) && saved.count > 0 && digest(saved.digest) && validTurn(saved.revision);
+
+function acceptProof(record, proof) {
+	if (proof?.version !== 1 || !Number.isSafeInteger(proof.count) || proof.count <= 0 || !digest(proof.full) || !digest(proof.prefix) || !validTurn(proof.turn)) return false;
+	const saved = record.replay;
+	if (proof.base !== (validReplay(saved) ? saved.revision : '') || proof.turn === proof.base) return false;
+	if (!record.state.blocks.some(block => block.active)) return true;
+	return validReplay(saved) && proof.count >= saved.count && proof.prefix === saved.digest && (proof.count !== saved.count || proof.full === saved.digest);
+}
+
 const guidance = 'ACP context management: summarize only completed assistant work or tool exchanges. Never include user messages in a range. Call compress with message refs and a faithful summary. Keep decisions, constraints, and unresolved work. Use acp_status to inspect the current ranges. The <acp> tags annotate history internally: never copy them into a visible reply. Continue the original task after compression.';
 
 function decodeResponses(body) {
@@ -68,6 +82,7 @@ export function createHost(directory) {
 			return store.configure(name, request[name]);
 		}
 		if (!/^[0-9a-f]{64}$/.test(request.session)) throw new Error('Invalid session ID');
+		if (request.op === 'boundary') return store.boundary(request.session);
 		if (request.op === 'summaryAttempt') return store.summaryAttempt(request.session, request.model, request.outcome);
 		if (request.op === 'handoffReply') {
 			const record = await store.get(request.session);
@@ -86,6 +101,13 @@ export function createHost(directory) {
 		}
 		const adapter = Object.hasOwn(formats, request.format) && formats[request.format];
 		if (!adapter || !request.body || !['prepare', 'tool', 'overflow'].includes(request.op)) throw new Error('Unsupported kernel operation');
+		const record = await store.get(request.session) ?? { id: request.session, title: '', titleSource: 'none', model: request.body.model, protocol: request.format, blocks: 0, tokensSaved: 0, blockList: [], events: [], state: createInitialState() };
+		if (request.op === 'prepare' && Object.hasOwn(request, 'proof')) {
+			if (Object.hasOwn(request, 'revision') || !acceptProof(record, request.proof)) return { untrackedReplay: true, body: request.body };
+		} else if (Object.hasOwn(request, 'proof') || !validReplay(record.replay) || request.revision !== record.replay.revision) {
+			if (request.op === 'prepare') return { untrackedReplay: true, body: request.body };
+			throw new Error('The request no longer owns this replay revision');
+		}
 		const decoded = adapter.decode(request.body);
 		const messages = decoded.msgs;
 		const users = new Map(messages.filter(m => m.role === 'user' && m.contentType !== 'tool-result').map(m => [m.id, m]));
@@ -94,7 +116,6 @@ export function createHost(directory) {
 		const activeLength = lastUser < 0 ? messages.length : messages.length - lastUser;
 		const config = activeLength > baseConfig.preserveRecentMessages ? { ...baseConfig, preserveRecentMessages: activeLength } : baseConfig;
 		const now = new Date().toISOString();
-		const record = await store.get(request.session) ?? { id: request.session, title: '', titleSource: 'none', model: request.body.model, protocol: request.format, blocks: 0, tokensSaved: 0, blockList: [], events: [], state: createInitialState() };
 		const { summaryModel: configuredModel } = await store.settings();
 		const summaryModel = typeof request.summaryModel === 'string' ? request.summaryModel : configuredModel;
 		const dedicated = request.dedicated === true || Boolean(summaryModel);
@@ -119,8 +140,12 @@ export function createHost(directory) {
 				const covered = coveredMessageIds(record.state);
 				// An ID or first-message fingerprint can be reused for a branch. Only append-only history can inherit saved folds.
 				if (!previous.length || previous.some((id, i) => messages[i]?.id !== id) || messages.slice(previous.length).some(m => covered.has(m.id)) || messages.some(m => users.has(m.id) && covered.has(m.id))) {
-					return untracked({ body: request.body, ...(dedicated ? { summaryModel } : {}), untrackedReplay: true });
+					return { body: request.body, untrackedReplay: true };
 				}
+			}
+			if (request.proof) {
+				const { version, count, full, turn } = request.proof;
+				record.replay = { version, count, digest: full, revision: turn };
 			}
 			const named = cleanTitle(request.body.metadata?.session_title);
 			if (named) { record.title = named; record.titleSource = 'explicit'; }

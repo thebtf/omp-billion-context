@@ -190,6 +190,7 @@ type kernelTurn struct {
 	groups   protectedGroups
 	client   map[string]bool
 	original json.RawMessage
+	revision string
 	// summaryModel is the alias the worker reports for the summary, empty when
 	// the conversation's own model writes it. marker is the worker's own
 	// confirmation of a fold it just applied.
@@ -232,6 +233,13 @@ func (t *kernelTurn) auxiliaryRequest(body []byte, model string, stream bool) ho
 }
 
 func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, *rpcError) {
+	proof, err := t.replayProof(ctx)
+	if err != nil {
+		return nil, engineFailure(err)
+	}
+	if proof == nil {
+		return t.forwardReplay(ctx, emit)
+	}
 	output := continuationStream{format: t.req.Format, emit: emit}
 	feedback, marker, phase := "", "", "turn"
 	failures := map[string]bool{}
@@ -258,7 +266,10 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			return nil, sidecarFailure(ctx.Err())
 		}
 		fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original, "feedback": feedback}
-		if loop > 0 {
+		if loop == 0 {
+			fields["proof"] = proof
+		} else {
+			fields["revision"] = t.revision
 			fields["summaryModel"] = t.summaryModel
 		}
 		if singleResponse {
@@ -273,7 +284,16 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			SummaryModel    string
 		}
 		if err := t.p.kernelCall(ctx, "prepare", fields, &prepared); err != nil {
+			if loop == 0 && errors.Is(err, errKernelRequestTooLarge) {
+				return t.forwardReplay(ctx, emit)
+			}
 			return nil, engineFailure(err)
+		}
+		if prepared.UntrackedReplay {
+			if loop != 0 {
+				return nil, kernelError("replay_changed", "The conversation changed during compression. No further model request was sent.", 409)
+			}
+			return t.forwardReplay(ctx, emit)
 		}
 		// The worker hands out a token only for a tail it saved for this very
 		// request; a round without one copies nothing and keeps no earlier text.
@@ -360,8 +380,11 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			}
 		}
 		settleUsage(failure == nil)
+		if err := ctx.Err(); err != nil {
+			return nil, sidecarFailure(err)
+		}
 		if failure != nil {
-			if (!foldTried || advisoryApplied) && !summaryLost && !prepared.UntrackedReplay && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
+			if (!foldTried || advisoryApplied) && !summaryLost && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
 				foldTried, advisoryApplied = true, false
 				applied, f := t.recoverOverflow(ctx, true)
 				if f != nil {
@@ -392,7 +415,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			t.reportHandoff(ctx, turn, &answer)
 			return payload, nil
 		}
-		if fallback || prepared.UntrackedReplay {
+		if fallback {
 			return nil, kernelError("protected_replay", "Cannot apply a fold to an untracked or protected replay", 409)
 		}
 		if len(round.Calls) > 8 {
@@ -408,7 +431,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 				// the tool, so the refusal itself is the error.
 				return nil, kernelError("compression_refused", "A separate summary model is configured; compression from the conversation model is not applied", 422)
 			}
-			fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original, "name": cmd.Name, "args": cmd.Args, "summaryModel": t.summaryModel}
+			fields := map[string]any{"session": t.session, "format": t.req.Format, "body": t.original, "name": cmd.Name, "args": cmd.Args, "summaryModel": t.summaryModel, "revision": t.revision}
 			// The selected summarizer is named on every fold call so the core can
 			// require a net-positive, structurally valid fold of its summary.
 			if dedicated {

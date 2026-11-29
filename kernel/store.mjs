@@ -165,7 +165,7 @@ export function createStore(root) {
 			const meta = JSON.parse(await readFile(join(dir, entry.name), true));
 			if (meta.id !== id) throw new Error('Session identity mismatch');
 			if (rows.has(id)) continue;
-			let { cacheStats, ...summary } = meta;
+			let { cacheStats, boundary: _boundary, ...summary } = meta;
 			if ((!summary.savingsCoverage && summary.blocks > 0) || (!summary.titleSource && !displayName(summary).title)) {
 				const record = await get(id);
 				if (!record || rows.has(id)) continue;
@@ -188,12 +188,20 @@ export function createStore(root) {
 		if (!record.savingsCoverage && Array.isArray(record.state?.blocks)) updateSavings(record);
 		return record;
 	}
+	async function boundary(id) {
+		await ready();
+		try {
+			const meta = JSON.parse(await readFile(join(dir, id + '.session'), true));
+			if (meta.id !== id) throw new Error('Session identity mismatch');
+			return meta.boundary ?? { count: 0, revision: '' };
+		} catch (error) { if (error.code === 'ENOENT') return { count: 0, revision: '' }; throw error; }
+	}
 	async function put(record) {
 		if (!keyPattern.test(record.id)) throw new Error('Invalid session ID');
 		await ready();
 		if (!record.savingsCoverage) updateSavings(record);
 		const meta = row(record);
-		await save(join(dir, record.id + '.session'), JSON.stringify({ ...meta, cacheStats: record.cacheStats }) + '\n' + JSON.stringify(record));
+		await save(join(dir, record.id + '.session'), JSON.stringify({ ...meta, cacheStats: record.cacheStats, boundary: record.replay?.version === 1 ? { count: record.blocks ? record.replay.count : 0, revision: record.replay.revision } : undefined }) + '\n' + JSON.stringify(record));
 		rows.set(record.id, meta);
 		if (record.cacheStats) caches.set(record.id, record.cacheStats);
 	}
@@ -279,5 +287,5 @@ export function createStore(root) {
 		}
 		return coverage;
 	}
-	return { get, put, dashboard, configure, settings, summaryAttempt, get handoffConsent() { return consent; } };
+	return { get, put, boundary, dashboard, configure, settings, summaryAttempt, get handoffConsent() { return consent; } };
 }

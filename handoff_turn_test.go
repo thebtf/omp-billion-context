@@ -358,7 +358,7 @@ func TestTurnAcknowledgesOnlyItsOwnConfirmedStream(t *testing.T) {
 		}
 		return nil
 	})
-	body := []byte(`{"model":"fixture","stream":true}`)
+	body := []byte(`{"model":"fixture","stream":true,"messages":[{"role":"user","content":"next"}]}`)
 	turn := kernelTurn{p: plug, req: executorRequest{Model: "fixture", Format: chat, SourceFormat: chat, Stream: true}, session: strings.Repeat("a", 64), original: body}
 	var emitted bytes.Buffer
 	if _, f := turn.run(context.Background(), func(frame []byte) error { emitted.Write(frame); return nil }); f != nil {
@@ -390,7 +390,7 @@ func TestTurnAcknowledgesBufferedAnswer(t *testing.T) {
 		}
 		return nil
 	})
-	body := []byte(`{"model":"fixture","stream":false}`)
+	body := []byte(`{"model":"fixture","stream":false,"messages":[{"role":"user","content":"next"}]}`)
 	turn := kernelTurn{p: plug, req: executorRequest{Model: "fixture", Format: claude, SourceFormat: claude}, session: strings.Repeat("b", 64), original: body}
 	payload, f := turn.run(context.Background(), func([]byte) error { return nil })
 	if f != nil || !bytes.Contains(payload, []byte("done")) {
@@ -417,7 +417,7 @@ func TestTurnSkipsAckWhenProviderNeverTerminated(t *testing.T) {
 		}
 		return nil
 	})
-	body := []byte(`{"model":"fixture","stream":true}`)
+	body := []byte(`{"model":"fixture","stream":true,"messages":[{"role":"user","content":"next"}]}`)
 	turn := kernelTurn{p: plug, req: executorRequest{Model: "fixture", Format: chat, SourceFormat: chat, Stream: true}, session: strings.Repeat("a", 64), original: body}
 	_, f := turn.run(context.Background(), func([]byte) error { return nil })
 	if f == nil || kernel.count("handoffReply") != 0 {
