@@ -1181,20 +1181,28 @@
 			margin-top: .8rem;
 		}
 
-		.summary-model-extra {
+		.summary-model-more {
 			margin-top: .9rem;
 			padding-top: .75rem;
 			border-top: 1px solid var(--rule);
 		}
 
-		.summary-model-extra-body {
-			display: flex;
-			flex-wrap: wrap;
-			gap: .5rem;
+		.summary-model-more+.summary-model-more {
+			margin-top: .7rem;
 		}
 
-		.summary-model-extra-body input {
-			flex: 1 1 14rem;
+		.summary-model-more-body {
+			display: grid;
+			gap: .45rem;
+			margin-top: .6rem;
+			padding: .7rem .8rem;
+			border: 1px solid var(--rule);
+			border-radius: 2px;
+			background: var(--plane-2);
+		}
+
+		.summary-model-more-body input {
+			width: 100%;
 			min-width: 0;
 			min-height: 2.25rem;
 			padding: .4rem .6rem;
@@ -1205,8 +1213,14 @@
 			font: inherit;
 		}
 
-		.summary-model-extra-body .summary-model-note {
-			flex: 1 1 100%;
+		.summary-model-more-body .summary-model-note {
+			margin: 0;
+		}
+
+		.summary-model-more-actions {
+			display: flex;
+			flex-wrap: wrap;
+			gap: .5rem;
 		}
 
 		.summary-model-status {
@@ -1817,12 +1831,12 @@
 					'overview.unknownSavings': 'No estimate available',
 					'summaryModel.label': 'Summary model',
 					'summaryModel.selectLabel': 'Model for summaries',
-					'summaryModel.extra.open': 'All CPA models, including combo',
+					'summaryModel.extra.open': 'Can’t find your model?',
 					'summaryModel.extra.keyLabel': 'CPA client key',
 					'summaryModel.extra.load': 'Load models',
-					'summaryModel.extra.keyNote': 'The key is used for this one request to CPA and is not saved. It is cleared as soon as you press Load models.',
+					'summaryModel.extra.keyNote': 'The selector now includes aliases whose type CPA did not report. Choose a known text alias without a key. Still missing? A client key lists models visible to that client on this CPA server. It does not run a model or change the setting. The key is not saved.',
 					'summaryModel.extra.loading': 'Reading /v1/models from CPA…',
-					'summaryModel.extra.loaded': 'Added {n} models from CPA /v1/models.',
+					'summaryModel.extra.loaded': 'Client catalog loaded. Select a model and save to change the setting.',
 					'summaryModel.extra.empty': 'CPA /v1/models returned no models for this key.',
 					'summaryModel.extra.rejected': 'CPA rejected that client key. Check it and try again; the saved choice is unchanged.',
 					'summaryModel.extra.offline': 'Could not reach CPA /v1/models. Check the connection and try again.',
@@ -1992,12 +2006,12 @@
 					'overview.unknownSavings': 'Нет оценки',
 					'summaryModel.label': 'Модель свёртки',
 					'summaryModel.selectLabel': 'Модель для сводок',
-					'summaryModel.extra.open': 'Все модели CPA, включая combo',
+					'summaryModel.extra.open': 'Не нашли свою модель?',
 					'summaryModel.extra.keyLabel': 'Ключ клиента CPA',
 					'summaryModel.extra.load': 'Загрузить модели',
-					'summaryModel.extra.keyNote': 'Ключ используется для одного запроса к CPA и не сохраняется. Он стирается сразу после нажатия «Загрузить модели».',
+					'summaryModel.extra.keyNote': 'В списке теперь также есть алиасы без указанного типа. Знакомый текстовый алиас можно выбрать без ключа. Если его нет, ключ клиента запросит доступный ему каталог на этом сервере CPA. Модель не запускается, настройка не меняется, ключ не сохраняется.',
 					'summaryModel.extra.loading': 'Читаем /v1/models у CPA…',
-					'summaryModel.extra.loaded': 'Добавлено моделей из /v1/models CPA: {n}.',
+					'summaryModel.extra.loaded': 'Каталог загружен. Чтобы изменить настройку, выбери модель и нажми «Сохранить».',
 					'summaryModel.extra.empty': 'CPA /v1/models не вернул моделей для этого ключа.',
 					'summaryModel.extra.rejected': 'CPA отклонил этот ключ клиента. Проверьте его и повторите: сохранённый выбор не изменился.',
 					'summaryModel.extra.offline': 'Не удалось связаться с CPA /v1/models. Проверьте соединение и повторите.',
@@ -2167,12 +2181,12 @@
 					'overview.unknownSavings': '暂无估算',
 					'summaryModel.label': '摘要模型',
 					'summaryModel.selectLabel': '用于摘要的模型',
-					'summaryModel.extra.open': 'CPA 的全部模型（含 combo）',
+					'summaryModel.extra.open': '找不到你的模型？',
 					'summaryModel.extra.keyLabel': 'CPA 客户端密钥',
 					'summaryModel.extra.load': '加载模型',
-					'summaryModel.extra.keyNote': '该密钥仅用于这一次发往 CPA 的请求，不会被保存。点击「加载模型」后立即清空。',
+					'summaryModel.extra.keyNote': '列表现已包含类型未知的别名。已知文本别名无需密钥。仍找不到时，客户端密钥仅用于读取此 CPA 的目录，不调用模型或更改设置，也不保存密钥。',
 					'summaryModel.extra.loading': '正在读取 CPA 的 /v1/models…',
-					'summaryModel.extra.loaded': '已从 CPA /v1/models 添加 {n} 个模型。',
+					'summaryModel.extra.loaded': '客户端目录已加载。选择并保存后设置才会更改。',
 					'summaryModel.extra.empty': 'CPA /v1/models 没有为该密钥返回任何模型。',
 					'summaryModel.extra.rejected': 'CPA 拒绝了该客户端密钥。请检查后重试，已保存的选择保持不变。',
 					'summaryModel.extra.offline': '无法连接 CPA /v1/models。请检查网络后重试。',
@@ -2344,14 +2358,16 @@
 			// changes it, and each of the two reads keeps its own token so a late
 			// answer cannot paint over a newer state or another route.
 			let summaryEpoch = 0;
+			const emptyCatalog = () => ({phase: 'idle', models: []});
 			const summaryRecord = {
 				value: null, last: null, token: 0, saving: null, status: null,
-				open: false, draft: '', catalog: {phase: 'idle', models: []}, catalogToken: 0,
+				open: false, draft: '', catalog: emptyCatalog(), catalogToken: 0,
 				// The optional second catalog comes from CPA's own /v1/models with a
 				// client key the operator types here. The key lives only for the length
 				// of one request: it is never stored, never sent to the plugin, and
 				// dropped with the editor.
-				extraOpen: false, extra: {phase: 'idle', models: [], error: null}, extraToken: 0,
+				extraOpen: false, extra: emptyCatalog(), extraToken: 0,
+
 			};
 			let lastSessionsHash = '#/sessions';
 			let viewState = {phase: 'login', message: ''};
@@ -2752,6 +2768,12 @@
 				const c = data?.cache ?? {};
 				const ratio = x => finite(x?.ratio) === null ? copy.unknown : new Intl.NumberFormat(locale(), {style: 'percent', maximumFractionDigits: 1}).format(x.ratio);
 				const metric = (label, value) => h('div', {}, h('dt', {text: label}), h('dd', {text: value}));
+				const writeCoverage = {en: 'Calls reporting writes', ru: 'Вызовы с данными о записи', zh: '报告缓存写入量的调用'}[language];
+				const writeMetric = h('div', {},
+					h('dt', {text: copy.write}),
+					h('dd', {id: 'cache-write-value', text: formatMetric(c.writeTokens, copy.unknown)}),
+					finite(c.requests) > 0 && finite(c.writeReported) !== null
+						? h('dd', {}, h('small', {class: 'muted', id: 'cache-write-coverage', text: writeCoverage + ': ' + formatNumber(c.writeReported) + ' / ' + formatNumber(c.requests)})) : null);
 				const coverage = finite(c.requests) && finite(c.reported) !== null ? formatNumber(c.reported) + ' / ' + formatNumber(c.requests) : copy.none;
 				// A split is shown only when the server reported one. Older totals have
 				// no parts, and inventing a division from them would be a guess.
@@ -2766,7 +2788,7 @@
 					: null;
 				return h('section', {class: 'provider-cache', 'aria-labelledby': 'cache-label'},
 					h('div', {class: 'cache-head'}, h('h2', {id: 'cache-label', text: copy.title}), h('strong', {id: 'cache-share', text: ratio(c)})),
-					h('dl', {class: 'cache-readings'}, metric(copy.read, formatMetric(c.readTokens, copy.unknown)), metric(copy.write, formatMetric(c.writeTokens, copy.unknown)), metric(copy.coverage, coverage)),
+					h('dl', {class: 'cache-readings'}, metric(copy.read, formatMetric(c.readTokens, copy.unknown)), writeMetric, metric(copy.coverage, coverage)),
 					h('details', {class: 'cache-comparison'},
 						h('summary', {text: copy.compare}),
 						splitList
@@ -2806,7 +2828,7 @@
 				return h('table', {class: 'table recent-table'}, h('caption', {class: 'sr-only', text: t('overview.recent')}),
 					h('thead', {}, h('tr', {}, h('th', {scope: 'col', text: t('overview.session')}), h('th', {scope: 'col', text: t('overview.outcome')}), h('th', {scope: 'col', class: 'num', text: t('overview.savingsColumn')}))),
 					h('tbody', {}, rows.map(row => {
-						const title = text(row.title).trim() || t('session.untitled');
+						const title = shownTitle(row);
 						const name = safeID.test(row.id) ? h('a', {class: 'rowlink', href: '#/sessions/' + encodeURIComponent(row.id), title, text: title}) : h('span', {class: 'rowlink', title, text: title});
 						const protocol = ({claude: 'Claude', anthropic: 'Claude', openai: 'Chat', 'openai-response': 'Responses', responses: 'Responses'})[row.protocol] || text(row.protocol) || text(row.model);
 						const outcome = row.lastEvent === 'compressed' ? t('overview.done') : row.lastEvent ? eventLabel(row.lastEvent) : row.blocks === 0 ? t('overview.noFolds') : t('overview.reported');
@@ -2829,6 +2851,30 @@
 				if (modelBytes.encode(value).length > 256) return false;
 				return !/\p{Cc}/u.test(value);
 			}
+
+			function modelKind(entry) {
+				const id = typeof entry === 'string' ? entry : entry?.id;
+				if (!validModelID(id)) return null;
+				const outputs = entry?.architecture?.output_modalities ?? entry?.output_modalities ?? entry?.modalities?.output;
+				if (Array.isArray(outputs) && outputs.length) return [id, outputs.includes('text') ? 3 : -3];
+				const endpoints = entry?.supported_endpoints;
+				if (Array.isArray(endpoints) && endpoints.length) return [id, endpoints.some(x => typeof x === 'string' && /(?:chat\/completions|responses|messages)$/.test(x)) ? 2 : -2];
+				if (/(?:embed|rerank|dall-e|imagen|whisper|transcri|stable[-_. ]?diffusion|speech|text-to-(?:image|video)|(?:^|[/_.-])(?:tts|sora|veo|flux|image|video|audio|moderation)(?:[/_.:\d-]|$))/i.test(id)) return [id, -1];
+				return [id, /(?:^|[/:_-])(?:gpt|claude|gemini|gemma|deepseek|llama|qwen|mistral|mixtral|devstral|codestral|command-r|grok|glm|kimi|o[134])(?:[.\d:_/-]|$)/i.test(id) ? 1 : 0];
+			}
+
+			function catalogChoices() {
+				const kinds = new Map();
+				for (const list of [summaryRecord.catalog, summaryRecord.extra]) {
+					for (const [id, kind] of list.models) {
+						const old = kinds.get(id);
+						if (old === undefined || Math.abs(kind) > Math.abs(old) || (Math.abs(kind) === Math.abs(old) && kind < old)) kinds.set(id, kind);
+					}
+				}
+				return [...kinds].filter(([, kind]) => kind > 0 || (kind === 0 && summaryRecord.extraOpen)).map(([id]) => id).sort();
+			}
+
+			function shownTitle(row) {return text(row.title).trim() || t('session.untitled') + ' · ' + text(row.id).replace(/^legacy-/, '').slice(0, 8);}
 
 			function summaryModelLast() {
 				const last = summaryRecord.last;
@@ -2854,11 +2900,11 @@
 				const catalog = summaryRecord.catalog;
 				const extra = summaryRecord.extra;
 				const credentials = catalog.phase === 'ready' ? catalog.models : [];
-				const combined = extra.phase === 'ready' ? extra.models : [];
+
 				// The optional client-key list adds aliases the credential catalog
 				// cannot see. Absence from one list is never called stale on its own:
 				// only a model missing from every list that actually answered is.
-				const models = [...new Set([...credentials, ...combined])].sort();
+				const models = catalogChoices();
 				const complete = catalog.phase === 'ready' && extra.phase === 'ready';
 				const draft = summaryRecord.draft;
 				const selectable = draft === '' || models.includes(draft);
@@ -2909,7 +2955,9 @@
 								: t('summaryModel.extra.empty'))
 								: '';
 					const extraAction = summaryRecord.extraOpen
-						? h('div', {class: 'summary-model-extra-body'},
+						? h('div', {class: 'summary-model-more-body'},
+							h('p', {class: 'summary-model-note', text: t('summaryModel.extra.keyNote')}),
+							h('label', {for: 'summary-model-key', text: t('summaryModel.extra.keyLabel')}),
 							h('input', {
 								id: 'summary-model-key', type: 'password', autocomplete: 'off', spellcheck: 'false',
 								'aria-label': t('summaryModel.extra.keyLabel'), placeholder: t('summaryModel.extra.keyLabel'),
@@ -2918,8 +2966,7 @@
 								type: 'button', id: 'summary-model-extra-load', class: 'btn small',
 								disabled: extra.phase === 'loading', text: t('summaryModel.extra.load'),
 								onclick: loadExtraModels,
-							}),
-							h('p', {class: 'summary-model-note', text: t('summaryModel.extra.keyNote')}))
+							}))
 						: h('button', {
 							type: 'button', id: 'summary-model-extra', class: 'btn small',
 							text: t('summaryModel.extra.open'), onclick: openExtraModels,
@@ -2940,7 +2987,7 @@
 							type: 'button', id: 'summary-model-cancel', class: 'btn small', text: t('summaryModel.cancel'),
 							onclick: summaryModelClose,
 						})),
-						h('div', {class: 'summary-model-extra'}, extraAction,
+						h('div', {class: 'summary-model-more'}, extraAction,
 							extraNote ? h('p', {class: 'summary-model-note', id: 'summary-model-extra-status', role: 'status', text: extraNote}) : null)));
 				}
 				children.push(h('p', {
@@ -3034,11 +3081,8 @@
 					render();
 					return;
 				}
-				const ids = body.data
-					.filter(entry => entry && typeof entry === 'object')
-					.map(entry => entry.id)
-					.filter(validModelID);
-				summaryRecord.extra = {phase: 'ready', models: [...new Set(ids)].sort(), error: ''};
+				const models = body.data.map(modelKind).filter(Boolean);
+				summaryRecord.extra = {phase: 'ready', models, error: ''};
 				render();
 			}
 
@@ -3102,7 +3146,7 @@
 					render();
 					return;
 				}
-				summaryRecord.catalog = {phase: 'ready', models: [...new Set(body.models.filter(validModelID))].sort()};
+				summaryRecord.catalog = {phase: 'ready', models: body.models.map(modelKind).filter(Boolean)};
 				render();
 			}
 
@@ -3110,8 +3154,7 @@
 				if (summaryRecord.saving) return;
 				const wanted = summaryRecord.draft;
 				if (typeof wanted !== 'string') return;
-				const extra = summaryRecord.extra.phase === 'ready' ? summaryRecord.extra.models : [];
-				const known = summaryRecord.catalog.phase === 'ready' ? [...summaryRecord.catalog.models, ...extra] : extra;
+				const known = catalogChoices();
 				if (wanted !== '' && !known.includes(wanted)) return;
 				const token = ++summaryRecord.token;
 				summaryRecord.saving = {wanted};
@@ -3278,7 +3321,7 @@
 
 				return h('section', {'aria-labelledby': 'view-heading'},
 					h('a', {class: 'link backlink', id: 'back', href: lastSessionsHash, text: '← ' + t('detail.back')}),
-					h('h2', {id: 'view-heading', tabindex: '-1', text: text(session.title).trim() || t('session.untitled')}),
+					h('h2', {id: 'view-heading', tabindex: '-1', text: shownTitle(session)}),
 					session.legacy === true
 						? h('p', {class: 'legacy-note'}, h('span', {class: 'badge', text: t('session.legacy')}), ' ' + t('session.legacyNote'))
 						: null,
@@ -3309,7 +3352,7 @@
 
 			function sessionRow(session) {
 				const id = text(session.id);
-				const title = text(session.title).trim() || t('session.untitled');
+				const title = shownTitle(session);
 				const updated = formatDate(session.updatedAt);
 				const linkable = safeID.test(id);
 				const name = linkable

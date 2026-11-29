@@ -1,3 +1,4 @@
+import { displayName } from './title.mjs';
 import { sessionHandoff } from './handoff.mjs';
 import { cacheView } from './cache.mjs';
 import { defaultCountTokens } from 'acp-kernel';
@@ -102,7 +103,7 @@ async function save(path, data) {
 }
 
 function row(record) {
-	return { id: record.id, title: text(record.title).slice(0, 400), model: text(record.model).slice(0, 256), protocol: text(record.protocol).slice(0, 64), updatedAt: date(record.updatedAt), lastFoldAt: record.lastFoldAt ?? null, lastEvent: record.events?.at(-1)?.kind ?? null, blocks: number(record.blocks), tokensSaved: signed(record.tokensSaved), savingsCoverage: record.savingsCoverage, ...(record.lastSummary ? { lastSummary: summaryView(record.lastSummary) } : {}) };
+	return { id: record.id, ...displayName(record), model: text(record.model).slice(0, 256), protocol: text(record.protocol).slice(0, 64), updatedAt: date(record.updatedAt), lastFoldAt: record.lastFoldAt ?? null, lastEvent: record.events?.at(-1)?.kind ?? null, blocks: number(record.blocks), tokensSaved: signed(record.tokensSaved), savingsCoverage: record.savingsCoverage, ...(record.lastSummary ? { lastSummary: summaryView(record.lastSummary) } : {}) };
 }
 
 function legacyView(source) {
@@ -117,7 +118,7 @@ function legacyView(source) {
 		projected.savingsCoverage.knownTokens = projected.tokensSaved;
 	}
 	const id = 'legacy-' + createHash('sha256').update(record.id).digest('hex');
-	const session = row({ ...projected, id, title: meta.hostTitle || record.metadata?.title || meta.title || record.messages?.find(m => m?.role === 'user')?.text, model: meta.model, protocol: meta.protocol ?? record.protocol, updatedAt: record.savedAt ?? source.savedAt });
+	const session = row({ ...projected, id, hostTitle: meta.hostTitle || record.metadata?.title || meta.title, messages: record.messages, model: meta.model, protocol: meta.protocol ?? record.protocol, updatedAt: record.savedAt ?? source.savedAt });
 	return { session: { ...session, legacy: true }, blocks: projected.blockList, events: [] };
 }
 
@@ -164,13 +165,13 @@ export function createStore(root) {
 			if (meta.id !== id) throw new Error('Session identity mismatch');
 			if (rows.has(id)) continue;
 			let { cacheStats, ...summary } = meta;
-			if (!summary.savingsCoverage && summary.blocks > 0) {
+			if ((!summary.savingsCoverage && summary.blocks > 0) || (!summary.titleSource && !displayName(summary).title)) {
 				const record = await get(id);
 				if (!record || rows.has(id)) continue;
 				summary = row(record);
 				cacheStats = record.cacheStats;
 			}
-			rows.set(id, summary);
+			rows.set(id, { ...summary, ...displayName(summary) });
 			if (cacheStats) caches.set(id, cacheStats);
 		}
 		await scanLegacy(root);

@@ -263,6 +263,9 @@ var rowTitleFields = []string{"title", "hostTitle", "label", "firstBlockHint"}
 // reports whether anything changed. Identifiers, counters and unknown fields
 // are never touched, and a field is only written when its text really changes.
 func readableRow(row map[string]json.RawMessage) bool {
+	if _, canonical := row["titleSource"]; canonical {
+		return false
+	}
 	cleaned := make(map[string]string, len(rowTitleFields))
 	blanked := make([]string, 0, 2)
 	changed := false

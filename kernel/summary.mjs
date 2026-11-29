@@ -27,6 +27,22 @@ function toolExchangeEnd(messages, start, stop) {
 	return pending.size ? -1 : i - 1;
 }
 
+// Preserve a bounded set of exact references from constraints and error reports. This checks identifiers, not semantic equivalence.
+export function evidenceRefs(messages, ids) {
+	const refs = new Set();
+	for (const m of messages) {
+		if (!ids.has(m.id) || !['text', 'tool-result'].includes(m.contentType)) continue;
+		for (const line of m.text.split('\n')) {
+			if (!/(?:\b(?:must(?: not)?|never|only after|failed|error|blocked|verify|do not|exit code)\b|нельзя|не менять|запрещ|ошибк|проверить|\bE_[A-Z0-9_]+\b)/i.test(line)) continue;
+			for (const [id] of line.matchAll(/\b(?:[A-Z][A-Z0-9]{1,15}-\d{1,8}|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/g)) {
+				if (id.length > 3 && id.length <= 48) refs.add(id);
+				if (refs.size === 12) return refs;
+			}
+		}
+	}
+	return refs;
+}
+
 export function summarySegments(record, messages, config, collectIds = false) {
 	const state = record.state, refs = state.messageRefs.byRaw;
 	const last = state.lastPassIds;

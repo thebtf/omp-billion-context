@@ -13,8 +13,9 @@ import (
 // hostTrace records every model call a stand-in CPA receives, so a test can
 // prove which model each request went to instead of trusting a marker.
 type hostTrace struct {
-	requests []hostModelRequest
-	answer   func(req hostModelRequest) hostModelResponse
+	requests     []hostModelRequest
+	titleSegment string
+	answer       func(req hostModelRequest) hostModelResponse
 }
 
 func (h *hostTrace) call(method string, payload any, into any) *rpcError {
@@ -54,7 +55,7 @@ func summaryTurn(t *testing.T, host *hostTrace, ops map[string]int, summaries *[
 			case "prepare":
 				return prepare, ""
 			case "overflow":
-				return map[string]any{"segments": segments}, ""
+				return map[string]any{"segments": segments, "titleSegment": host.titleSegment}, ""
 			case "tool":
 				return map[string]any{"ok": true, "feedback": "Compressed m00001-m00002 into 1 block(s).", "marker": "[ACP] Compressed m00001-m00002 into 1 block(s)."}, ""
 			case "summaryAttempt":
@@ -94,7 +95,7 @@ func TestAuxiliaryCallIsolatesTheChosenAlias(t *testing.T) {
 		Alt:      "alternate",
 		Metadata: map[string]any{"caller_scope": "scope-a", "request_path": paths[chat]},
 	}}
-	req := turn.auxiliaryRequest(turn.summaryBody("summary-alias", "old segment", false), "summary-alias", false)
+	req := turn.auxiliaryRequest(turn.summaryBody("summary-alias", "old segment", false, false), "summary-alias", false)
 	if req.Model != "summary-alias" || req.CallerScope != "scope-a" || req.Path != paths[chat] {
 		t.Fatalf("wrong target: %+v", req)
 	}
@@ -117,7 +118,7 @@ func TestAuxiliaryCallIsolatesTheChosenAlias(t *testing.T) {
 	}
 	// The alternate stream form must carry the same alias in the payload and in
 	// the outer callback, not only in the non-streaming attempt.
-	stream := turn.auxiliaryRequest(turn.summaryBody("summary-alias", "old segment", true), "summary-alias", true)
+	stream := turn.auxiliaryRequest(turn.summaryBody("summary-alias", "old segment", true, false), "summary-alias", true)
 	if stream.Model != "summary-alias" || !stream.Stream || !bytes.Contains(stream.Body, []byte(`"model":"summary-alias"`)) || !bytes.Contains(stream.Body, []byte(`"stream":true`)) {
 		t.Fatalf("streaming auxiliary request lost the alias: %+v %s", stream.Model, stream.Body)
 	}
@@ -233,6 +234,42 @@ func TestDedicatedModeEndsOnAnUndeclaredCompressWithoutASecondMainCall(t *testin
 	}
 }
 
+func TestTitleAloneCannotCommitADedicatedFold(t *testing.T) {
+	host := &hostTrace{titleSegment: "m00001", answer: func(req hostModelRequest) hostModelResponse {
+		if req.Model == "summary-alias" {
+			return chatAnswer("Session title: Friday release checks")
+		}
+		return chatAnswer("ordinary answer")
+	}}
+	ops, summaries := map[string]int{}, []map[string]any{}
+	turn := summaryTurn(t, host, ops, &summaries, map[string]any{"body": json.RawMessage(`{"model":"conversation-model","messages":[{"role":"user","content":"hello"}]}`), "foldRecommended": true, "summaryModel": "summary-alias"}, []overflowSection{{"m00001", "m00002", "older discussion"}})
+	payload, failure := turn.run(context.Background(), nil)
+	if failure != nil || ops["tool"] != 0 || !bytes.Contains(payload, []byte("ordinary answer")) || strings.Join(host.models(), ",") != "summary-alias,conversation-model" {
+		t.Fatalf("title-only reply changed or blocked the turn: %v %v %s %v", failure, ops, payload, host.models())
+	}
+	if len(summaries) != 1 || summaries[0]["outcome"] != "failed" {
+		t.Fatalf("summary attempt = %v", summaries)
+	}
+}
+
+func TestSessionTitleIsSeparateFromTheFold(t *testing.T) {
+	for _, tc := range []struct{ input, summary, title string }{
+		{"Facts: the job finished", "Facts: the job finished", ""},
+		{"Session title: Проверка обновления\r\nFacts: passed", "Facts: passed", "Проверка обновления"},
+		{"Session title: " + strings.Repeat("界", 121) + "\nFacts: retained", "Facts: retained", ""},
+		{"Session title: no\ttabs\nFacts: retained", "Facts: retained", ""},
+		{"Session title: Only a title", "", "Only a title"},
+	} {
+		summary, title := splitSummaryTitle(tc.input)
+		if summary != tc.summary || title != tc.title {
+			t.Fatalf("got summary %q, title %q", summary, title)
+		}
+		if _, err := summaryText(summary); (err != nil) != (tc.summary == "") {
+			t.Fatalf("wrong summary validation for %q", summary)
+		}
+	}
+}
+
 func TestSummaryBodyIsStandaloneInEveryProtocol(t *testing.T) {
 	for _, tc := range []struct {
 		format protocol
@@ -244,7 +281,7 @@ func TestSummaryBodyIsStandaloneInEveryProtocol(t *testing.T) {
 	} {
 		t.Run(string(tc.format), func(t *testing.T) {
 			turn := kernelTurn{req: executorRequest{Model: "conversation-model", Format: tc.format, SourceFormat: tc.format}}
-			body := turn.summaryBody("summary-alias", "old segment", false)
+			body := turn.summaryBody("summary-alias", "old segment", false, false)
 			for _, want := range append(tc.want, `"model":"summary-alias"`, "old segment") {
 				if !bytes.Contains(body, []byte(want)) {
 					t.Fatalf("%s body lacks %s: %s", tc.format, want, body)
