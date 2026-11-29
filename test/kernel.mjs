@@ -4,29 +4,8 @@ import { mkdir, mkdtemp, readdir, rm, readFile, writeFile } from 'node:fs/promis
 import { join, resolve } from 'node:path';
 import { defaultCountTokens } from 'acp-kernel';
 import { startPayback, paybackProjection, observePayback, paybackView } from '../kernel/payback.mjs';
-import { createHash, randomBytes } from 'node:crypto';
-import { createHost as createWorker } from '../kernel/host.mjs';
-
-// These tests drive the worker without Go. Supply the same transaction contract
-// using deterministic fixture digests; the Go and CPA suites use the wire hash.
-function createHost(dir) {
-	const dispatch = createWorker(dir), turns = new Map();
-	return async request => {
-		const { op, session, format, body } = request;
-		if (op === 'prepare') {
-			const { count, revision } = await dispatch({ op: 'boundary', session });
-			const { [format === 'openai-response' ? 'input' : 'messages']: history, stream, ...controls } = body;
-			const items = Array.isArray(history) ? history : [history];
-			const hash = n => createHash('sha256').update(JSON.stringify([format, controls, items.slice(0, n)])).digest('hex');
-			const turn = randomBytes(16).toString('hex');
-			const result = await dispatch({ ...request, proof: { version: 1, count: items.length, prefix: hash(count), full: hash(items.length), base: revision, turn } });
-			if (!result.untrackedReplay) turns.set(session, turn);
-			return result;
-		}
-		if (op === 'tool' || op === 'overflow') return dispatch({ ...request, revision: turns.get(session) });
-		return dispatch(request);
-	};
-}
+import { createCaller as createHost } from './replay-fixture.mjs';
+import './replay-fence.mjs';
 
 const root = resolve(process.env.BILI_TEST_TMP ?? '.work/tmp');
 const session = '1'.repeat(64), other = '2'.repeat(64);
