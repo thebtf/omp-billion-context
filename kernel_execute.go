@@ -235,9 +235,8 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 	output := continuationStream{format: t.req.Format, emit: emit}
 	feedback, marker, phase := "", "", "turn"
 	failures := map[string]bool{}
-	// One fold attempt per turn: a proactive recommendation and a real context
-	// rejection share it, so neither retries the summary.
-	foldTried := false
+	// A successful advisory fold covers one segment. If it still does not fit, an actual overflow may recover once from the remaining history.
+	foldTried, advisoryApplied := false, false
 	// summaryLost records that the selected summarizer produced no fold, so a
 	// later real overflow is answered without asking the conversation model.
 	summaryLost := false
@@ -288,6 +287,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			applied, f := t.recoverOverflow(ctx, false)
 			switch {
 			case applied:
+				advisoryApplied = true
 				phase = "after_fold"
 				if dedicated {
 					marker = t.marker
@@ -358,8 +358,8 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			}
 		}
 		if failure != nil {
-			if !foldTried && !summaryLost && !prepared.UntrackedReplay && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
-				foldTried = true
+			if (!foldTried || advisoryApplied) && !summaryLost && !prepared.UntrackedReplay && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
+				foldTried, advisoryApplied = true, false
 				applied, f := t.recoverOverflow(ctx, true)
 				if f != nil {
 					return nil, f
@@ -389,8 +389,8 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			t.reportHandoff(ctx, turn, &answer)
 			return payload, nil
 		}
-		if fallback {
-			return nil, kernelError("protected_replay", "Cannot apply a fold on a protected fallback", 409)
+		if fallback || prepared.UntrackedReplay {
+			return nil, kernelError("protected_replay", "Cannot apply a fold to an untracked or protected replay", 409)
 		}
 		if len(round.Calls) > 8 {
 			return nil, kernelError("compression_limit", "Too many compression operations in one response", 422)

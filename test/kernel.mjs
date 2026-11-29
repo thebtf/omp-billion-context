@@ -35,6 +35,19 @@ for (const format of ['openai', 'claude', 'openai-response']) test(`${format}: f
 	const untouched = (await prepare({ ...req, session: other })).body; assert(!JSON.stringify(untouched).includes(summary)); assert(JSON.stringify(untouched).includes('Evidence_2 '.repeat(20)));
 });
 
+test('two conversations with the same boilerplate are searchable by their distinct tasks after restart', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-subject-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), preface = 'ADHD MODE ACTIVE. The ruleset below applies to every response.';
+	for (const [id, task] of [[session, 'Find the supplier invoice'], [other, 'Repair the export layout']]) {
+		await api({ session: id, format: 'openai', op: 'prepare', body: { model: 'test', messages: [{ role: 'user', content: preface }] } });
+		await api({ session: id, format: 'openai', op: 'prepare', body: { model: 'test', messages: [{ role: 'user', content: preface }, { role: 'user', content: task }] } });
+	}
+	const restarted = createHost(dir), page = await restarted({ op: 'dashboard', target: '/__bili/sessions?q=supplier' });
+	assert.deepEqual(page.sessions.map(row => row.id), [session]);
+	assert.equal((await restarted({ op: 'dashboard', target: '/__bili/overview' })).recent.find(row => row.id === other).title, 'Repair the export layout');
+	assert.equal((await restarted({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` })).session.title, 'Find the supplier invoice');
+});
+
 test('legacy session appears in the archive but is never rewritten', async t => {
 	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-archive-')); t.after(() => rm(dir, { recursive: true, force: true }));
 	await mkdir(join(dir, 'anthropic')); const path = join(dir, 'anthropic', 'loopback_00112233445566778899aabb.json');
@@ -594,6 +607,52 @@ test('an oversized tool exchange cannot be absorbed by an adjacent delegated fol
 	const attempt = await api({ ...req, op: 'tool', name: 'compress', args: { content: [{ startId: part.startId, endId: part.endId, summary: auxSummary }] } });
 	assert.equal(attempt.ok, false); assert.equal(attempt.marker, undefined);
 	assert.equal((await api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` })).blocks.length, 0);
+});
+
+test('a fluent summary that loses a concrete error reference leaves the original messages available', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-grounding-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir); await api({ op: 'configure', summaryModel: 'small' });
+	const body = auxBody('openai'); body.messages[2].content = 'The tool failed with E_PIPELINE_731. ' + body.messages[2].content;
+	const req = { session, format: 'openai', body }; await api({ ...req, op: 'prepare' });
+	const { segments: [range] } = await api({ ...req, op: 'overflow' });
+	const apply = summary => api({ ...req, op: 'tool', name: 'compress', args: { content: [{ startId: range.startId, endId: range.endId, summary }] } });
+	assert.equal((await apply(auxSummary)).ok, false);
+	assert.deepEqual((await api({ ...req, op: 'prepare' })).body, body);
+	assert.equal((await apply(auxSummary + ' The tool failed with E_PIPELINE_731.')).ok, true);
+});
+
+test('a reused session ID never attaches an earlier branch summary to different history', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-reused-id-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir); await api({ op: 'configure', summaryModel: 'small' });
+	const req = { session, format: 'openai', body: auxBody('openai') };
+	await api({ ...req, op: 'prepare' });
+	const { segments: [first] } = await api({ ...req, op: 'overflow' });
+	const fold = await api({ ...req, op: 'tool', name: 'compress', args: { content: [{ startId: first.startId, endId: first.endId, summary: auxSummary }] } });
+	assert(fold.ok, fold.feedback);
+	const fork = { ...req.body, messages: [...req.body.messages.slice(0, 2), { role: 'user', content: 'An unrelated second task' }] };
+	for (const worker of [api, createHost(dir)]) assert.deepEqual((await worker({ ...req, body: fork, op: 'prepare' })).body, fork);
+	const continued = { ...req.body, messages: [...req.body.messages, { role: 'assistant', content: 'Acknowledged.' }, { role: 'user', content: 'Continue the original task.' }] };
+	const reply = await api({ ...req, body: continued, op: 'prepare' });
+	assert(JSON.stringify(reply.body.messages).includes(auxSummary), 'An unrelated branch must not erase the original fold');
+});
+
+test('a long active tool turn keeps the middle of the user request and early tool result under context pressure', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-current-turn-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), pad = 'synthetic tool output '.repeat(12000);
+	const question = 'Continue with the following constraints: ' + pad + 'DO_NOT_CLOSE_QUEUE' + pad;
+	const receipt = pad + 'RESULT_CASE_793' + pad;
+	const messages = [{ role: 'user', content: question }];
+	for (let i = 0; i < 8; i++) messages.push(
+		{ role: 'assistant', content: null, tool_calls: [{ id: 't' + i, type: 'function', function: { name: 'lookup', arguments: '{}' } }] },
+		{ role: 'tool', tool_call_id: 't' + i, content: i === 0 ? receipt : 'result ' + i },
+	);
+	const req = { format: 'openai', session, body: { model: 'test', messages } };
+	const next = (await api({ ...req, op: 'prepare' })).body.messages;
+	assert(next.some(m => m.role === 'user' && m.content.includes(question)));
+	assert.equal(next.find(m => m.tool_call_id === 't0')?.content, receipt);
+	assert.deepEqual((await api({ ...req, op: 'overflow' })).segments, []);
+	const fold = await api({ ...req, op: 'tool', name: 'compress', args: { content: [{ startId: 'm00001', endId: 'm00003', summary }] } });
+	assert.equal(fold.ok, false, 'No current-turn result may be folded into its own outstanding request');
 });
 
 test('delegated segments keep the recent turn, the system text, reasoning and open calls behind', async t => {

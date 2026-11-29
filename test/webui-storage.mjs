@@ -438,7 +438,7 @@ const summaryScreen = overrides => tab(async (url, init) => {
 	if (target === '/__bili/summary-models') {
 		summaryCatalogSignal = init.signal;
 		if (overrides?.catalogStatus) return response(overrides.catalogStatus, null);
-		return response(200, overrides?.catalog ?? { models: ['alpha-1', 'beta-2', 'alpha-1'] });
+		return response(200, overrides?.catalog ?? { models: ['gpt-alpha-1', 'gpt-beta-2', 'gpt-alpha-1', 'text-embedding-3-small', 'dall-e-3', 'unknown-id'] });
 	}
 	if (target === '/__bili/overview') return response(200, { ...overview, ...overrides?.overview });
 	return response(200, { visibilityMarkers: true, handoffHistory: false });
@@ -448,15 +448,15 @@ let holdingOverview = false, acceptModel, returnOverview;
 const racingModel = tab(async (url, init) => {
 	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
 	if (init.method === 'PUT') return new Promise(resolve => { acceptModel = resolve });
-	if (target === '/__bili/summary-models') return response(200, { models: ['new-alias'] });
+	if (target === '/__bili/summary-models') return response(200, { models: ['gpt-new-alias'] });
 	if (holdingOverview) return new Promise(resolve => { returnOverview = resolve });
 	return response(200, { ...overview, summaryModel: '' });
 }, new Map([[keyName, fixtureKey]]));
 await tick(); racingModel.click('summary-model-edit'); await tick();
-const choice = racingModel.item('summary-model-select'); choice.value = 'new-alias'; choice.events.change(); racingModel.click('summary-model-save'); await tick();
+const choice = racingModel.item('summary-model-select'); choice.value = 'gpt-new-alias'; choice.events.change(); racingModel.click('summary-model-save'); await tick();
 holdingOverview = true; racingModel.click('refresh'); await tick();
-acceptModel(response(200, { summaryModel: 'new-alias' })); await tick(); returnOverview(response(200, { ...overview, summaryModel: '' })); await tick();
-assert.equal(racingModel.item('summary-model-value').textContent, 'new-alias', 'A read started before the save cannot undo a confirmed model');
+acceptModel(response(200, { summaryModel: 'gpt-new-alias' })); await tick(); returnOverview(response(200, { ...overview, summaryModel: '' })); await tick();
+assert.equal(racingModel.item('summary-model-value').textContent, 'gpt-new-alias', 'A read started before the save cannot undo a confirmed model');
 
 const pickerTab = summaryScreen({ overview: { summaryModel: '' } });
 await tick();
@@ -469,38 +469,38 @@ await tick();
 await tick();
 assert(summaryCatalogSignal instanceof AbortSignal, 'Opening the picker reads the catalog');
 assert.equal(summaryWrites.length, 0, 'Reading the catalog writes nothing');
-assert.deepEqual(pickerTab.item('summary-model-select').childNodes.map(n => n.value), ['', 'alpha-1', 'beta-2'], 'Empty choice plus unique identifiers');
+assert.deepEqual(pickerTab.item('summary-model-select').childNodes.map(n => n.value), ['', 'gpt-alpha-1', 'gpt-beta-2'], 'Empty choice plus unique identifiers');
 assert.equal(pickerTab.item('summary-model-save').disabled, true, 'Nothing is saved before the choice changes');
-pickerTab.item('summary-model-select').value = 'beta-2';
+pickerTab.item('summary-model-select').value = 'gpt-beta-2';
 pickerTab.item('summary-model-select').events.change({ preventDefault() { } });
 await tick();
-assert.match(pickerTab.item('summary-model-preview').textContent, /beta-2/, 'The consequence of the choice is named before saving');
+assert.match(pickerTab.item('summary-model-preview').textContent, /gpt-beta-2/, 'The consequence of the choice is named before saving');
 assert.match(pickerTab.item('summary-model-preview').textContent, /not the whole conversation/, 'The bounded old fragment is what the model receives');
 assert.match(pickerTab.item('summary-model-preview').textContent, /own model does not change/, 'The chat model is not replaced');
 pickerTab.click('summary-model-save');
 await tick();
 await tick();
-assert.deepEqual(summaryWrites, [{ target: '/__bili/settings', body: { summaryModel: 'beta-2' }, key: fixtureKey }], 'One explicit save carries exactly the chosen alias');
-assert.equal(pickerTab.item('summary-model-value').textContent, 'beta-2');
+assert.deepEqual(summaryWrites, [{ target: '/__bili/settings', body: { summaryModel: 'gpt-beta-2' }, key: fixtureKey }], 'One explicit save carries exactly the chosen alias');
+assert.equal(pickerTab.item('summary-model-value').textContent, 'gpt-beta-2');
 assert.equal(pickerTab.item('summary-model-status').attrs['data-tone'], 'ok');
 assert.equal(pickerTab.item('summary-model-select'), undefined, 'A confirmed save closes the picker');
-assert.match(pickerTab.item('summary-model-note').textContent, /Older fragments are summarized by «beta-2»/, 'The row explains what the chosen model receives');
+assert.match(pickerTab.item('summary-model-note').textContent, /Older fragments are summarized by «gpt-beta-2»/, 'The row explains what the chosen model receives');
 console.log('Verified the Overview picker: catalog read, explicit save, no write on open.');
 
 // Cancel, an empty catalog and a stale alias all keep the reset reachable and
 // write nothing on their own.
-const cancelTab = summaryScreen({ overview: { summaryModel: 'alpha-1' } });
+const cancelTab = summaryScreen({ overview: { summaryModel: 'gpt-alpha-1' } });
 await tick();
 cancelTab.click('summary-model-edit');
 await tick();
 await tick();
-cancelTab.item('summary-model-select').value = 'beta-2';
+cancelTab.item('summary-model-select').value = 'gpt-beta-2';
 cancelTab.item('summary-model-select').events.change({ preventDefault() { } });
 await tick();
 cancelTab.click('summary-model-cancel');
 await tick();
-assert.deepEqual(summaryWrites, [{ target: '/__bili/settings', body: { summaryModel: 'beta-2' }, key: fixtureKey }], 'Cancel writes nothing');
-assert.equal(cancelTab.item('summary-model-value').textContent, 'alpha-1', 'Cancel keeps the saved choice');
+assert.deepEqual(summaryWrites, [{ target: '/__bili/settings', body: { summaryModel: 'gpt-beta-2' }, key: fixtureKey }], 'Cancel writes nothing');
+assert.equal(cancelTab.item('summary-model-value').textContent, 'gpt-alpha-1', 'Cancel keeps the saved choice');
 
 const emptyTab = summaryScreen({ overview: { summaryModel: 'gone-9' }, catalog: { models: [] } });
 await tick();
@@ -540,7 +540,7 @@ await tick();
 assert(staleTab.item('summary-model-select'), 'The picker is open while the catalog is pending');
 staleTab.go('#/sessions');
 await tick();
-releaseCatalog(response(200, { models: ['alpha-1'] }));
+releaseCatalog(response(200, { models: ['gpt-alpha-1'] }));
 await tick();
 await tick();
 assert.equal(staleTab.item('summary-model-select'), undefined, 'A late catalog answer does not reopen the picker');
@@ -553,9 +553,9 @@ console.log('Verified that a stale catalog answer never repaints after navigatio
 const extraCalls = [];
 const comboKey = 'synthetic-client-key';
 const comboWrites = [];
-const comboOverrides = { overview: { summaryModel: 'combo-chat' }, catalog: { models: ['alpha-1'] } };
+const comboOverrides = { overview: { summaryModel: 'combo-chat' }, catalog: { models: ['gpt-alpha-1'] } };
 const comboResponse = status => status === 200
-	? { ok: true, status: 200, json: async () => ({ data: [{ id: 'alpha-1' }, { id: 'combo-chat' }, { id: 'combo-chat' }, { id: ' deep-think ' }, { id: '' }, { id: 'bad\u0007name' }, { id: 'x'.repeat(257) }, { nope: 1 }] }) }
+	? { ok: true, status: 200, json: async () => ({ data: [{ id: 'gpt-alpha-1' }, { id: 'combo-chat' }, { id: 'combo-chat' }, { id: 'image-worker', output_modalities: ['image'] }, { id: 'embedding-v2' }, { id: ' deep-think ' }, { id: '' }, { id: 'bad\u0007name' }, { id: 'x'.repeat(257) }, { nope: 1 }] }) }
 	: { ok: false, status, json: async () => ({ error: 'denied' }) };
 const comboStatus = () => 200;
 const comboFetch = async (url, init) => {
@@ -600,7 +600,7 @@ assert(extraCalls[0].init.signal instanceof AbortSignal, 'The extra request can 
 for (const value of combo.persisted.values()) assert(!String(value).includes(comboKey), 'The client key never reaches storage');
 for (const value of combo.session.values()) assert(!String(value).includes(comboKey), 'The client key never reaches the session store');
 const comboOptions = combo.item('summary-model-select').childNodes.map(n => n.value);
-assert.deepEqual(comboOptions, ['', 'alpha-1', 'combo-chat'], 'Unique valid identifiers from data[].id, kept exactly as reported');
+assert.deepEqual(comboOptions, ['', 'combo-chat', 'gpt-alpha-1'], 'Unique valid identifiers from data[].id, kept exactly as reported');
 assert(comboOptions.includes('combo-chat'), 'The virtual alias the credential catalog cannot see is offered');
 assert(!comboOptions.includes(' deep-think '), 'An identifier is never repaired by trimming into a different model');
 assert(!comboOptions.includes('bad\u0007name'), 'A control character disqualifies an identifier');
@@ -614,7 +614,7 @@ const rejectTab = (() => {
 	const tabbed = tab(async (url, init) => {
 		const target = new URL(url, 'http://local.invalid').searchParams.get('target');
 		if (init.method === 'PUT') return response(200, { summaryModel: JSON.parse(init.body).summaryModel });
-		if (target === '/__bili/summary-models') return response(200, { models: ['alpha-1'] });
+		if (target === '/__bili/summary-models') return response(200, { models: ['gpt-alpha-1'] });
 		if (target === '/__bili/overview') return response(200, { ...overview, summaryModel: '' });
 		if (String(url).includes('/v1/models')) return { ok: false, status: 401, json: async () => ({ error: 'bad key' }) };
 		return response(200, { visibilityMarkers: true, handoffHistory: false });
@@ -633,7 +633,7 @@ await tick();
 await tick();
 assert.match(rejectTab.item('summary-model-extra-status').textContent, /rejected that client key/, 'A rejected key is named, not hidden');
 assert.equal(rejectTab.item('summary-model-extra-load').disabled, undefined, 'The reader can retry');
-rejectTab.item('summary-model-select').value = 'alpha-1';
+rejectTab.item('summary-model-select').value = 'gpt-alpha-1';
 rejectTab.item('summary-model-select').events.change({ preventDefault() { } });
 await tick();
 assert.equal(rejectTab.item('summary-model-save').disabled, undefined, 'The ordinary choice still works after a rejected key');
@@ -657,6 +657,14 @@ assert(/Chat requests/.test(splitText) && /60%/.test(splitText), 'The chat share
 assert(/Auxiliary requests/.test(splitText) && /25%/.test(splitText), 'The auxiliary share is named');
 assert.equal(withSplit.item('cache-split-missing'), undefined);
 
+const zeroWrites = splitScreen({ ...measured, writeTokens: 0, writeReported: 1 });
+await tick();
+assert.equal(zeroWrites.item('cache-write-coverage').textContent, 'Calls reporting writes: 1 / 10');
+const unknownWrites = splitScreen({ ...measured, writeTokens: null, writeReported: 0 });
+await tick();
+assert.equal(unknownWrites.item('cache-write-coverage').textContent, 'Calls reporting writes: 0 / 10');
+assert.equal(unknownWrites.item('cache-write-value').textContent, 'Not reported');
+assert.equal(zeroWrites.item('cache-write-value').textContent, '0');
 const noSplit = splitScreen(measured);
 await tick();
 assert.equal(noSplit.item('cache-share').textContent, '50%', 'An older measurement keeps the same overall share');
@@ -667,7 +675,7 @@ console.log('Verified the chat and auxiliary cache split, and its absence on old
 // Leaving Overview drops the extra list and the key field with the editor.
 const teardown = tab(async (url, init) => {
 	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
-	if (target === '/__bili/summary-models') return response(200, { models: ['alpha-1'] });
+	if (target === '/__bili/summary-models') return response(200, { models: ['gpt-alpha-1'] });
 	if (target === '/__bili/overview') return response(200, { ...overview, summaryModel: '' });
 	if (target === '/__bili/sessions?page=1&pageSize=25') return response(200, { sessions: [], total: 0 });
 	if (String(url).includes('/v1/models')) return { ok: true, status: 200, json: async () => ({ data: [{ id: 'combo-chat' }] }) };
@@ -699,35 +707,35 @@ assert(teardown.item('summary-model-extra'), 'The optional action is offered aga
 console.log('Verified that the extra catalog and its key are dropped with the route.');
 
 // The row is translated in all three languages and never shows a raw key.
-const langTab = summaryScreen({ overview: { summaryModel: 'beta-2' } });
+const langTab = summaryScreen({ overview: { summaryModel: 'gpt-beta-2' } });
 await tick();
 assert.equal(langTab.item('summary-model-title').textContent, 'Summary model');
 langTab.click('lang-ru');
 await tick();
 assert.equal(langTab.item('summary-model-title').textContent, 'Модель свёртки');
-assert.match(langTab.item('summary-model-note').textContent, /пересказывает «beta-2»/);
+assert.match(langTab.item('summary-model-note').textContent, /пересказывает «gpt-beta-2»/);
 assert.equal(langTab.item('summary-model-edit').textContent, 'Изменить');
 langTab.click('lang-zh');
 await tick();
 assert.equal(langTab.item('summary-model-title').textContent, '摘要模型');
-assert.match(langTab.item('summary-model-note').textContent, /「beta-2」/);
+assert.match(langTab.item('summary-model-note').textContent, /「gpt-beta-2」/);
 langTab.click('lang-en');
 await tick();
-assert.match(langTab.item('summary-model-note').textContent, /«beta-2»/);
+assert.match(langTab.item('summary-model-note').textContent, /«gpt-beta-2»/);
 for (const language of ['en', 'ru', 'zh']) {
 	langTab.click('lang-' + language);
 	await tick();
 	if (!langTab.item('summary-model-select')) langTab.click('summary-model-edit');
 	await tick();
 	await tick();
-	assert.deepEqual(langTab.item('summary-model-select').childNodes.map(n => n.value), ['', 'alpha-1', 'beta-2'], 'The empty choice and every listed alias are offered in ' + language);
+	assert.deepEqual(langTab.item('summary-model-select').childNodes.map(n => n.value), ['', 'gpt-alpha-1', 'gpt-beta-2'], 'The empty choice and every listed alias are offered in ' + language);
 	assert(langTab.item('summary-model-extra'), 'The optional action is offered in ' + language);
 	assert(!/summaryModel\./.test(langTab.item('summary-model-panel').childNodes.map(n => n.textContent ?? '').join(' ')), 'No raw message key is shown in ' + language);
 }
 console.log('Verified the summary row in EN, RU and ZH with no raw message keys.');
 
 // A long installation loses nothing: neither list is cut at a fixed count.
-const many = Array.from({ length: 700 }, (_, i) => 'model-' + String(i).padStart(3, '0'));
+const many = Array.from({ length: 700 }, (_, i) => 'gpt-model-' + String(i).padStart(3, '0'));
 const wide = tab(async (url, init) => {
 	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
 	if (target === '/__bili/summary-models') return response(200, { models: many });
@@ -741,20 +749,20 @@ await tick();
 await tick();
 assert.equal(wide.item('summary-model-select').childNodes.length, 701, 'Every credential identifier is offered, not the first 500');
 const lastCredential = wide.item('summary-model-select').childNodes.at(-1).value;
-assert.equal(lastCredential, 'model-699', 'The last identifier is reachable');
+assert.equal(lastCredential, 'gpt-model-699', 'The last identifier is reachable');
 wide.click('summary-model-extra');
 await tick();
 wide.item('summary-model-key').value = 'key';
 wide.click('summary-model-extra-load');
 await tick();
 await tick();
-assert(wide.item('summary-model-select').childNodes.some(n => n.value === 'model-699'), 'No alias is lost to a fixed cap on the extra list');
+assert(wide.item('summary-model-select').childNodes.some(n => n.value === 'gpt-model-699'), 'No alias is lost to a fixed cap on the extra list');
 console.log('Verified that neither model list is truncated at a fixed count.');
 
 // A saved choice missing only from the incomplete list is not called removed.
 const onlyExtra = tab(async (url, init) => {
 	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
-	if (target === '/__bili/summary-models') return response(200, { models: ['alpha-1'] });
+	if (target === '/__bili/summary-models') return response(200, { models: ['gpt-alpha-1'] });
 	if (target === '/__bili/overview') return response(200, { ...overview, summaryModel: 'combo-chat' });
 	if (String(url).includes('/v1/models')) return { ok: true, status: 200, json: async () => ({ data: [{ id: 'combo-chat' }] }) };
 	return response(200, { visibilityMarkers: true, handoffHistory: false });

@@ -2,11 +2,12 @@ import { prepareHandoff, finishHandoff } from './handoff.mjs';
 import { markFold, observeCache } from './cache.mjs';
 import { createCore, createInitialState, defaultConfig, defaultCountTokens, coveredMessageIds, parseCompressArgs, COMPRESS_TOOL, COMPRESS_TOOL_OPENAI, COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL, ACP_STATUS_TOOL_OPENAI, ACP_STATUS_TOOL_RESPONSES } from 'acp-kernel';
 import { openaiToCore, coreToOpenai, responsesToCore, patchResponsesInput, anthropicToCore, coreToAnthropic } from 'acp-kernel/wire';
-import { summarySegments } from './summary.mjs';
+import { applyRequestTitle, cleanTitle, taskSegment, wantsModelTitle } from './title.mjs';
+import { summarySegments, evidenceRefs } from './summary.mjs';
 import { createStore, updateSavings, foldSavings } from './store.mjs';
 
 const core = createCore();
-const config = defaultConfig(200000);
+const baseConfig = defaultConfig(200000);
 const formats = {
 	openai: { decode: openaiToCore, tools: [COMPRESS_TOOL_OPENAI, ACP_STATUS_TOOL_OPENAI] },
 	'openai-response': { decode: decodeResponses, tools: [COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL_RESPONSES] },
@@ -56,9 +57,6 @@ function dedicatedBody(format, original, decoded, projected) {
 	return { ...original, messages: [...prefix, ...coreToOpenai(projected)] };
 }
 
-function displayTitle(messages) {
-	return messages.filter(m => m.role === 'user' && m.contentType === 'text').map(m => m.text?.trim()).find(Boolean)?.slice(0, 400) ?? '';
-}
 
 export function createHost(directory) {
 	const store = createStore(directory);
@@ -84,15 +82,23 @@ export function createHost(directory) {
 		if (!adapter || !request.body || !['prepare', 'tool', 'overflow'].includes(request.op)) throw new Error('Unsupported kernel operation');
 		const decoded = adapter.decode(request.body);
 		const messages = decoded.msgs;
+		// One user turn can span dozens of tool calls. Its request and results must survive both emergency truncation and an accepted fold.
+		const lastUser = messages.findLastIndex(m => m.role === 'user' && m.contentType !== 'tool-result');
+		const activeLength = lastUser < 0 ? messages.length : messages.length - lastUser;
+		const config = activeLength > baseConfig.preserveRecentMessages ? { ...baseConfig, preserveRecentMessages: activeLength } : baseConfig;
 		const now = new Date().toISOString();
-		const record = await store.get(request.session) ?? { id: request.session, title: displayTitle(messages), model: request.body.model, protocol: request.format, blocks: 0, tokensSaved: 0, blockList: [], events: [], state: createInitialState() };
+		const record = await store.get(request.session) ?? { id: request.session, title: '', titleSource: 'none', model: request.body.model, protocol: request.format, blocks: 0, tokensSaved: 0, blockList: [], events: [], state: createInitialState() };
 		const { summaryModel: configuredModel } = await store.settings();
 		const summaryModel = typeof request.summaryModel === 'string' ? request.summaryModel : configuredModel;
 		const dedicated = request.dedicated === true || Boolean(summaryModel);
 		const tokens = messages.reduce((n, m) => n + defaultCountTokens(m.text ?? ''), 0);
 		const tools = adapter.tools.filter(t => !(request.body.tools ?? []).some(existing => nameOf(existing) === nameOf(t)));
 		if (request.op === 'overflow') {
-			if (dedicated) return { segments: summarySegments(record, messages, config) };
+			if (dedicated) {
+				const planned = summarySegments(record, messages, config, true);
+				const segments = request.proactive ? planned.slice(0, 1) : planned;
+				return { segments: segments.map(({ startId, endId, content }) => ({ startId, endId, content })), titleSegment: wantsModelTitle(record) ? taskSegment(messages, segments) : '' };
+			}
 			const covered = new Set(record.state.blocks.filter(b => b.active).flatMap(b => b.effectiveMessageIds));
 			const segments = []; let chars = 0, group = null;
 			const goal = messages.reduce((n, m) => n + (m.text?.length ?? 0), 0) * 0.6;
@@ -116,14 +122,17 @@ export function createHost(directory) {
 				return result;
 			}
 			if (!tools.length && !dedicated) return untracked({ body: request.body });
-			if (request.singleResponse && record.state.blocks.some(block => block.active)) {
+			if (record.state.blocks.some(block => block.active)) {
 				const previous = record.state.lastPassIds ?? [];
 				const covered = coveredMessageIds(record.state);
-				// A stored response can resume through CPA. Never attach a different history to its folds.
+				// An ID or first-message fingerprint can be reused for a branch. Only append-only history can inherit saved folds.
 				if (!previous.length || previous.some((id, i) => messages[i]?.id !== id) || messages.slice(previous.length).some(m => covered.has(m.id))) {
 					return untracked({ body: request.body, ...(dedicated ? { summaryModel } : {}), untrackedReplay: true });
 				}
 			}
+			const named = cleanTitle(request.body.metadata?.session_title);
+			if (named) { record.title = named; record.titleSource = 'explicit'; }
+			else applyRequestTitle(record, messages);
 			const turn = core.processTurn({ messages, state: record.state, config, tokenCount: tokens, renderTags: dedicated || request.singleResponse ? 'none' : 'text-only' });
 			record.state = turn.state;
 			if (dedicated) record.summaryRanges = (turn.nudge?.compressibleRanges ?? []).slice(0, 128).map(r => [r.startRef, r.endRef]);
@@ -171,6 +180,10 @@ export function createHost(directory) {
 		if (dedicated) {
 			planned = new Map(summarySegments(record, messages, config, true).map(s => [s.startId + ':' + s.endId, s.ids]));
 			if (!ranges.every(r => planned.has(r.startRef + ':' + r.endRef))) return reject('The proposed fold no longer matches the safe segments for this turn.');
+			for (const r of ranges) {
+				const refs = evidenceRefs(messages, planned.get(r.startRef + ':' + r.endRef));
+				if ([...refs].some(id => !r.summary.includes(id))) return reject('The summary omitted a concrete identifier from a constraint or error. No fold was saved.');
+			}
 		}
 		const folded = core.applyCompression({ messages, state: structuredClone(record.state), config, ranges });
 		if (folded.result.errors.length || !folded.result.blocksCreated) return reject(folded.result.errors[0] ?? 'No eligible messages in this range. Use acp_status for current references.');
@@ -184,6 +197,8 @@ export function createHost(directory) {
 		const before = foldSavings(record.state.blocks), after = foldSavings(folded.state.blocks);
 		const delta = before.complete && after.complete ? after.coverage.knownTokens - before.coverage.knownTokens : null;
 		if (dedicated && (delta === null || delta <= 0)) return reject('The proposed summary did not reduce the measured context. No fold was saved.');
+		const proposedTitle = dedicated && wantsModelTitle(record) ? cleanTitle(request.sessionTitle) : '';
+		if (proposedTitle) { record.title = proposedTitle; record.titleSource = 'model'; }
 		markFold(record);
 		record.lastFoldAt = now;
 		// Kernel 0.0.101 clones compression state without the preceding replay identity.

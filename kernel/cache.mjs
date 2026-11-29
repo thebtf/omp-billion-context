@@ -27,7 +27,7 @@ export function markFold(record) {
 }
 
 function display(s) {
-	return { requests: s.requests, reported: s.reported, readTokens: s.reported ? s.reads : null, writeTokens: s.writes ? s.written : null, inputTokens: s.pairs ? s.pairedInput : null, ratio: s.pairedInput ? s.pairedRead / s.pairedInput : null };
+	return { requests: s.requests, reported: s.reported, writeReported: s.writes, readTokens: s.reported ? s.reads : null, writeTokens: s.writes ? s.written : null, inputTokens: s.pairs ? s.pairedInput : null, ratio: s.pairedInput ? s.pairedRead / s.pairedInput : null };
 }
 
 export function cacheView(records) {

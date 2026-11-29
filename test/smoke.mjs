@@ -42,14 +42,16 @@ let dedicatedOverflow = false, declineSummary = false;
 const summaryAlias = 'synthetic-summary-alias', summaryTarget = 'synthetic-fast-target';
 const decision = 'Release on Friday only after both required checks pass.';
 const summaryReceipt = 'SUMMARY_FROM_B: ' + decision + ' The later task is still open.';
+const modelTitle = 'Friday release checks';
 const auxiliary = [];
 const summaryProvider = createServer(async (req, res) => {
 	const chunks = []; for await (const chunk of req) chunks.push(chunk);
 	const body = JSON.parse(Buffer.concat(chunks)); auxiliary.push(body);
+	const titleLine = body.messages?.[0]?.content?.includes('Session title:') ? `Session title: ${modelTitle}\n` : '';
 	res.writeHead(declineSummary ? 429 : 200, { 'content-type': 'application/json' });
 	return res.end(JSON.stringify(declineSummary ? { error: { code: 'rate_limit_error', message: 'Synthetic refusal' } } : {
 		id: 'synthetic-summary', object: 'chat.completion', model: body.model,
-		choices: [{ index: 0, message: { role: 'assistant', content: JSON.stringify(body.messages).includes(decision) ? summaryReceipt : 'The older synthetic work is complete. The latest user request must still be checked separately.' }, finish_reason: 'stop' }],
+		choices: [{ index: 0, message: { role: 'assistant', content: titleLine + (JSON.stringify(body.messages).includes(decision) ? summaryReceipt : 'The older synthetic work is complete. The latest user request must still be checked separately.') }, finish_reason: 'stop' }],
 		usage: { prompt_tokens: 500, completion_tokens: 24, total_tokens: 524 },
 	}));
 });
@@ -936,8 +938,17 @@ try {
 		} else {
 			assert.equal(result.status, 200, text); assert.match(text, /smoke-ok/);
 			assert(JSON.stringify(main.at(-1).messages).includes(summaryReceipt));
+			assert(!JSON.stringify(main.at(-1).messages).includes(modelTitle), 'Session metadata must stay out of the provider prefix');
+			assert.equal(aux.filter(b => b.messages[0].content.includes('Session title:')).length, 1, 'Ask once within a planned summary call');
+			assert(aux.every(b => b.messages[1]?.content.includes(decision)), 'Every auxiliary request must summarize real history');
+			const dashboard = await (await readWebUI('/__bili/overview')).json();
+			assert.equal(dashboard.latestFold?.session.title, modelTitle);
+			const id = dashboard.latestFold.session.id;
+			const hits = await (await readWebUI('/__bili/sessions?q=Friday%20release%20checks')).json();
+			assert(hits.sessions.some(row => row.id === id && row.title === modelTitle));
+			assert.equal((await (await readWebUI(`/__bili/sessions/${id}/detail`)).json()).session.title, modelTitle);
 			assert(JSON.stringify(main.at(-1).messages).includes('RECENT_USER_SENTINEL') && main.at(-1).prompt_cache_key === 'MAIN_CACHE_SENTINEL');
-			if (mode === 'proactive') assert.equal(main.length, 1, 'Main model must not write even the first draft');
+			if (mode === 'proactive') { assert.equal(main.length, 1, 'Main model must not write even the first draft'); assert.equal(aux.length, 1, 'An advisory fold must not fan out to eight auxiliary calls'); }
 		}
 		const observation = (await (await readWebUI('/__bili/overview')).json()).lastSummary;
 		assert.equal(observation?.model, summaryAlias); assert.equal(observation.outcome, declineSummary ? 'failed' : 'saved');
