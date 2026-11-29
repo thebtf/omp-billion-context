@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createCaller, witness } from './replay-fixture.mjs';
+import { createCaller } from './replay-fixture.mjs';
 
 // These cases are about the replay fence alone: which history may inherit a
 // saved fold, and what the record looks like when the caller cannot prove it or
@@ -53,7 +53,7 @@ test('a rewritten prefix cannot inherit a fold and writes nothing', async t => {
 	const dir = await arena(t, 'fence-divergent-');
 	const caller = createCaller(dir);
 	await caller({ op: 'prepare', session, format: 'openai', body: body(history) });
-	const fold = await caller({ op: 'tool', session, format: 'openai', body: body(history), name: 'compress', args: { content: [{ startId: 'm00003', endId: 'm00003', summary }] } });
+	const fold = await caller({ op: 'tool', session, format: 'openai', body: body(history), name: 'compress', args: { content: [{ startId: 'm00004', endId: 'm00004', summary }] } });
 	assert(fold.ok, fold.feedback);
 	const settled = await saved(dir);
 	assert.equal(blocksOf(settled), 1, 'The divergent case needs an active fold to be able to inherit it');
@@ -63,6 +63,11 @@ test('a rewritten prefix cannot inherit a fold and writes nothing', async t => {
 	assert.deepEqual(result.body, body(changed), 'The caller’s current history travels, not the saved projection');
 	assert.equal(await saved(dir), settled, 'A conflicting prepare leaves the record byte for byte');
 	assert.equal((await caller.boundary(session)).revision, stored(settled).replay.revision, 'The accepted boundary is unchanged');
+	// A context-bearing control outside the history is part of what the summary
+	// depended on, so a changed one is refused even with identical messages.
+	const retuned = await caller({ op: 'prepare', session, format: 'openai', body: { ...body(history), temperature: 0.5 } });
+	assert.equal(retuned.untrackedReplay, true, 'A different envelope control is not the recorded request');
+	assert.equal(await saved(dir), settled, 'That refusal also writes nothing');
 	const resumed = (await caller({ op: 'prepare', session, format: 'openai', body: body([...history, { role: 'user', content: 'Back on the recorded branch.' }]) })).body;
 	assert(JSON.stringify(resumed).includes(summary), 'Returning to the verified branch resumes reuse');
 });
