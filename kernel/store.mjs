@@ -121,7 +121,7 @@ function legacyView(source) {
 		projected.savingsCoverage.knownTokens = projected.tokensSaved;
 	}
 	const id = 'legacy-' + createHash('sha256').update(record.id).digest('hex');
-	const session = row({ ...projected, id, hostTitle: meta.hostTitle || record.metadata?.title || meta.title, messages: record.messages, model: meta.model, protocol: meta.protocol ?? record.protocol, updatedAt: record.savedAt ?? source.savedAt });
+	const session = row({ ...projected, id, title: record.title, hostTitle: meta.hostTitle || record.metadata?.title || meta.title, messages: record.messages, model: meta.model, protocol: meta.protocol ?? record.protocol, updatedAt: record.savedAt ?? source.savedAt });
 	return { session: { ...session, legacy: true }, blocks: projected.blockList, events: [] };
 }
 
@@ -177,7 +177,8 @@ export function createStore(root) {
 			if (meta.id !== id) throw new Error('Session identity mismatch');
 			if (rows.has(id)) continue;
 			let { cacheStats, boundary: _boundary, ...summary } = meta;
-			if ((!summary.savingsCoverage && summary.blocks > 0) || (!summary.titleSource && !displayName(summary).title)) {
+			const indexedTitle = displayName(summary);
+			if ((!summary.savingsCoverage && summary.blocks > 0) || (!indexedTitle.title && (!summary.titleSource || (summary.title && indexedTitle.titleKind)))) {
 				const record = await get(id);
 				if (!record || rows.has(id)) continue;
 				summary = row(record);
