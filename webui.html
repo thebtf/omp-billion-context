@@ -2106,6 +2106,9 @@
 					'session.legacy': 'Archived',
 					'session.legacyNote': 'Read from data written before this version. It is not evidence that a new conversation inherited the fold.',
 					'session.untitled': 'Untitled conversation',
+					'session.job': 'Background job',
+					'session.agent': 'Agent message',
+					'session.cron': 'Scheduled task',
 					'detail.back': 'All conversations',
 					'detail.blocks': 'Saved blocks',
 					'detail.events': 'Diagnostics',
@@ -2326,6 +2329,9 @@
 					'session.legacy': 'Архив',
 					'session.legacyNote': 'Прочитано из данных, записанных до этой версии. Это не доказывает, что новый разговор унаследовал сохранённый блок.',
 					'session.untitled': 'Без названия',
+					'session.job': 'Фоновая задача',
+					'session.agent': 'Сообщение агента',
+					'session.cron': 'Задача по расписанию',
 					'detail.back': 'Все разговоры',
 					'detail.blocks': 'Сохранённые блоки',
 					'detail.events': 'Диагностика',
@@ -2546,6 +2552,9 @@
 					'session.legacy': '归档',
 					'session.legacyNote': '来自此版本之前写入的数据。这不能证明新对话继承了该压缩块。',
 					'session.untitled': '未命名对话',
+					'session.job': '后台任务',
+					'session.agent': '代理消息',
+					'session.cron': '定时任务',
 					'detail.back': '全部对话',
 					'detail.blocks': '已保存的块',
 					'detail.events': '诊断',
@@ -3328,7 +3337,12 @@
 				return [...kinds].filter(([, kind]) => kind > 0 || (kind === 0 && summaryRecord.extraOpen)).map(([id]) => id).sort();
 			}
 
-			function shownTitle(row) {return text(row.title).trim() || t('session.untitled') + ' · ' + text(row.id).replace(/^legacy-/, '').slice(0, 8);}
+			function shownTitle(row) {
+				const title = text(row.title).trim();
+				if (title) return title;
+				const kind = ['job', 'agent', 'cron'].includes(row.titleKind) ? row.titleKind : 'untitled';
+				return t('session.' + kind) + ' · ' + text(row.id).replace(/^legacy-/, '').slice(0, 8);
+			}
 
 			function summaryModelLast() {
 				const last = summaryRecord.last;
