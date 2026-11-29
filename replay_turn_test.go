@@ -10,6 +10,55 @@ import (
 	"time"
 )
 
+func TestRawReplayRequiresProviderCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		format protocol
+		tail   string
+	}{{claude, "event: message_stop\r\ndata: {\"type\":\"message_stop\"}\r\n\r\n"}, {responses, "data: {\"type\":\"response.completed\"}\n\n"}, {chat, "data: [DONE]\n\n"}} {
+		for _, complete := range []bool{false, true} {
+			var frames [][]byte
+			frames = append(frames, []byte("data: {\"type\":\"delta\"}\n\n"))
+			if complete {
+				frames = append(frames, []byte(tc.tail[:3]), []byte(tc.tail[3:]))
+			}
+			var sent [][]byte
+			idx := 0
+			p := newPlugin(func(method string, _ any, into any) *rpcError {
+				switch method {
+				case hostModelExecuteStream:
+					*into.(*hostModelResponse) = hostModelResponse{StatusCode: 200, StreamID: "p"}
+				case hostModelStreamRead:
+					*into.(*hostModelStreamChunk) = hostModelStreamChunk{Payload: frames[idx], Done: idx+1 == len(frames)}
+					idx++
+				}
+				return nil
+			})
+			t.Cleanup(p.shutdown)
+			turn := kernelTurn{p: p, req: executorRequest{Model: "m", Format: tc.format, SourceFormat: tc.format, Stream: true}, original: []byte(`{"model":"m","stream":true}`)}
+			_, f := turn.forwardReplay(context.Background(), func(b []byte) error { sent = append(sent, bytes.Clone(b)); return nil })
+			if !reflect.DeepEqual(frames, sent) || (complete && f != nil) || (!complete && (f == nil || f.Code != "incomplete_stream")) {
+				t.Fatalf("%s complete=%v: frames=%q err=%+v", tc.format, complete, sent, f)
+			}
+		}
+	}
+}
+
+func TestCanceledBufferedReplayDiscardsLateAnswer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p := newPlugin(func(method string, _ any, into any) *rpcError {
+		cancel()
+		*into.(*hostModelResponse) = hostModelResponse{StatusCode: 200, Body: []byte("late")}
+		return nil
+	})
+	t.Cleanup(p.shutdown)
+	turn := kernelTurn{p: p, req: executorRequest{Model: "m", Format: chat, SourceFormat: chat}, original: []byte(`{"model":"m"}`)}
+	body, f := turn.forwardReplay(ctx, nil)
+	if body != nil || f == nil || f.Code != "turn_canceled" {
+		t.Fatalf("body=%q err=%+v", body, f)
+	}
+}
+
 func TestLateModelResultCannotCommitToolFold(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

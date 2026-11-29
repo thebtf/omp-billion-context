@@ -59,6 +59,12 @@ func (t *kernelTurn) forwardReplay(ctx context.Context, emit func([]byte) error)
 	if failure := t.p.call(method, t.request(t.original, transport.Stream), &res); failure != nil {
 		return nil, failure
 	}
+	if err := ctx.Err(); err != nil {
+		if res.StreamID != "" {
+			_ = t.p.call(hostModelStreamClose, hostModelStreamRequest{StreamID: res.StreamID}, nil)
+		}
+		return nil, sidecarFailure(err)
+	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		if res.StreamID != "" {
 			_ = t.p.call(hostModelStreamClose, hostModelStreamRequest{StreamID: res.StreamID}, nil)
@@ -71,11 +77,18 @@ func (t *kernelTurn) forwardReplay(ctx context.Context, emit func([]byte) error)
 	if res.StreamID == "" {
 		return nil, kernelError("invalid_stream", "CPA returned no stream", 502)
 	}
+	end := replayStreamEnd{format: t.req.Format}
 	failure := drainHostStream(ctx, t.p.call, res.StreamID, func(payload []byte) (bool, *rpcError) {
+		if !end.observe(payload) {
+			return false, kernelError("invalid_stream", "Model stream frame too large", 502)
+		}
 		if err := emit(payload); err != nil {
 			return false, kernelError("stream_delivery", "CPA could not deliver the model stream", 502)
 		}
 		return false, nil
 	})
+	if failure == nil && !end.complete() {
+		failure = kernelError("incomplete_stream", "The provider stream ended before its terminal event", 502)
+	}
 	return nil, failure
 }
