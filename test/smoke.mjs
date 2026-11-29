@@ -604,7 +604,8 @@ try {
 	assert.equal(streamPayback?.requests, 2, 'Both protocol-complete streamed replies carried the saved summary');
 	console.log('Bundled bili folded history; CPA preserved the account, cache key and prefix; caller state stayed isolated');
 
-	const largeStoredInput = Array.from({ length: 32 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: (`STORED_HISTORY_${i} `).repeat(2400) }));
+	// Keep the offered history oversized while leaving enough assistant output to reclaim.
+	const largeStoredInput = Array.from({ length: 32 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: (`STORED_HISTORY_${i} `).repeat(i % 2 ? 3600 : 1200) }));
 	largeStoredInput.push({ role: 'user', content: 'Return the final answer.' });
 	const storedStart = requests.length;
 	summaryMode = 'json';
@@ -615,7 +616,13 @@ try {
 		const final = seen.at(-1).body;
 		assert.equal(seen.filter(r => r.body.stream).length, 1); assert.deepEqual(final.tools.map(t => t.function?.name ?? t.name), ['lookup']);
 		assert(JSON.stringify(final.messages).includes(preflightSummary)); assert(JSON.stringify(final.messages).includes('STORED_HISTORY_0 '.repeat(10))); assert(!JSON.stringify(final.messages).includes('STORED_HISTORY_1 '.repeat(10))); assert(JSON.stringify(final.messages).includes('Return the final answer.'));
-		console.log('stored Responses: compacted before a single visible provider answer, retaining the caller’s tool');
+		const onlyUser = 'do not rewrite this instruction '.repeat(30000);
+		const start = requests.length;
+		const refused = await call('responses', { model, input: [{ role: 'user', content: onlyUser }], stream: true, tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object', properties: {} } }] }, { 'x-acp-session': 'stored-user-only' });
+		await refused.text(); assert(refused.status >= 400, 'Do not fabricate a successful fold when only user text exceeds the limit');
+		const attempts = requests.slice(start);
+		assert.equal(attempts.length, 1); assert(attempts[0].body.messages.some(m => m.role === 'user' && m.content === onlyUser));
+		console.log('stored Responses: one visible answer for reducible history; an oversized user-only request stays intact');
 	} finally { summaryMode = undefined; }
 
 	for (const kind of ['format', 'length']) {
@@ -897,7 +904,7 @@ try {
 		const before = requests.length;
 		const history = Array.from({ length: 211 }, (_, i) => ({
 			role: i % 2 ? 'assistant' : 'user',
-			content: Array.from({ length: 470 }, (_, j) => summaryMode + 's' + i + 'p' + j).join(' '),
+			content: Array.from({ length: 470 }, (_, j) => `cases${i}p${j}`).join(' '),
 		}));
 		const reply = await call('messages', { model: preflightModel, stream: true, max_tokens: 8192, messages: history }, { 'x-acp-session': 'preflight-' + summaryMode });
 		const text = await reply.text();
@@ -918,7 +925,7 @@ try {
 			assert.match(text, /smoke-ok/);
 			assert.equal(answers.length, 1);
 			const historySent = JSON.stringify(answers[0].messages);
-			assert(historySent.includes(preflightSummary) && historySent.includes(summaryMode + 's210p469'));
+			assert(historySent.includes(preflightSummary) && historySent.includes('cases210p469'));
 			assert(!historySent.includes(hiddenReasoning));
 		} else {
 			assert.equal(reply.status, 422, text);
