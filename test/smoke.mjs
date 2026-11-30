@@ -890,6 +890,35 @@ try {
 	const toolNamesOf = body => (body.tools ?? []).map(tool => tool.name ?? tool.function?.name);
 	const witnessAppend = [...witnessHistory(false), { role: 'assistant', content: [{ type: 'text', text: 'native-ok' }] }, { role: 'user', content: 'Witness append: keep the saved fold.' }];
 
+	const unsafeHistory = [
+		{ role: 'user', content: 'Inspect the synthetic lookup.' },
+		{
+			role: 'assistant', content: [
+				{ type: 'thinking', thinking: 'Synthetic private reasoning.', signature: 'fixture-signature' },
+				{ type: 'text', text: 'Old visible lookup decision. '.repeat(475) },
+				{ type: 'tool_use', id: witnessCallId, name: 'lookup', input: { query: 'x'.repeat(8000) } },
+			]
+		},
+		{ role: 'user', content: [{ type: 'tool_result', tool_use_id: witnessCallId, content: 'Oversized lookup output '.repeat(12000) }] },
+		...Array.from({ length: 30 }, (_, i) => ({ role: 'user', content: `Synthetic follow-up ${i}` })),
+		{ role: 'user', content: 'Keep the latest request intact. ' + 'latest user text '.repeat(36000) },
+	];
+	const unsafeBody = { ...witnessBody(false), messages: unsafeHistory };
+	const nativeBaseline = await call('messages', { ...unsafeBody, context_management: edits }, { 'x-acp-session': 'unsafe-fold-native' });
+	assert.equal(nativeBaseline.status, 200, await nativeBaseline.text());
+	const nativeMessagesBaseline = nativeRequests.at(-1).body.messages;
+	const unsafeAux = auxiliary.length, unsafeMain = nativeRequests.length;
+	for (let retry = 0; retry < 2; retry++) {
+		const reply = await call('messages', unsafeBody, { 'x-acp-session': 'unsafe-fold-retry' });
+		assert.equal(reply.status, 200, await reply.text());
+		assert.equal(auxiliary.length, unsafeAux, 'Known unsafe history must never reach the summary receiver');
+		assert.equal(nativeRequests.length, unsafeMain + retry + 1);
+		assert.deepEqual(nativeRequests.at(-1).body.messages, nativeMessagesBaseline, 'Refusing a fold leaves the same provider history as the native CPA path');
+	}
+	const unsafeOverview = await (await readWebUI('/__bili/overview')).json();
+	assert.equal(unsafeOverview.lastSummary?.outcome, 'skipped', 'The plugin must inspect the oversized turn rather than bypass it');
+	console.log('CPA checked the unsafe history twice: two ordinary replies, zero auxiliary model calls');
+
 	const foldCount = nativeRequests.length, foldAux = auxiliary.length;
 	const witnessFoldReply = await call('messages', witnessBody(false), witnessHeaders);
 	assert.equal(witnessFoldReply.status, 200, await witnessFoldReply.text());
