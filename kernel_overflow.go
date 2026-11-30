@@ -100,7 +100,7 @@ func (t *kernelTurn) summarize(ctx context.Context, model, content string, prefe
 	if !*preferStream {
 		body := t.summaryBody(model, content, false, wantTitle)
 		var reply hostModelResponse
-		call, settleUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", "", t.p.call)
+		call, settleUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", "", nil, t.p.call)
 		f := call(hostModelExecute, t.auxiliary(model, body, false), &reply)
 		settleUsage(f == nil && reply.StatusCode >= 200 && reply.StatusCode < 300)
 		if err := ctx.Err(); err != nil {
@@ -119,7 +119,7 @@ func (t *kernelTurn) summarize(ctx context.Context, model, content string, prefe
 	}
 	body := t.summaryBody(model, content, true, wantTitle)
 	var reply hostModelResponse
-	call, finishStreamUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", "", t.p.call)
+	call, finishStreamUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", "", nil, t.p.call)
 	if f := call(hostModelExecuteStream, t.auxiliary(model, body, true), &reply); f != nil {
 		return "", f
 	}

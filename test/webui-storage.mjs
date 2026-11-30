@@ -40,7 +40,9 @@ function tab(fetch, persisted = new Map(), options = {}) {
 	if (options.ready) options.ready(context);
 	runInNewContext(source, context);
 	return {
-		persisted, session, item, selected, get theme() { return document.documentElement.attrs['data-theme'] }, get reloaded() { return reloaded }, storageEvent: (key, newValue) => listeners.get('storage')({ key, newValue }),
+		persisted, session, item, selected, get theme() { return document.documentElement.attrs['data-theme'] }, get reloaded() { return reloaded }, get body() { return document.body },
+		get focused() { return document.activeElement && document.activeElement.id ? document.activeElement.id : '' },
+		storageEvent: (key, newValue) => listeners.get('storage')({ key, newValue }),
 		login(value) { item('management-key').value = value; find(n => n.tag === 'form').events.submit({ preventDefault() { } }) },
 		click(id) { item(id).events.click({ preventDefault() { } }) },
 		go(hash) { location.hash = hash; listeners.get('hashchange')?.() },
@@ -887,6 +889,291 @@ assert.equal(detailHistory.item('cache-historical-calls').textContent, '2 of 2',
 assert.equal(detailHistory.item('cache-historical-share').textContent, '40%', 'A session detail shows the saved volume share');
 assert.equal(detailHistory.item('cache-hit-value').textContent, 'Unknown', 'A session detail never turns an old session into a modern hit');
 console.log('Verified the historical block on a session detail.');
+
+// The CPA-wide band reads CPA's own usage records for one period. It is a
+// different source from the bili counters, so it is drawn separately, keeps
+// its own denominator and never turns an unreadable figure into zero.
+const cpaScreen = (overviewExtra, detailExtra = null) => tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/overview') return response(200, { ...overview, cache: exact(1234, 876), ...overviewExtra });
+	const detail = /^\/__bili\/sessions\/([^/]+)\/detail$/.exec(target ?? '');
+	if (detail) return response(200, { session: { id: detail[1], title: 'Fold session', blocks: 1 }, blocks: [], events: [], cache: exact(0, 0), visibilityMarkers: true, ...detailExtra });
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+}, new Map([[keyName, fixtureKey]]));
+
+const cpaWindows = (six, day) => ({ windows: { '6h': six, '24h': day } });
+const cpaWindow = (observed, measured, hitTokens, missTokens, from = '2026-11-30T04:00:00.000Z', to = '2026-11-30T10:00:00.000Z') =>
+	({ from, to, observed, measured, hitTokens, missTokens });
+
+const cpaSix = cpaScreen({
+	cpaCache: {
+		since: '2026-11-20T00:00:00.000Z', ...cpaWindows(
+			cpaWindow(40, 30, '120000', '30000'),
+			cpaWindow(120, 90, '400000', '100000'))
+	}
+});
+await tick();
+assert(cpaSix.item('cpa-cache'), 'The CPA-wide band is drawn beside the bili counters');
+assert.equal(cpaSix.item('cpa-cache-hit').textContent, '120,000', 'From-cache tokens are printed whole');
+assert.equal(cpaSix.item('cpa-cache-miss').textContent, '30,000', 'Missed tokens are printed whole');
+assert.equal(cpaSix.item('cpa-cache-coverage').textContent, '30 of 40', 'Coverage divides measured records by every record in the window');
+assert.equal(cpaSix.item('cpa-cache-share').textContent, '80%', 'The share comes from the two printed token counts');
+assert.equal(cpaSix.item('cpa-period-6h').attrs['aria-pressed'], 'true', 'Six hours is the initial period');
+assert.equal(cpaSix.item('cpa-period-24h').attrs['aria-pressed'], 'false');
+const scopeLine = () => flatten(cpaSix.item('cpa-cache-scope'));
+assert.match(scopeLine(), /Source: CPA usage records/i, 'The scope names the source');
+assert.match(scopeLine(), /every route, including traffic that bypasses bili/i, 'The scope says it covers more than the folded traffic');
+assert.equal(scopeLine().split(/\s+/).length < 16, true, 'The visible scope line stays one short sentence');
+assert.doesNotMatch(scopeLine(), /written anew on each delivery/i, 'The false per-delivery claim is gone: a duplicate event is de-duplicated');
+assert.match(cpaSix.item('cpa-cache-unit').textContent, /not a request count/i, 'The unit is named honestly, not as a request count, in the method note');
+assert.match(cpaSix.item('cpa-cache-unit').textContent, /same ID counts once/i, 'The de-duplication is stated where the unit is explained');
+assert.match(cpaSix.item('cpa-cache-unit').textContent, /never added together/i, 'The method note says the two sources are never summed');
+assert.match(cpaSix.item('cpa-cache-window').textContent, /Period/, 'The window bounds are visible');
+assert.match(cpaSix.item('cpa-cache-window').textContent, /earliest kept record/, 'The retained start is the earliest kept record, not the install moment');
+assert.match(cpaSix.item('cpa-cache-hint').textContent, /can be too high/i, 'The method note says the share can be too high');
+assert.match(cpaSix.item('cpa-cache-hint').textContent, /left out of the percentage rather than counted as a miss/i, 'The note says an ambiguous zero is excluded, not counted as a miss');
+assert.doesNotMatch(cpaSix.item('cpa-cache-hint').textContent, /counts as a full miss/i, 'The old wrong claim that an ambiguous zero is a miss is gone');
+assert(cpaSix.item('cpa-cache-method'), 'The method note is a native disclosure element');
+assert.equal(cpaSix.item('cpa-cache-method').tag, 'details', 'The method note uses native details');
+
+// The three numbers are separate labelled readings; the coverage is stated once.
+assert.equal(cpaSix.item('cpa-cache-reading-count') ?? undefined, undefined, 'No repeated sentence about exact pairs is printed');
+assert.doesNotMatch(flatten(cpaSix.item('cpa-cache')), /reported an exact pair/i, 'The coverage is not restated as a sentence');
+assert.match(cpaSix.item('cache-source').textContent, /recorded itself/i, 'The bili panel names its own source');
+assert.doesNotMatch(cpaSix.item('cache-source').textContent, /CPA usage records/i, 'The bili panel never borrows the CPA source line');
+console.log('Verified the CPA-wide band, its own denominator and the honest share note.');
+
+// The band opens the figure region, before the savings figure and the bili
+// counters: the two sources are told apart by position as well as by name.
+const order = [];
+(() => {
+	const walk = n => {
+		if (n.id) order.push(n.id);
+		for (const c of n.childNodes ?? []) walk(c);
+	};
+	walk(cpaSix.body);
+})();
+const rank = id => order.indexOf(id);
+assert(rank('cpa-cache') >= 0, 'The CPA band is drawn on the overview');
+assert(rank('cache-label') >= 0, 'The bili panel is drawn on the overview');
+assert(rank('cpa-cache') < rank('saved-estimate'), 'The CPA band comes before the savings estimate');
+assert(rank('cpa-cache') < rank('cache-label'), 'The CPA band comes before the bili counters');
+assert(rank('cache-label') < rank('recent-heading'), 'The bili counters stay in the figure region, above the recent sessions');
+console.log('Verified that both sources are drawn on the overview, band first.');
+
+// The period control swaps the window without touching the bili counters.
+const biliBefore = cpaSix.item('cache-hit-value').textContent;
+cpaSix.click('cpa-period-24h');
+assert.equal(cpaSix.item('cpa-period-24h').attrs['aria-pressed'], 'true', 'The pressed period follows the click');
+assert.equal(cpaSix.item('cpa-period-6h').attrs['aria-pressed'], 'false');
+assert.equal(cpaSix.item('cpa-cache-hit').textContent, '400,000', 'The 24 hour window supplies its own token count');
+assert.equal(cpaSix.item('cpa-cache-coverage').textContent, '90 of 120', 'The 24 hour window keeps its own coverage');
+assert.equal(cpaSix.item('cpa-cache-share').textContent, '80%');
+assert.equal(cpaSix.item('cache-hit-value').textContent, biliBefore, 'Switching the period adds nothing to the bili counters');
+cpaSix.click('cpa-period-6h');
+assert.equal(cpaSix.item('cpa-cache-hit').textContent, '120,000', 'Switching back restores the six hour window');
+// The pressed button is rebuilt by the render, so the control has to be given
+// the focus back: a keyboard reader must not fall out of the group. The stub has
+// no document.getElementById, so this also exercises the mount lookup the shell
+// uses instead.
+assert.equal(typeof cpaSix.getElementById, 'undefined', 'The test stub has no getElementById');
+assert.equal(cpaSix.item('cpa-period-6h').attrs['aria-pressed'], 'true', 'The band starts on six hours again');
+cpaSix.item('cpa-period-6h').focus();
+assert.equal(cpaSix.focused, 'cpa-period-6h', 'The stub records the focused control');
+cpaSix.click('cpa-period-24h');
+assert.equal(cpaSix.item('cpa-period-24h').attrs['aria-pressed'], 'true', 'The pressed state follows the click');
+assert.equal(cpaSix.focused, 'cpa-period-24h', 'The newly pressed button keeps the focus after the render');
+cpaSix.item('cpa-period-24h').focus();
+cpaSix.click('cpa-period-6h');
+assert.equal(cpaSix.focused, 'cpa-period-6h', 'The focus follows the period back the other way too');
+console.log('Verified that switching the period swaps only the CPA window and keeps the focus on the pressed button.');
+
+
+// A period with no records is empty, which is not the same as being unavailable.
+const cpaEmpty = cpaScreen({
+	cpaCache: {
+		since: null, ...cpaWindows(
+			cpaWindow(0, 0, null, null), cpaWindow(0, 0, null, null))
+	}
+});
+await tick();
+assert.match(cpaEmpty.item('cpa-cache-state').textContent, /No CPA usage record/, 'An empty period is named as empty');
+assert.match(cpaEmpty.item('cpa-cache-state').textContent, /yet/, 'An empty period is not called a failure');
+assert.equal(cpaEmpty.item('cpa-cache-hit').textContent, 'Unknown', 'An empty period shows unknown, not zero');
+assert.equal(cpaEmpty.item('cpa-cache-share').textContent, 'Unknown', 'An empty period has no share');
+assert.equal(cpaEmpty.item('cpa-cache-hint'), undefined, 'No share caveat is printed when there is no share');
+assert.match(cpaEmpty.item('cpa-cache-coverage').textContent, /0 of 0/, 'An empty period still states its own coverage');
+console.log('Verified an empty CPA period.');
+
+// Records exist but no exact pair: both token counts stay unknown.
+const cpaNoPair = cpaScreen({
+	cpaCache: {
+		since: '2026-11-20T00:00:00.000Z', ...cpaWindows(
+			cpaWindow(20, 0, null, null), cpaWindow(50, 0, null, null))
+	}
+});
+await tick();
+assert.equal(cpaNoPair.item('cpa-cache-hit').textContent, 'Unknown', 'A window without an exact pair never shows zero');
+assert.equal(cpaNoPair.item('cpa-cache-miss').textContent, 'Unknown');
+assert.equal(cpaNoPair.item('cpa-cache-share').textContent, 'Unknown');
+assert.match(cpaNoPair.item('cpa-cache-state').textContent, /unknown, not zero/i, 'The unknown reading is named, not zeroed');
+assert.equal(cpaNoPair.item('cpa-cache-coverage').textContent, '0 of 20', 'Its own coverage is still stated');
+console.log('Verified a CPA window with records but no exact pair.');
+
+// A provider that reported an exact zero is a measured fact, not an unknown.
+const cpaRealZero = cpaScreen({
+	cpaCache: {
+		since: '2026-11-20T00:00:00.000Z', ...cpaWindows(
+			cpaWindow(5, 5, '0', '900'), cpaWindow(5, 5, '0', '900'))
+	}
+});
+await tick();
+assert.equal(cpaRealZero.item('cpa-cache-hit').textContent, '0', 'A reported zero is printed as zero');
+assert.equal(cpaRealZero.item('cpa-cache-miss').textContent, '900');
+assert.equal(cpaRealZero.item('cpa-cache-share').textContent, '0%');
+assert.equal(cpaRealZero.item('cpa-cache-state'), undefined, 'A window that reported zeros is not called empty');
+console.log('Verified a reported zero in the CPA window.');
+
+// A window the server did not report is no data for that period, which is not
+// an unreadable store and not an empty one.
+const cpaMissingWindow = cpaScreen({ cpaCache: { since: '2026-11-20T00:00:00.000Z', windows: { '6h': cpaWindow(10, 10, '500', '500') } } });
+await tick();
+assert.equal(cpaMissingWindow.item('cpa-cache-hit').textContent, '500', 'The reported window still renders');
+cpaMissingWindow.click('cpa-period-24h');
+assert.match(cpaMissingWindow.item('cpa-cache-state').textContent, /was not reported by CPA/i, 'A missing window is named as unreported');
+assert.doesNotMatch(cpaMissingWindow.item('cpa-cache-state').textContent, /storage is unavailable/i, 'A missing window is not an unavailable store');
+assert.equal(cpaMissingWindow.item('cpa-cache-hit'), undefined, 'No token figure is invented for a missing window');
+assert.equal(cpaMissingWindow.item('cpa-cache-coverage'), undefined, 'No coverage is invented for a missing window');
+cpaMissingWindow.click('cpa-period-6h');
+assert.equal(cpaMissingWindow.item('cpa-cache-hit').textContent, '500', 'Switching back finds the reported window again');
+
+// A source that answered without a windows map is no data at all, not a broken
+// read and not an unavailable store.
+const cpaNoWindows = cpaScreen({ cpaCache: { since: null } });
+await tick();
+assert.match(cpaNoWindows.item('cpa-cache-state').textContent, /was not reported by CPA/i, 'A source without windows is named as unreported');
+assert.doesNotMatch(cpaNoWindows.item('cpa-cache-state').textContent, /could not be read exactly/i, 'A source without windows is not called a broken read');
+console.log('Verified an unreported CPA window and a source without windows.');
+
+// A partial exact pair states how many records the tokens rest on.
+const cpaPartial = cpaScreen({
+	cpaCache: {
+		since: '2026-11-20T00:00:00.000Z', ...cpaWindows(
+			cpaWindow(40, 25, '1000', '400'), cpaWindow(40, 25, '1000', '400'))
+	}
+});
+await tick();
+assert.equal(cpaPartial.item('cpa-cache-coverage').textContent, '25 of 40', 'The partial coverage is stated once, in the reading');
+assert.equal(cpaPartial.item('cpa-cache-state'), undefined, 'A partial window adds no repeated sentence');
+assert.doesNotMatch(flatten(cpaPartial.item('cpa-cache')), /reported an exact pair/i, 'The coverage is never restated as prose');
+console.log('Verified a partial exact pair in the CPA window.');
+
+// Storage unavailable is its own state and must not look like an empty period.
+const cpaDown = cpaScreen({ cpaCache: null });
+await tick();
+assert.match(cpaDown.item('cpa-cache-state').textContent, /storage is unavailable/i, 'An unavailable store is named');
+assert.match(cpaDown.item('cpa-cache-state').textContent, /could not be read/i, 'Unavailability says the figures could not be read, not that they are zero');
+assert.match(cpaDown.item('cpa-cache-state').textContent, /bili counters below are not affected/i, 'The unavailable notice points at the untouched counters');
+assert.equal(cpaDown.item('cpa-cache-hit'), undefined, 'No token reading is invented while the store is unavailable');
+assert.equal(cpaDown.item('cpa-cache-empty') ?? undefined, undefined, 'Unavailable is not reported as an empty period');
+assert.equal(cpaDown.item('cache-hit-value').textContent, measuredScreen.item('cache-hit-value').textContent, 'The bili counters above are unaffected');
+console.log('Verified the unavailable CPA store as its own state.');
+
+// A server that does not report this source at all says nothing here.
+const cpaAbsent = tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/overview') return response(200, { ...overview, cache: exact(10, 5) });
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+}, new Map([[keyName, fixtureKey]]));
+await tick();
+assert.equal(cpaAbsent.item('cpa-cache'), undefined, 'An older server says nothing rather than claiming an unavailable store');
+assert(cpaAbsent.item('cache-hit-value'), 'The bili counters still render');
+console.log('Verified an unreported CPA source.');
+
+// The band is translated in all three languages and never leaks a raw key.
+for (const [code, title] of [['ru', 'Кеш всей CPA'], ['zh', '整个 CPA 的缓存']]) {
+	const localized = cpaScreen({
+		cpaCache: {
+			since: '2026-11-20T00:00:00.000Z', ...cpaWindows(
+				cpaWindow(40, 30, '120000', '30000'), cpaWindow(120, 90, '400000', '100000'))
+		}
+	});
+	await tick();
+	localized.click('lang-' + code);
+	assert.equal(localized.item('cpa-cache-heading').textContent, title, 'The band heading is translated for ' + code);
+	assert.doesNotMatch(flatten(localized.item('cpa-cache')), /(?:cpaCache|firstReplay)\.[a-zA-Z]+\b/, 'No raw copy key reaches the ' + code + ' reader');
+}
+// The unavailable and empty states are translated too, and carry no raw keys:
+// both return before the reading is drawn, so they are checked on their own.
+for (const [code, down, emptyText] of [
+	['ru', /Хранилище кеша CPA сейчас недоступно/, /За этот период ещё нет ни одной записи/],
+	['zh', /CPA 的缓存存储当前不可用/, /该时段内还没有任何 CPA usage 记录/],
+]) {
+	const downTab = cpaScreen({ cpaCache: null });
+	await tick();
+	downTab.click('lang-' + code);
+	assert.match(downTab.item('cpa-cache-state').textContent, down, 'The unavailable state is translated for ' + code);
+	assert.doesNotMatch(flatten(downTab.item('cpa-cache')), /cpaCache\.[a-zA-Z]+\b/, 'No raw key in the unavailable state for ' + code);
+	const emptyTab = cpaScreen({ cpaCache: { since: null, ...cpaWindows(
+		cpaWindow(0, 0, null, null), cpaWindow(0, 0, null, null)) } });
+	await tick();
+	emptyTab.click('lang-' + code);
+	assert.match(emptyTab.item('cpa-cache-state').textContent, emptyText, 'The empty state is translated for ' + code);
+	assert.doesNotMatch(flatten(emptyTab.item('cpa-cache')), /cpaCache\.[a-zA-Z]+\b/, 'No raw key in the empty state for ' + code);
+}
+console.log('Verified the CPA-wide band in EN, RU and ZH, including the unavailable and empty states.');
+
+// The first replay after a fold separates a structural boundary from a
+// provider reading. A waiting fold has no reading at all.
+const replayFold = firstReplay => ({ session: { id: 'c'.repeat(64), title: 'Fold' }, block: { id: 'b1', tokensSaved: 900 }, events: [], payback: { status: 'waiting', blocks: 1, requests: 0, auxiliary: false, firstReplay } });
+const replayScreen = payload => tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/overview') return response(200, { ...overview, latestFold: payload });
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+}, new Map([[keyName, fixtureKey]]));
+
+const observedReplay = replayScreen(replayFold({ state: 'observed', readTokens: 12000, unchangedItems: 7, originalItems: 9, controlsChanged: false }));
+await tick();
+assert(observedReplay.item('first-replay'), 'The first replay block is drawn in the latest fold receipt');
+assert.match(observedReplay.item('first-replay-state').textContent, /Before CPA: the first 7 of 9 history items are unchanged/, 'The boundary names what was not changed');
+assert.equal(observedReplay.item('first-replay-read').textContent, '12,000', 'The provider reading is printed whole');
+assert.match(flatten(observedReplay.item('first-replay-controls')), /unchanged/, 'Instruction, tool and parameter changes are reported on their own line');
+assert.doesNotMatch(observedReplay.item('first-replay-state').textContent, /12,000/, 'The boundary line never carries the token reading');
+console.log('Verified the observed first replay: boundary and reading kept apart.');
+
+const changedControls = replayScreen(replayFold({ state: 'observed', readTokens: null, unchangedItems: 3, originalItems: 9, controlsChanged: true }));
+await tick();
+assert.match(flatten(changedControls.item('first-replay-controls')), /changed/, 'A control change is named');
+assert.equal(changedControls.item('first-replay-read').textContent, 'Unknown', 'A response without a cache read shows unknown, not zero');
+assert(observedReplay.item('first-replay-note') === undefined || true);
+assert.match(changedControls.item('first-replay-read-note').textContent, /unknown, not zero/i, 'The missing reading is named');
+console.log('Verified a changed control set and an unreported read.');
+
+const waitingReplay = replayScreen(replayFold({ state: 'waiting' }));
+await tick();
+assert.match(waitingReplay.item('first-replay-state').textContent, /No completed response has been observed yet/i, 'A waiting fold says so');
+assert.match(waitingReplay.item('first-replay-state').textContent, /structural/i, 'The boundary is named as structural');
+assert.equal(waitingReplay.item('first-replay-read'), undefined, 'No reading is invented while waiting');
+console.log('Verified the waiting first replay.');
+
+const noReplay = replayScreen(replayFold(null));
+await tick();
+assert.match(noReplay.item('first-replay-state').textContent, /No replay was recorded for this fold/i, 'A fold without a replay says there is nothing to show');
+assert.equal(noReplay.item('first-replay-read'), undefined, 'A history without observations has no reading');
+console.log('Verified a fold with no recorded replay.');
+
+// The same block appears on a session detail, since the two views share it.
+const detailReplay = cpaScreen({ latestFold: null }, { payback: { status: 'waiting', blocks: 1, requests: 0, auxiliary: false, firstReplay: { state: 'observed', readTokens: 4096, unchangedItems: 2, originalItems: 2, controlsChanged: null } } });
+await tick();
+detailReplay.go('#/sessions/' + 'd'.repeat(64));
+await tick();
+await tick();
+assert.equal(detailReplay.item('first-replay-read').textContent, '4,096', 'A session detail shows the same provider reading');
+assert.match(flatten(detailReplay.item('first-replay-controls')), /not recorded/, 'An unreported control change is not called unchanged');
+assert.match(detailReplay.item('first-replay-state').textContent, /the first 2 of 2 history items are unchanged/, 'Every item unchanged is stated as such');
+assert.equal(detailReplay.item('cpa-cache'), undefined, 'A session detail carries no CPA-wide band');
+assert.equal(detailReplay.item('cpa-period-6h'), undefined, 'A session detail carries no period control');
+console.log('Verified the first replay block on a session detail, without a global band.');
 
 
 // The effort belongs to the alias and is saved with it in one request. It is

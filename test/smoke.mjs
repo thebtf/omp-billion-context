@@ -419,6 +419,25 @@ try {
 	assert.equal(unauthorized.status, 401);
 	await unauthorized.text();
 	assert.equal(requests.length, 0, 'Rejected traffic must not reach the provider');
+	const installationCache = async () => (await (await readWebUI('/__bili/overview')).json()).cpaCache?.windows;
+	const emptyWindow = (await installationCache())['6h'];
+	assert.equal(emptyWindow.observed, 0);
+	assert.equal(emptyWindow.hitTokens, null);
+	cacheProbe = { prompt_tokens_details: { cached_tokens: 80 } };
+	try {
+		const bypass = await call('chat/completions', { model, n: 2, messages });
+		assert.equal(bypass.status, 200, await bypass.text());
+	} finally { cacheProbe = undefined; }
+	assert.equal(requests.length, 1);
+	assert.equal(requests[0].body.tools?.length ?? 0, 0);
+	await eventually(async () => (await installationCache())['6h'].observed === 1, 'CPA usage for the bypassed request did not reach the dashboard');
+	const windows = await installationCache();
+	for (const period of ['6h', '24h']) {
+		const w = windows[period];
+		assert.deepEqual([w.observed, w.measured, w.hitTokens, w.missTokens], [1, 1, '80', '20']);
+	}
+	assert.equal((await (await readWebUI('/__bili/overview')).json()).cache.exact.observedCalls, 0);
+	console.log('CPA bypass: one provider call, 80 cache reads and 20 misses; bili session counters unchanged');
 
 	// A client that sends no usable session header is still compressed: the
 	// plugin identifies the conversation by its opening turn and keeps it scoped
@@ -678,6 +697,12 @@ try {
 		const detail = await (await readWebUI(`/__bili/sessions/${latestFold.session.id}/detail`)).json();
 		assert.deepEqual(detail.payback, latestFold.payback);
 		assert.equal(detail.payback.requests, 1, 'Only the final provider request carried the committed fold');
+		const first = detail.payback.firstReplay;
+		assert.equal(first?.state, 'observed');
+		assert.equal(first.readTokens, 2, 'Use the final response, not the private tool call that read 80 tokens');
+		assert.equal(first.originalItems, history.length);
+		assert(Number.isInteger(first.unchangedItems) && first.unchangedItems < first.originalItems);
+		assert.equal(first.controlsChanged, true, 'ACP tools were added to the CPA request');
 		assert.equal(detail.payback.status, 'measuring');
 		assert(Number.isSafeInteger(detail.payback.rereadTokens));
 		console.log('CPA fold payback: identical receipt in Overview and Session; one observed replay, no extra model call');
@@ -1008,6 +1033,8 @@ try {
 	assert.equal(seedHistory.status, 200, await seedHistory.text());
 	const historyID = (await savedSessions()).find(row => row.title === historyProbe.messages[0].content)?.id;
 	assert(historyID);
+	const beforeRestart = (await installationCache())['24h'];
+	assert(BigInt(beforeRestart.hitTokens) >= 80n);
 	const savingsBeforeImport = (await (await readWebUI('/__bili/overview')).json()).tokensSaved;
 	assert(Number.isFinite(savingsBeforeImport));
 	assert.equal((await saveSummary(summaryAlias, 'medium')).status, 200);
@@ -1066,6 +1093,8 @@ try {
 	const restartedListing = await ready(`${cpaUrl}/v0/management/plugins`, restarted, managementHeaders);
 	assert.equal(restartedListing.plugins.find(plugin => plugin.id === 'omp-billion-context')?.registered, true);
 	assert.deepEqual(await engineDirs(), [], 'Restart must not start an engine before its first supported request');
+	const afterRestart = (await installationCache())['24h'];
+	assert(BigInt(afterRestart.hitTokens) >= BigInt(beforeRestart.hitTokens), 'A CPA restart must retain installation usage');
 	const restoredSettings = await (await readWebUI('/__bili/settings')).json();
 	assert.equal(restoredSettings.summaryModel, summaryAlias); assert.equal(restoredSettings.summaryEffort, 'medium');
 	const historyCache = async () => (await (await readWebUI(`/__bili/sessions/${historyID}/detail`)).json()).cache;

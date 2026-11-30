@@ -264,7 +264,11 @@ func (p *plugin) dashboardOperation(op string, fields map[string]any, target *ur
 	if target != nil {
 		switch target.Path {
 		case biliWebUIRoot + "overview":
-			body = p.withBypassSummary(body)
+			window, err := p.cpaCache.view(ctx)
+			if err != nil {
+				window = nil
+			}
+			body = p.withOverviewMetrics(body, window)
 		case biliWebUIRoot + "sessions":
 			body = withReadableTitles(body)
 		}
@@ -391,9 +395,9 @@ func writeDisplayString(row map[string]json.RawMessage, field, value string) boo
 	return true
 }
 
-// withBypassSummary attaches the plugin's own counters to bili's overview JSON.
+// withOverviewMetrics keeps installation-wide observations separate from session counters.
 // An unrecognized or oversized payload is returned untouched rather than lost.
-func (p *plugin) withBypassSummary(body []byte) []byte {
+func (p *plugin) withOverviewMetrics(body []byte, window any) []byte {
 	var payload map[string]json.RawMessage
 	if json.Unmarshal(body, &payload) != nil || payload == nil {
 		return body
@@ -404,6 +408,10 @@ func (p *plugin) withBypassSummary(body []byte) []byte {
 		return body
 	}
 	payload["cpaCompression"] = summary
+	payload["cpaCache"], err = json.Marshal(window)
+	if err != nil {
+		return body
+	}
 	if recent, ok := payload["recent"]; ok {
 		var rows []map[string]json.RawMessage
 		if json.Unmarshal(recent, &rows) == nil {

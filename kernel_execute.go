@@ -278,13 +278,14 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			fields["singleResponse"] = true
 		}
 		var prepared struct {
-			Body            json.RawMessage
-			FoldRecommended bool
-			UntrackedReplay bool
-			Projection      string
-			HandoffTurn     string
-			SummaryModel    string
-			SummaryEffort   string
+			Body              json.RawMessage
+			FoldRecommended   bool
+			UntrackedReplay   bool
+			Projection        string
+			FirstReplayTicket string
+			HandoffTurn       string
+			SummaryModel      string
+			SummaryEffort     string
 		}
 		if err := t.p.kernelCall(ctx, "prepare", fields, &prepared); err != nil {
 			if loop == 0 && errors.Is(err, errKernelRequestTooLarge) {
@@ -346,7 +347,14 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		if err := ctx.Err(); err != nil {
 			return nil, sidecarFailure(err)
 		}
-		call, settleUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, phase, prepared.Projection, t.p.call)
+		var receipt *firstReplayReceipt
+		if prepared.FirstReplayTicket != "" {
+			receipt = &firstReplayReceipt{Ticket: prepared.FirstReplayTicket}
+			if prepared.Projection != "" {
+				receipt.Boundary = firstReplayBoundary(t.req.Format, t.original, bound)
+			}
+		}
+		call, settleUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, phase, prepared.Projection, receipt, t.p.call)
 		req := t.request(bound, stream)
 		var res hostModelResponse
 		var round kernelRound

@@ -13,7 +13,7 @@ func TestWithBypassSummaryKeepsBiliPayloadIntact(t *testing.T) {
 	p.skips.record(missingSessionID, chat, time.Unix(0, 0))
 	p.skips.record(otherEndpoint, chat, time.Unix(0, 0))
 
-	out := p.withBypassSummary([]byte(`{"version":"0.1.216","overview":{"requests":4},"notices":[]}`))
+	out := p.withOverviewMetrics([]byte(`{"version":"0.1.216","overview":{"requests":4},"notices":[]}`), nil)
 	var decoded struct {
 		Version        string          `json:"version"`
 		Overview       map[string]any  `json:"overview"`
@@ -45,7 +45,7 @@ func TestWithBypassSummaryLeavesUnknownPayloadsAlone(t *testing.T) {
 	p := newPlugin(nil)
 	defer p.shutdown()
 	for _, body := range []string{`[]`, `not json`, `null`} {
-		if got := string(p.withBypassSummary([]byte(body))); got != body {
+		if got := string(p.withOverviewMetrics([]byte(body), nil)); got != body {
 			t.Fatalf("payload rewritten: %q", got)
 		}
 	}

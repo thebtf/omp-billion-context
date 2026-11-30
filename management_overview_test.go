@@ -15,7 +15,7 @@ func TestWithBypassSummaryCleansOverviewRecentRows(t *testing.T) {
 		{"id":"b2","live":true,"title":"<job> Background subagent. It...","firstBlockHint":"Real work title"},
 		{"id":"c3","live":false,"title":"plain title"}
 	],"notices":[]}`
-	out := p.withBypassSummary([]byte(body))
+	out := p.withOverviewMetrics([]byte(body), nil)
 
 	var decoded struct {
 		Requests int              `json:"requests"`
@@ -54,7 +54,7 @@ func TestWithBypassSummaryToleratesMissingRecent(t *testing.T) {
 	p := newPlugin(nil)
 	defer p.shutdown()
 	for _, body := range []string{`{"sessions":0}`, `{"recent":"nope"}`, `{"recent":null}`, `{}`} {
-		if out := p.withBypassSummary([]byte(body)); json.Valid(out) == false {
+		if out := p.withOverviewMetrics([]byte(body), nil); json.Valid(out) == false {
 			t.Fatalf("payload is not valid JSON: %s", out)
 		}
 	}
