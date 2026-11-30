@@ -891,16 +891,77 @@
 			border-block: 1px solid var(--rule);
 		}
 
-		.cache-head {
-			display: flex;
-			align-items: baseline;
-			flex-wrap: wrap;
-			gap: .65rem 1rem;
+		.provider-cache h2 {
+			font-size: 1rem;
+			margin: 0;
 		}
 
-		.cache-head h2 {
-			font-size: 1.05rem;
+		.cache-basis {
+			color: var(--ink-2);
+			font-size: .8125rem;
+			margin: .35rem 0 .65rem;
+		}
+
+		.cache-basis strong {
+			color: var(--ink);
+			font-variant-numeric: tabular-nums;
+		}
+
+		.token-share {
 			margin: 0;
+			font-size: .875rem;
+		}
+
+		.token-share strong {
+			color: var(--accent);
+			font-size: 1.35rem;
+			font-variant-numeric: tabular-nums;
+			white-space: nowrap;
+		}
+
+		.token-meter {
+			display: block;
+			width: 100%;
+			height: .38rem;
+			margin-block: .5rem;
+			appearance: none;
+			border: 0;
+			border-radius: 0;
+			background: var(--rule);
+		}
+
+		.token-meter::-webkit-meter-bar {
+			height: 100%;
+			background: var(--rule);
+			border: 0;
+			border-radius: 0;
+		}
+
+		.token-meter::-webkit-meter-optimum-value {
+			background: var(--accent);
+			border-radius: 0;
+		}
+
+		.token-meter::-moz-meter-bar {
+			background: var(--accent);
+		}
+
+		.bili-history {
+			margin-block: .3rem 1rem;
+			border-block: 1px solid var(--rule);
+		}
+
+		.bili-history>summary {
+			cursor: pointer;
+			padding: .7rem 0;
+			font-size: .875rem;
+			font-weight: 600;
+		}
+
+		.bili-history>.provider-cache {
+			border: 0;
+			padding: .3rem 0 1rem;
+			max-width: 68rem;
 		}
 
 		.cache-scope {
@@ -982,21 +1043,6 @@
 			flex-wrap: wrap;
 			gap: .6rem 2rem;
 			margin: .65rem 0;
-		}
-
-		.cache-rate {
-			display: inline-flex;
-			align-items: baseline;
-			gap: .4rem;
-			font-size: .875rem;
-			color: var(--ink-2);
-		}
-
-		.cache-rate strong {
-			color: var(--accent);
-			font-size: 1.25rem;
-			font-variant-numeric: tabular-nums;
-			white-space: nowrap;
 		}
 
 		.cache-lanes {
@@ -1137,10 +1183,8 @@
 		   source. The bili counters sit under it with their own source named. The
 		   two never share a denominator, so they never share a figure. */
 		.cpa-cache {
-			grid-column: 1 / -1;
+			min-width: 0;
 			margin: 0;
-			padding: 0 0 .85rem;
-			border-bottom: 1px solid var(--rule-strong);
 		}
 
 		.cpa-cache-head {
@@ -1155,34 +1199,6 @@
 			font-size: .9875rem;
 			font-weight: 650;
 			letter-spacing: -.01em;
-		}
-
-		/* The share stays on the title's baseline instead of floating to the far
-		   edge, where it read as a separate column. */
-		.cpa-cache-rate {
-			display: inline-flex;
-			align-items: baseline;
-			gap: .3rem;
-			min-width: 0;
-			margin: 0;
-			color: var(--ink-2);
-			font-size: .8125rem;
-			line-height: 1.2;
-			white-space: nowrap;
-		}
-
-		.cpa-cache-share-of {
-			overflow: hidden;
-			text-overflow: ellipsis;
-		}
-
-		.cpa-cache-rate strong {
-			color: var(--accent);
-			font-size: 1.05rem;
-			font-weight: 650;
-			line-height: 1.2;
-			font-variant-numeric: tabular-nums;
-			white-space: nowrap;
 		}
 
 		/* A pressed-segment period control, matching the language switch. It keeps
@@ -1458,6 +1474,11 @@
 			border-top: 2px solid var(--accent);
 		}
 
+		.journal-savings>h2 {
+			margin: 0 0 .65rem;
+			font-size: 1rem;
+		}
+
 		.savings-line {
 			display: flex;
 			align-items: baseline;
@@ -1667,9 +1688,6 @@
 			font-size: .95rem;
 		}
 
-		.cache-head h2 {
-			font-size: 1rem;
-		}
 
 		.cache-readings {
 			gap: .35rem 1.4rem;
@@ -2137,6 +2155,7 @@
 				margin-top: .5rem;
 			}
 
+			.journal-metrics .cpa-cache,
 			.journal-metrics .provider-cache {
 				padding-block-start: .75rem;
 				border-top: 1px solid var(--rule);
@@ -2259,6 +2278,7 @@
 					'theme.light': 'Light',
 					'theme.dark': 'Dark',
 					'overview.title': 'Context savings',
+					'overview.savingsHeading': 'Savings from folds',
 					'overview.unit': 'tokens saved (estimated)',
 					'overview.blockUnit': 'Active blocks',
 					'overview.sessionUnit': 'Sessions',
@@ -2317,27 +2337,33 @@
 					'summaryModel.outcome.saved': 'summary saved',
 					'summaryModel.outcome.failed': 'summary failed',
 					'summaryModel.outcome.skipped': 'summary skipped',
-					'cache.title': 'Provider cache',
+					'cache.history': 'History of calls through bili · all time',
+					'cache.breakdown': 'Older records and missing data',
+					'cache.noPercent': 'Cache share',
+					'cache.countsKnown': 'For the remaining calls, we do not know both counts: tokens from cache and tokens not from cache.',
+					'cpaCache.countsKnown': 'The other records do not tell us both counts: tokens from cache and tokens not from cache.',
+					'cpaCache.shortWindow': 'No saved records before {since} in this period.',
+					'cache.title': 'Cache for calls through bili',
 					'cache.hit': 'Tokens from cache',
 					'cache.miss': 'Tokens not from cache',
 					'cache.hitShort': 'From cache',
 					'cache.missShort': 'Not from cache',
-					'cache.coverage': 'Measured calls',
+					'cache.coverage': 'Calls used in the calculation',
 					'cache.coverageValue': '{measured} of {observed}',
 					'cache.unknown': 'Calls without an exact split',
 					'cache.unknownValue': '{unknown} of {observed}',
 					'cache.unknownInputValue': 'Input unknown: {calls} of {observed}',
 					'cache.unknownInputPlain': 'Input unknown: {calls}',
-					'cache.scope': 'Recorded model calls that bili observed. A cancelled turn or a failed write may leave no record, and requests that bypass bili are not in these sums. Sums saved by the earlier method are shown separately and stay out of these counters.',
+					'cache.scope': 'Only calls that went through bili. Older records use a different method and are listed separately.',
 					'cache.unreadable': 'Incomplete totals: unreadable cache records ({n}) are excluded.',
 					'cache.none': 'No call reported an exact cache pair yet, so hits and misses are unknown, not zero.',
-					'cache.partialTitle': 'Known part of incomplete receipts',
+					'cache.partialTitle': 'Only the cache reads are known',
 					'cache.partialRead': 'Reported as read from cache in calls without the full input',
 					'cache.partialCalls': 'Such calls: {calls}',
 					'cache.partialNote': 'Reported separately. These receipts never state the full input, so their misses are unknown and they stay out of the two totals.',
-					'cache.unclassified': 'Reported input volume',
+					'cache.unclassified': 'Only the input total is known',
 					'cache.unclassifiedNote': 'Input volume that was reported without telling which half came from cache. It is not counted as either a hit or a miss.',
-					'cache.share': 'Input from cache',
+					'cache.share': 'of input tokens in those calls came from cache',
 					'cache.shareNote': 'Share of input tokens read from cache, counting only calls with an exact split.',
 					'cache.write': 'Tokens written to cache',
 					'cache.writeCoverage': 'Calls reporting writes: {n} of {observed}',
@@ -2365,23 +2391,23 @@
 					'cache.unattributedValue': '{calls} of {observed}',
 					'cache.unattributedNote': 'The record does not tell the earlier method from the current one, so the call counts toward neither subset.',
 					'cache.modernMissing': 'No call has reported an exact pair yet, so the counters above are unknown rather than zero. The earlier sums below are kept apart from them.',
-					'cache.source': 'Source: model calls this plugin recorded itself.',
+					'cache.source': 'Source: calls bili recorded itself, across all periods.',
 					'cpaCache.title': 'Cache across this CPA',
 					'cpaCache.period': 'Period',
 					'cpaCache.period6': '6 h',
 					'cpaCache.period24': '24 h',
-					'cpaCache.fromCache': 'From cache',
-					'cpaCache.missed': 'Missed the cache',
-					'cpaCache.share': 'of measured input',
-					'cpaCache.shareNote': 'Share of the measured records only, not of all CPA traffic. When CPA cannot tell a zero read from a missing one, that record is left out of the percentage rather than counted as a miss, so the share can be too high.',
-					'cpaCache.coverage': 'Measured records',
+					'cpaCache.fromCache': 'Tokens from cache',
+					'cpaCache.missed': 'Tokens not from cache',
+					'cpaCache.share': 'of input tokens in those records came from cache',
+					'cpaCache.shareNote': 'Only records where both token counts are known enter the percentage. When CPA cannot distinguish zero reads from an absent count, that record is left out of the percentage rather than counted as a miss, so the share can be too high.',
+					'cpaCache.coverage': 'CPA records used in the calculation',
 					'cpaCache.coverageValue': '{measured} of {observed}',
 					'cpaCache.scope': 'Source: CPA usage records on every route, including traffic that bypasses bili.',
 					'cpaCache.window': 'Period {from} – {to}',
-					'cpaCache.since': 'earliest kept record {since}',
+					'cpaCache.since': 'Earliest saved record: {since}',
 					'cpaCache.unavailable': 'CPA cache storage is unavailable right now, so these figures could not be read. The bili counters below are not affected.',
-					'cpaCache.empty': 'No CPA usage record was written in this period yet.',
-					'cpaCache.unknownReading': 'Records exist, but none reported an exact cache pair. Both token counts are unknown, not zero.',
+					'cpaCache.empty': 'No records in this period yet.',
+					'cpaCache.unknownReading': 'CPA has records, but none say how many tokens came from cache and how many did not.',
 					'cpaCache.unreadable': 'The usage records in this period could not be read exactly.',
 					'cpaCache.noWindow': 'This period was not reported by CPA, so there is nothing to show for it.',
 					'cpaCache.partialReading': 'The token counts come from the {measured} exact records only, out of {observed} recorded in this period.',
@@ -2532,6 +2558,7 @@
 					'theme.light': 'Светлое',
 					'theme.dark': 'Тёмное',
 					'overview.title': 'Экономия контекста',
+					'overview.savingsHeading': 'Экономия от свёрток',
 					'overview.unit': 'токенов сохранено по оценке',
 					'overview.blockUnit': 'Активные блоки',
 					'overview.sessionUnit': 'Сессии',
@@ -2590,27 +2617,33 @@
 					'summaryModel.outcome.saved': 'сводка сохранена',
 					'summaryModel.outcome.failed': 'сводка не удалась',
 					'summaryModel.outcome.skipped': 'сводка пропущена',
-					'cache.title': 'Кеш провайдера',
+					'cache.history': 'История запросов через bili · за всё время',
+					'cache.breakdown': 'Старые записи и неполные данные',
+					'cache.noPercent': 'Доля токенов из кеша',
+					'cache.countsKnown': 'По остальным вызовам нельзя сказать, сколько токенов пришло из кеша и сколько не из кеша.',
+					'cpaCache.countsKnown': 'По остальным записям нельзя сказать, сколько токенов пришло из кеша и сколько не из кеша.',
+					'cpaCache.shortWindow': 'За выбранный период записи есть только с {since}.',
+					'cache.title': 'Кеш запросов через bili',
 					'cache.hit': 'Токены из кеша',
 					'cache.miss': 'Токены мимо кеша',
 					'cache.hitShort': 'Из кеша',
 					'cache.missShort': 'Мимо кеша',
-					'cache.coverage': 'Измеренных вызовов',
+					'cache.coverage': 'Вызовы, где известны и попадания, и промахи',
 					'cache.coverageValue': '{measured} из {observed}',
 					'cache.unknown': 'Вызовы без точной разбивки',
 					'cache.unknownValue': '{unknown} из {observed}',
 					'cache.unknownInputValue': 'Вход неизвестен: {calls} из {observed}',
 					'cache.unknownInputPlain': 'Вход неизвестен: {calls}',
-					'cache.scope': 'Только вызовы, записанные bili. Запросы в обход плагина сюда не входят. Суммы прежней методики показаны отдельно и в эти счётчики не попадают.',
+					'cache.scope': 'Здесь только вызовы через bili. Старые записи посчитаны иначе и показаны отдельно.',
 					'cache.unreadable': 'Итог неполный: не удалось прочитать записей кеша: {n}.',
 					'cache.none': 'Пока ни один вызов не сообщил точную пару, поэтому попадания и промахи неизвестны, а не равны нулю.',
-					'cache.partialTitle': 'Известная часть неполных отчётов',
+					'cache.partialTitle': 'Известно только чтение из кеша',
 					'cache.partialRead': 'Сообщено как чтение из кеша в вызовах без полного входа',
 					'cache.partialCalls': 'Таких вызовов: {calls}',
 					'cache.partialNote': 'Показано отдельно. Эти отчёты не сообщают полный вход, поэтому их промахи неизвестны, и в два итога они не входят.',
-					'cache.unclassified': 'Сообщённый объём входа',
+					'cache.unclassified': 'Известно только общее число токенов',
 					'cache.unclassifiedNote': 'Объём входа, для которого не сказано, какая часть пришла из кеша. Он не считается ни попаданием, ни промахом.',
-					'cache.share': 'Вход из кеша',
+					'cache.share': 'входных токенов в этих вызовах пришло из кеша',
 					'cache.shareNote': 'Доля входных токенов, прочитанных из кеша. Только по вызовам с точной разбивкой.',
 					'cache.write': 'Токены записи в кеш',
 					'cache.writeCoverage': 'Вызовы с данными о записи: {n} из {observed}',
@@ -2638,23 +2671,23 @@
 					'cache.unattributedValue': '{calls} из {observed}',
 					'cache.unattributedNote': 'Запись не позволяет отнести вызов к старой или новой методике. В обе доли он не входит.',
 					'cache.modernMissing': 'Точных замеров пока нет. Ниже показаны сохранённые суммы по прежней методике.',
-					'cache.source': 'Источник: вызовы, записанные самим плагином.',
+					'cache.source': 'Источник: вызовы, записанные самим bili за всё время.',
 					'cpaCache.title': 'Кеш всей CPA',
 					'cpaCache.period': 'Период',
 					'cpaCache.period6': '6 ч',
 					'cpaCache.period24': '24 ч',
-					'cpaCache.fromCache': 'Из кеша',
-					'cpaCache.missed': 'Мимо кеша',
-					'cpaCache.share': 'измеренного входа',
-					'cpaCache.shareNote': 'Доля только измеренных записей, а не всего трафика CPA. Если CPA не отличает нулевое чтение от отсутствующего, запись не входит в процент, а не считается промахом. Из-за этого доля может быть завышена.',
-					'cpaCache.coverage': 'Измерено записей',
+					'cpaCache.fromCache': 'Токены из кеша',
+					'cpaCache.missed': 'Токены не из кеша',
+					'cpaCache.share': 'входных токенов в этих записях пришло из кеша',
+					'cpaCache.shareNote': 'В процент входят только записи, для которых известны оба числа. CPA иногда передаёт ноль вместо отсутствующего значения. Такая запись не считается промахом и в долю не входит, поэтому доля может быть завышена.',
+					'cpaCache.coverage': 'Записи CPA, где известны и попадания, и промахи',
 					'cpaCache.coverageValue': '{measured} из {observed}',
 					'cpaCache.scope': 'Источник: записи CPA по всем маршрутам, включая обход bili.',
 					'cpaCache.window': 'Период {from} – {to}',
-					'cpaCache.since': 'самая ранняя сохранённая запись {since}',
+					'cpaCache.since': 'Самая ранняя запись: {since}',
 					'cpaCache.unavailable': 'Хранилище кеша CPA сейчас недоступно, поэтому значения прочитать не удалось. Счётчики bili ниже это не затрагивает.',
-					'cpaCache.empty': 'За этот период ещё нет ни одной записи usage в CPA.',
-					'cpaCache.unknownReading': 'Записи есть, но ни одна не содержит точных значений кеша. Оба счётчика токенов неизвестны, а не ноль.',
+					'cpaCache.empty': 'За этот период записей ещё нет.',
+					'cpaCache.unknownReading': 'Записи есть, но ни для одной не известны оба числа: сколько токенов взято из кеша и сколько не из кеша.',
 					'cpaCache.unreadable': 'Записи за этот период не удалось прочитать точно.',
 					'cpaCache.noWindow': 'CPA не сообщил этот период, поэтому показать для него нечего.',
 					'cpaCache.partialReading': 'Счётчики токенов взяты только из {measured} записей с точными значениями из {observed} за период.',
@@ -2805,6 +2838,7 @@
 					'theme.light': '浅色',
 					'theme.dark': '深色',
 					'overview.title': '上下文节省量',
+					'overview.savingsHeading': '压缩节省量',
 					'overview.unit': '个 token（估算）',
 					'overview.blockUnit': '活跃压缩块',
 					'overview.sessionUnit': '会话',
@@ -2863,27 +2897,33 @@
 					'summaryModel.outcome.saved': '摘要已保存',
 					'summaryModel.outcome.failed': '摘要失败',
 					'summaryModel.outcome.skipped': '摘要已跳过',
-					'cache.title': '提供商缓存',
+					'cache.history': '经过 bili 的调用历史 · 全部时间',
+					'cache.breakdown': '旧记录与不完整数据',
+					'cache.noPercent': '缓存占比',
+					'cache.countsKnown': '其他调用没有同时给出来自缓存和未从缓存读取的 token 数量。',
+					'cpaCache.countsKnown': '其他记录没有同时给出来自缓存和未从缓存读取的 token 数量。',
+					'cpaCache.shortWindow': '所选时段仅有 {since} 起的记录。',
+					'cache.title': '经过 bili 的调用缓存',
 					'cache.hit': '来自缓存的 token',
 					'cache.miss': '未命中缓存的 token',
 					'cache.hitShort': '来自缓存',
 					'cache.missShort': '未命中缓存',
-					'cache.coverage': '已测量调用',
+					'cache.coverage': '计入计算的调用',
 					'cache.coverageValue': '{measured} / {observed}',
 					'cache.unknown': '无精确拆分的调用',
 					'cache.unknownValue': '{unknown} / {observed}',
 					'cache.unknownInputValue': '输入未知：{calls} / {observed}',
 					'cache.unknownInputPlain': '输入未知：{calls}',
-					'cache.scope': 'bili 记录到的模型调用。被取消的一轮请求或写入失败可能没有留下记录，绕过 bili 的请求不计入这些总数。旧方法保存的合计数单独显示，不计入这些计数。',
+					'cache.scope': '仅统计经过 bili 的调用。旧记录的算法不同，已单独列出。',
 					'cache.unreadable': '统计不完整：已排除 {n} 份无法读取的缓存记录。',
 					'cache.none': '尚未有调用给出精确的成对数据，因此命中与未命中是未知，而不是零。',
-					'cache.partialTitle': '不完整回执中已知的部分',
+					'cache.partialTitle': '仅已知缓存读取量',
 					'cache.partialRead': '未给出完整输入量的调用中，回执声称的缓存读取量',
 					'cache.partialCalls': '此类调用：{calls}',
 					'cache.partialNote': '单独显示。这些回执从未给出完整输入量，因此其未命中量未知，也不计入上面两个合计。',
-					'cache.unclassified': '已报告的输入量',
+					'cache.unclassified': '仅已知输入总量',
 					'cache.unclassifiedNote': '给出了输入总量但未说明其中多少来自缓存。它既不计为命中，也不计为未命中。',
-					'cache.share': '输入缓存命中率',
+					'cache.share': '是这些调用中来自缓存的输入 token 占比',
 					'cache.shareNote': '仅统计有精确拆分的调用中从缓存读取的输入 token 占比。',
 					'cache.write': '写入缓存的 token',
 					'cache.writeCoverage': '报告缓存写入量的调用：{n} / {observed}',
@@ -2911,23 +2951,23 @@
 					'cache.unattributedValue': '{calls} / {observed}',
 					'cache.unattributedNote': '该记录无法区分旧方法还是当前方法，因此这个调用不计入两者中的任何一方。',
 					'cache.modernMissing': '尚未有调用给出精确的成对数据，因此上方计数是未知而不是零。下方的旧合计与它们分开保存。',
-					'cache.source': '来源：本插件自己记录的模型调用。',
+					'cache.source': '来源：bili 在所有时段自行记录的调用。',
 					'cpaCache.title': '整个 CPA 的缓存',
 					'cpaCache.period': '时间范围',
 					'cpaCache.period6': '6 小时',
 					'cpaCache.period24': '24 小时',
-					'cpaCache.fromCache': '来自缓存',
-					'cpaCache.missed': '未命中缓存',
-					'cpaCache.share': '已测量的输入',
-					'cpaCache.shareNote': '只占已测量记录的比例，不是 CPA 的全部流量。CPA 无法区分零读取和缺失读取时，该记录不计入百分比，也不当作未命中，因此比例可能偏高。',
-					'cpaCache.coverage': '已测量记录',
+					'cpaCache.fromCache': '来自缓存的 token',
+					'cpaCache.missed': '未从缓存读取的 token',
+					'cpaCache.share': '是这些记录中来自缓存的输入 token 占比',
+					'cpaCache.shareNote': '只有两项 token 数量都已知的记录才计入百分比。CPA 有时无法区分零读取和未报告，这类记录不会算作未命中，而是排除在百分比之外，因此比例可能偏高。',
+					'cpaCache.coverage': '计入计算的 CPA 记录',
 					'cpaCache.coverageValue': '{measured} / {observed}',
 					'cpaCache.scope': '来源：CPA 所有路由的 usage 记录，包括绕过 bili 的流量。',
 					'cpaCache.window': '区间 {from} – {to}',
-					'cpaCache.since': '最早保存的记录 {since}',
+					'cpaCache.since': '最早保存的记录：{since}',
 					'cpaCache.unavailable': 'CPA 的缓存存储当前不可用，因此读不到这些数值。下面的 bili 计数不受影响。',
-					'cpaCache.empty': '该时段内还没有任何 CPA usage 记录。',
-					'cpaCache.unknownReading': '有记录，但没有任何一条包含精确的缓存数值。两个 token 计数都是未知，而不是零。',
+					'cpaCache.empty': '该时段暂无记录。',
+					'cpaCache.unknownReading': '已有记录，但没有一条能同时给出从缓存读取和未从缓存读取的 token 数量。',
 					'cpaCache.unreadable': '该时段的记录无法被精确读取。',
 					'cpaCache.noWindow': 'CPA 没有报告该区间，因此没有可显示的内容。',
 					'cpaCache.partialReading': 'token 计数只来自该时段 {observed} 条记录中具有精确数值的 {measured} 条。',
@@ -3577,6 +3617,16 @@
 				return new Intl.NumberFormat(locale(), {style: 'percent', maximumFractionDigits: 1}).format(Number(permille) / 1000);
 			}
 
+			function tokenSplit(hit, miss, id, caption) {
+				const total = hit === null || miss === null ? null : hit + miss;
+				const share = cacheShare(hit, total);
+				if (share === null) return h('p', {class: 'token-share'}, t('cache.noPercent') + ': ',
+					h('span', {id, text: t('cache.unknownValueText')}));
+				return h('div', {class: 'token-split'},
+					h('p', {class: 'token-share'}, h('strong', {id, text: share}), ' ', caption),
+					h('meter', {class: 'token-meter', 'aria-hidden': 'true', min: 0, max: 1000, value: Number(hit * 1000n / total)}));
+			}
+
 			function providerCacheView(data) {
 				const unknownText = t('cache.unknownValueText');
 				const shown = value => value === null || value === undefined ? unknownText : String(value);
@@ -3594,13 +3644,6 @@
 				const pairs = h('dl', {class: 'cache-pairs'},
 					metric(t('cache.hit'), shown(c.hit), 'cache-hit-value'),
 					metric(t('cache.miss'), shown(c.miss), 'cache-miss-value'));
-
-				const shareValue = cacheShare(c.hitRaw, c.hitRaw === null || c.missRaw === null ? null : c.hitRaw + c.missRaw);
-				const share = h('span', {class: 'cache-rate', title: t('cache.shareNote')},
-					h('span', {text: t('cache.share')}),
-					shareValue === null
-						? h('span', {id: 'cache-share', text: unknownText})
-						: h('strong', {id: 'cache-share', text: shareValue}));
 
 				const writeCoverage = c.writeReported === null ? null
 					: fill(t('cache.writeCoverage'), {n: formatNumber(c.writeReported), observed: formatNumber(c.observed)});
@@ -3652,28 +3695,27 @@
 					: null;
 
 				const body = [
-					h('div', {class: 'cache-head'}, h('h2', {id: 'cache-label', text: t('cache.title')}), share),
-					h('p', {class: 'cache-source', id: 'cache-source', text: t('cache.source')}),
-					pairs,
-					h('p', {class: 'cache-scope', id: 'cache-scope', text: t('cache.scope')}),
+					h('h2', {id: 'cache-label', text: t('cache.title')}),
+					h('p', {class: 'cache-basis'}, t('cache.coverage') + ': ', h('strong', {id: 'cache-coverage', text: coverageOf(c)})),
+					tokenSplit(c.hitRaw, c.missRaw, 'cache-share', t('cache.share')), pairs,
+					c.measured !== null && c.modern !== null && c.measured > 0n && c.measured < c.modern ? h('p', {class: 'cache-scope', text: t('cache.countsKnown')}) : null,
 					data?.cache?.unavailableRecords > 0 ? h('p', {class: 'cache-none', role: 'note', text: fill(t('cache.unreadable'), {n: formatNumber(data.cache.unavailableRecords)})}) : null,
 					c.measured !== null && c.measured > 0n ? null : h('p', {class: 'cache-none', id: 'cache-none', role: 'note', text: t(historical ? 'cache.modernMissing' : 'cache.none')}),
-					h('dl', {class: 'cache-readings'},
-						h('div', {}, h('dt', {text: t('cache.observed')}), h('dd', {id: 'cache-observed', text: formatNumber(c.observed)})),
-						h('div', {}, h('dt', {text: t('cache.coverage')}), h('dd', {id: 'cache-coverage', text: coverageOf(c)})),
-						h('div', {}, h('dt', {text: t('cache.unknown')}),
-							h('dd', {id: 'cache-unknown-calls', text: shareOf(c)}),
-							c.unknownInput === null ? null
-								: h('dd', {}, h('small', {
+					h('details', {class: 'cache-comparison', id: 'cache-breakdown'},
+						h('summary', {text: t('cache.breakdown')}),
+						h('p', {class: 'cache-source', id: 'cache-source', text: t('cache.source')}),
+						h('p', {class: 'cache-scope', id: 'cache-scope', text: t('cache.scope')}),
+						h('dl', {class: 'cache-readings'},
+							metric(t('cache.observed'), formatNumber(c.observed), 'cache-observed'),
+							h('div', {}, h('dt', {text: t('cache.unknown')}),
+								h('dd', {id: 'cache-unknown-calls', text: shareOf(c)}),
+								c.unknownInput === null ? null : h('dd', {}, h('small', {
 									class: 'muted', id: 'cache-unknown-input',
 									text: c.modern === null ? fill(t('cache.unknownInputPlain'), {calls: formatNumber(c.unknownInput)})
 										: fill(t('cache.unknownInputValue'), {calls: formatNumber(c.unknownInput), observed: formatNumber(c.modern)})
 								}))),
-						writeMetric),
-					historicalBlock,
-					unattributedBlock,
-					unclassifiedBlock,
-					partialBlock,
+							writeMetric),
+						partialBlock, unclassifiedBlock, historicalBlock, unattributedBlock),
 				];
 
 				const lane = (label, part, ids) => h('div', {class: 'cache-lane'},
@@ -3708,7 +3750,7 @@
 						h('p', {class: 'muted', text: t('cache.foldSplitNote')}))
 					: null;
 
-				if (splitBlock || foldBlock) body.push(h('details', {class: 'cache-comparison'},
+				if (splitBlock || foldBlock) body.push(h('details', {class: 'cache-comparison', id: 'cache-comparisons'},
 					h('summary', {text: t('cache.details')}),
 					splitBlock,
 					foldBlock));
@@ -3757,10 +3799,8 @@
 					text: t(id === '6h' ? 'cpaCache.period6' : 'cpaCache.period24'),
 					onclick: () => setCpaPeriod(id),
 				}));
-				// One row: title, the share beside it, the period at the right edge.
-				const head = share => h('div', {class: 'cpa-cache-head'},
+				const head = () => h('div', {class: 'cpa-cache-head'},
 					h('h2', {id: 'cpa-cache-heading', text: t('cpaCache.title')}),
-					share === undefined ? null : share,
 					h('div', {class: 'cpa-cache-period', role: 'group', 'aria-label': t('cpaCache.period')}, periods));
 				const method = share => h('details', {class: 'cpa-cache-method', id: 'cpa-cache-method'},
 					h('summary', {id: 'cpa-cache-method-label', text: t('cpaCache.method')}),
@@ -3793,14 +3833,6 @@
 				const shownTokens = value => value === null ? unknownText : formatNumber(value);
 				const pair = reading.hit !== null && reading.miss !== null;
 				const share = pair ? cacheShare(reading.hit, reading.hit + reading.miss) : null;
-				// The share reads as one labelled figure: a value, then what it is a
-				// share of, on the same baseline.
-				const rate = h('p', {class: 'cpa-cache-rate'},
-					share === null
-						? h('span', {id: 'cpa-cache-share', class: 'cpa-cache-unknown', text: unknownText})
-						: h('strong', {id: 'cpa-cache-share', text: share}),
-					h('span', {class: 'cpa-cache-share-of', text: t('cpaCache.share')}));
-
 				const tokens = (label, value, id, tone) => h('div', {},
 					h('dt', {text: label}),
 					h('dd', {id, class: tone, text: shownTokens(value)}));
@@ -3809,10 +3841,13 @@
 					? unknownText
 					: fill(t('cpaCache.coverageValue'), {measured: formatNumber(reading.measured), observed: formatNumber(reading.observed)});
 
-				const body = [head(rate), h('dl', {class: 'cpa-cache-readings'},
+				const body = [head(),
+				h('p', {class: 'cache-basis'}, t('cpaCache.coverage') + ': ', h('strong', {id: 'cpa-cache-coverage', text: coverage})),
+				tokenSplit(reading.hit, reading.miss, 'cpa-cache-share', t('cpaCache.share')),
+				h('dl', {class: 'cpa-cache-readings'},
 					tokens(t('cpaCache.fromCache'), reading.hit, 'cpa-cache-hit', unknownTone(reading.hit)),
-					tokens(t('cpaCache.missed'), reading.miss, 'cpa-cache-miss', unknownTone(reading.miss)),
-					h('div', {}, h('dt', {text: t('cpaCache.coverage')}), h('dd', {id: 'cpa-cache-coverage', text: coverage})))];
+					tokens(t('cpaCache.missed'), reading.miss, 'cpa-cache-miss', unknownTone(reading.miss))),
+				share !== null && reading.measured !== null && reading.observed !== null && reading.measured < reading.observed ? h('p', {class: 'cache-scope', text: t('cpaCache.countsKnown')}) : null];
 				// An empty window is one with no records at all. A window that
 				// reported zeros has records, and its zeros are facts. A partial window
 				// needs no sentence: the coverage reading above already states it.
@@ -3828,7 +3863,10 @@
 				if (reading.from || reading.to) bounds.push(fill(t('cpaCache.window'), {
 					from: formatDate(reading.from) || unknownText, to: formatDate(reading.to) || unknownText,
 				}));
-				if (text(source.since)) bounds.push(fill(t('cpaCache.since'), {since: formatDate(source.since) || text(source.since)}));
+				if (text(source.since)) {
+					const partialPeriod = reading.observed > 0 && Date.parse(source.since) > Date.parse(reading.from) && Date.parse(source.since) < Date.parse(reading.to);
+					bounds.push(t(partialPeriod ? 'cpaCache.shortWindow' : 'cpaCache.since', {since: formatDate(source.since) || text(source.since)}));
+				}
 				if (bounds.length) body.push(h('p', {class: 'cpa-cache-bounds', id: 'cpa-cache-bounds'},
 					h('span', {id: 'cpa-cache-window', text: bounds.join(' · ')})));
 				body.push(method(share));
@@ -3837,8 +3875,13 @@
 
 			function setCpaPeriod(id) {
 				if ((id !== '6h' && id !== '24h') || id === cpaPeriod) return;
+				const expanded = ['bili-cache-history', 'cache-breakdown', 'cache-comparisons', 'cpa-cache-method'].filter(key => byID(document.body, key)?.open);
 				cpaPeriod = id;
 				render();
+				for (const openId of expanded) {
+					const details = byID(document.body, openId);
+					if (details) details.open = true;
+				}
 				// The control is rebuilt by the render, so the pressed button takes the
 				// focus back and a keyboard reader does not fall out of the group.
 				if (!focusByID('cpa-period-' + id)) focusView();
@@ -4383,11 +4426,14 @@
 				const saved = partial ? coverage.knownTokens : total;
 				return h('div', {class: 'journal'},
 					h('h1', {class: 'journal-title', id: 'view-heading', tabindex: '-1', text: t('overview.title')}),
-					h('div', {class: 'journal-metrics'}, cpaCacheView(data), h('section', {class: 'journal-savings', 'aria-label': t('overview.saved')},
+					h('div', {class: 'journal-metrics'}, h('section', {class: 'journal-savings', 'aria-labelledby': 'savings-heading'},
+						h('h2', {id: 'savings-heading', text: t('overview.savingsHeading')}),
 						h('div', {class: 'savings-line'}, h('strong', {id: 'saved-estimate', 'aria-describedby': partial ? 'savings-coverage' : null, class: saved === null ? 'saved-value unavailable' : 'saved-value', title: saved === null ? null : formatSavings(saved), 'aria-label': saved === null ? null : formatSavings(saved), text: compactSavings(saved)}), saved !== null ? h('span', {class: 'savings-unit', text: t(partial ? 'overview.partialUnit' : 'overview.unit')}) : null),
 						h('p', {class: 'savings-counts'}, t('overview.blockUnit') + ': ' + formatMetric(data.blocks), h('span', {'aria-hidden': 'true', text: '·'}), t('overview.sessionUnit') + ': ' + formatMetric(data.sessions)),
 						partial ? h('p', {id: 'savings-coverage', class: 'savings-coverage', text: t('overview.partial', {known: formatNumber(coverage.estimatedBlocks), total: formatNumber(coverage.totalBlocks)})}) : null,
-						summaryModelView()), providerCacheView(data)),
+						summaryModelView()), data.cpaCache === undefined ? providerCacheView(data) : cpaCacheView(data)),
+					data.cpaCache === undefined ? null : h('details', {class: 'bili-history', id: 'bili-cache-history'},
+						h('summary', {text: t('cache.history')}), providerCacheView(data)),
 					h('div', {class: 'journal-body'}, h('section', {class: 'journal-list', 'aria-labelledby': 'recent-heading'},
 						h('h2', {id: 'recent-heading', text: t('overview.recent')}),
 						recent.length ? recentTable(recent) : h('p', {class: 'empty', text: t('overview.empty')}),
