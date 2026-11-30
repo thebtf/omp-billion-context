@@ -657,7 +657,7 @@ const exact = (hitTokens, missTokens, extra) => ({
 	requests: 10,
 	writeTokens: null,
 	writeReported: 0,
-	exact: { measuredCalls: 9, unknownCalls: 1, hitTokens, missTokens, unclassifiedInputTokens: null, unknownInputCalls: 0, ...extra },
+	exact: { observedCalls: 10, measuredCalls: 9, unknownCalls: 1, hitTokens, missTokens, unclassifiedInputTokens: null, unknownInputCalls: 0, ...extra },
 });
 
 const measuredScreen = cacheScreen(exact(1234, 876));
@@ -677,7 +677,7 @@ const hugeScreen = cacheScreen({
 	requests: 3,
 	writeTokens: null,
 	writeReported: 0,
-	exact: { measuredCalls: 3, unknownCalls: 0, hitTokens: hugeHit, missTokens: 4, unclassifiedInputTokens: null, unknownInputCalls: 0 },
+	exact: { observedCalls: 3, measuredCalls: 3, unknownCalls: 0, hitTokens: hugeHit, missTokens: 4, unclassifiedInputTokens: null, unknownInputCalls: 0 },
 });
 await tick();
 assert.equal(hugeScreen.item('cache-hit-value').textContent, new Intl.NumberFormat('en').format(BigInt(hugeHit)), 'A count past 2^53 is shown exactly');
@@ -686,7 +686,7 @@ assert.equal(hugeScreen.item('cache-share').textContent, '99.9%', 'A pair with r
 console.log('Verified a cache total above the JS safe integer range.');
 
 // No exact pair: both counters are unknown, never a invented zero.
-const emptyScreen = cacheScreen({ requests: 7, writeTokens: null, writeReported: 0, exact: { measuredCalls: 0, unknownCalls: 7, hitTokens: null, missTokens: null, unclassifiedInputTokens: 250, unknownInputCalls: 5 } });
+const emptyScreen = cacheScreen({ requests: 7, writeTokens: null, writeReported: 0, exact: { observedCalls: 7, measuredCalls: 0, unknownCalls: 7, hitTokens: null, missTokens: null, unclassifiedInputTokens: 250, unknownInputCalls: 5 } });
 await tick();
 assert.equal(emptyScreen.item('cache-hit-value').textContent, 'Unknown');
 assert.equal(emptyScreen.item('cache-miss-value').textContent, 'Unknown');
@@ -698,7 +698,7 @@ assert.equal(emptyScreen.item('cache-unclassified-value').textContent, '250', 'K
 assert.match(emptyScreen.item('cache-scope').textContent, /Recorded model calls that bili observed/i, 'The scope names recorded calls bili observed, not all CPA traffic');
 assert.match(emptyScreen.item('cache-scope').textContent, /cancelled turn or a failed write may leave no record/i, 'An unrecorded call is named instead of being claimed');
 assert.match(emptyScreen.item('cache-scope').textContent, /bypass bili are not in these sums/i, 'The scope never claims all traffic');
-assert.match(emptyScreen.item('cache-scope').textContent, /older measurement/i, 'Legacy measurements keep their place in the coverage');
+assert.match(emptyScreen.item('cache-scope').textContent, /earlier method are shown separately/i, 'The scope separates the earlier method from these counters instead of including it in coverage');
 assert.equal(emptyScreen.item('cache-unknown-input').textContent, 'Input unknown: 5 of 7', 'The calls with no known input are named separately');
 assert.equal(emptyScreen.item('cache-share').textContent, 'Unknown', 'The headline cannot infer a rate from unclassified input');
 console.log('Verified the unknown state, its coverage, unclassified input and the named scope.');
@@ -726,8 +726,8 @@ assert.match(flatten(partialScreen.item('cache-partial')), /never state the full
 console.log('Verified the separately reported half of an incomplete receipt.');
 
 // Writes stay conditional and the split is shown only when reported.
-const measuredBucket = { requests: 10, writeTokens: 100, writeReported: 8, exact: { measuredCalls: 8, unknownCalls: 2, hitTokens: 500, missTokens: 500, unclassifiedInputTokens: null, unknownInputCalls: 0 } };
-const withSplit = cacheScreen({ ...measuredBucket, chat: { requests: 6, writeReported: 0, exact: { measuredCalls: 5, unknownCalls: 1, hitTokens: 300, missTokens: 200 } }, auxiliary: { requests: 4, writeReported: 0, exact: { measuredCalls: 3, unknownCalls: 1, hitTokens: 200, missTokens: 100 } } });
+const measuredBucket = { requests: 10, writeTokens: 100, writeReported: 8, exact: { observedCalls: 10, measuredCalls: 8, unknownCalls: 2, hitTokens: 500, missTokens: 500, unclassifiedInputTokens: null, unknownInputCalls: 0 } };
+const withSplit = cacheScreen({ ...measuredBucket, chat: { requests: 6, writeReported: 0, exact: { observedCalls: 6, measuredCalls: 5, unknownCalls: 1, hitTokens: 300, missTokens: 200 } }, auxiliary: { requests: 4, writeReported: 0, exact: { observedCalls: 4, measuredCalls: 3, unknownCalls: 1, hitTokens: 200, missTokens: 100 } } });
 await tick();
 assert(withSplit.item('cache-split'), 'A reported split is shown inside the details');
 assert.equal(withSplit.item('cache-chat-hit').textContent, '300', 'The chat hit count is exact');
@@ -748,7 +748,7 @@ assert.match(noSplit.item('cache-split-missing').textContent, /no split between 
 console.log('Verified the conditional write reading and the chat/auxiliary split.');
 
 // A lane with no exact pair keeps unknown counters even while the total has one.
-const laneUnknown = cacheScreen({ ...measuredBucket, chat: { requests: 4, writeReported: 0, exact: { measuredCalls: 0, unknownCalls: 4, hitTokens: null, missTokens: null } } });
+const laneUnknown = cacheScreen({ ...measuredBucket, chat: { requests: 4, writeReported: 0, exact: { observedCalls: 4, measuredCalls: 0, unknownCalls: 4, hitTokens: null, missTokens: null } } });
 await tick();
 assert.equal(laneUnknown.item('cache-chat-hit').textContent, 'Unknown', 'A lane without a pair never shows zero');
 assert.equal(laneUnknown.item('cache-chat-miss').textContent, 'Unknown');
@@ -771,6 +771,122 @@ assert.equal(detailCache.item('cache-hit-value').textContent, '4,096', 'A sessio
 assert.equal(detailCache.item('cache-miss-value').textContent, '1,024');
 assert.equal(detailCache.item('cache-share').textContent, '80%');
 console.log('Verified the exact pair on a session detail.');
+
+// The sums saved before 0.5.4 live beside the measured pair, never inside it.
+// Their denominator, their token counts and their volume share are their own,
+// and a call whose method cannot be told apart is named separately.
+const bucketOf = (requests, exactFields, extra = {}) => ({
+	requests, writeTokens: null, writeReported: 0,
+	exact: { measuredCalls: 0, unknownCalls: 0, hitTokens: null, missTokens: null, unclassifiedInputTokens: null, unknownInputCalls: 0, ...exactFields },
+	...extra,
+});
+const mixed = bucketOf(4, { observedCalls: 2, measuredCalls: 1, unknownCalls: 1, hitTokens: 90, missTokens: 10, unknownInputCalls: 1 }, {
+	historical: { pairedCalls: 2, readTokens: 80, inputTokens: 200 },
+	unattributedCalls: 0,
+});
+const mixedScreen = cacheScreen(mixed);
+await tick();
+assert.equal(mixedScreen.item('cache-historical').childNodes[0].textContent, 'Before 0.5.4 · earlier method', 'The earlier method is named in the normal view');
+assert.equal(mixedScreen.item('cache-historical-calls').textContent, '2 of 4', 'Historical calls are counted against every recorded call');
+assert.equal(mixedScreen.item('cache-historical-read').textContent, '80', 'The saved read total is printed whole');
+assert.equal(mixedScreen.item('cache-historical-input').textContent, '200', 'The saved input total is printed whole');
+assert.equal(mixedScreen.item('cache-historical-share').textContent, '40%', 'The historical share is read from the saved pair itself');
+assert.equal(mixedScreen.item('cache-coverage').textContent, '1 of 2', 'Coverage divides by the proven modern calls, not by every recorded call');
+assert.equal(mixedScreen.item('cache-unknown-calls').textContent, '1 of 2', 'The modern unknown count keeps the same denominator');
+assert.equal(mixedScreen.item('cache-share').textContent, '90%', 'The measured share stays 90 against the older 40');
+assert.equal(mixedScreen.item('cache-observed').textContent, '4', 'Every recorded call is still stated once');
+assert.equal(mixedScreen.item('cache-unattributed'), undefined, 'No unattributed line appears when every call is accounted for');
+assert.equal(mixedScreen.item('cache-none'), undefined, 'A measured pair keeps the absence notice away even beside older sums');
+console.log('Verified historical sums beside a modern pair on the overview.');
+
+// Older sums alone: the measured counters stay unknown, and the notice says
+// the earlier sums are kept apart instead of implying the history was empty.
+const oldOnly = cacheScreen(bucketOf(2, { observedCalls: 0 }, { historical: { pairedCalls: 2, readTokens: 80, inputTokens: 200 }, unattributedCalls: 0 }));
+await tick();
+assert.equal(oldOnly.item('cache-hit-value').textContent, 'Unknown', 'An old-only measurement never prints an exact hit');
+assert.equal(oldOnly.item('cache-miss-value').textContent, 'Unknown', 'No miss count is invented from the old percentage');
+assert.equal(oldOnly.item('cache-historical-share').textContent, '40%', 'The old share survives with no modern pair');
+assert.equal(oldOnly.item('cache-coverage').textContent, '0 of 0', 'Coverage stays zero of zero rather than counting old calls as modern');
+assert.equal(oldOnly.item('cache-share').textContent, 'Unknown', 'The headline has no modern rate to print');
+assert.match(oldOnly.item('cache-none').textContent, /unknown rather than zero/i, 'The absence is still named as unknown');
+assert.match(oldOnly.item('cache-none').textContent, /earlier sums below are kept apart/i, 'The notice says the earlier sums are shown separately');
+console.log('Verified an old-only measurement, its notice and the zero coverage.');
+
+// A record that cannot be attributed to either method is named on its own and
+// never described as having no cache data: it may hold a read without input.
+const ambiguous = cacheScreen(bucketOf(5, { observedCalls: 0, partialHitCalls: 0, partialHitTokens: null, readTokens: null }, { historical: null, unattributedCalls: 5 }));
+await tick();
+assert.equal(ambiguous.item('cache-unattributed-value').textContent, 'Method unknown: 5 of 5', 'The undecided calls are labelled and counted against every recorded call');
+assert.match(flatten(ambiguous.item('cache-unattributed')), /Method unknown: 5 of 5/, 'The visible line names the unknown method before the count');
+assert.match(flatten(ambiguous.item('cache-unattributed')), /neither subset/i, 'The note says they enter neither share');
+assert.doesNotMatch(flatten(ambiguous.item('cache-unattributed')), /no cache record/i, 'A read without input is never called an empty record');
+assert.equal(ambiguous.item('cache-historical'), undefined, 'No historical block is invented without historical sums');
+assert.match(ambiguous.item('cache-none').textContent, /unknown, not zero/i, 'An undecided measurement still refuses a zero');
+console.log('Verified the undecided calls of unknown method.');
+
+// A stored pair count with a missing or zero sum keeps the numbers unknown and
+// drops the ratio instead of turning it into a zero percent.
+for (const [sums, why, readShown] of [[{ readTokens: null, inputTokens: null }, 'missing sums', 'Unknown'], [{ readTokens: 0, inputTokens: 0 }, 'an empty input', '0'], [{ readTokens: 5, inputTokens: 0 }, 'a zero denominator', '5']]) {
+	const partialHistory = cacheScreen(bucketOf(3, { observedCalls: 0 }, { historical: { pairedCalls: 3, ...sums }, unattributedCalls: 0 }));
+	await tick();
+	assert.equal(partialHistory.item('cache-historical-calls').textContent, '3 of 3', 'The pair count survives ' + why);
+	assert.equal(partialHistory.item('cache-historical-share').textContent, 'Unknown', 'No ratio is printed for ' + why);
+	assert.equal(partialHistory.item('cache-historical-read').textContent, readShown, 'The read sum keeps ' + why);
+}
+console.log('Verified missing, empty and zero historical sums.');
+
+// A saved total past 2^53 is grouped without Number, and its ratio is still
+// computed in integer arithmetic.
+const bigHistory = cacheScreen(bucketOf(2, { observedCalls: 0 }, { historical: { pairedCalls: 2, readTokens: '900719925474099312345', inputTokens: '900719925474099312445' }, unattributedCalls: 0 }));
+await tick();
+assert.equal(bigHistory.item('cache-historical-read').textContent, new Intl.NumberFormat('en').format(BigInt('900719925474099312345')), 'A historical total past 2^53 is shown exactly');
+assert.equal(bigHistory.item('cache-historical-share').textContent, '99.9%', 'A historical ratio with real misses never rounds up to a full hundred percent');
+console.log('Verified a historical total above the JS safe integer range.');
+
+// Write coverage and the lanes keep the whole recorded count and the proven
+// modern count respectively; neither borrows the other's denominator.
+const lanesWithHistory = cacheScreen(bucketOf(6, { observedCalls: 3, measuredCalls: 3, hitTokens: 300, missTokens: 100 }, {
+	writeTokens: 44, writeReported: 2,
+	historical: { pairedCalls: 2, readTokens: 80, inputTokens: 200 },
+	unattributedCalls: 1,
+	chat: bucketOf(4, { observedCalls: 2, measuredCalls: 2, hitTokens: 300, missTokens: 100 }, { historical: { pairedCalls: 2, readTokens: 80, inputTokens: 200 } }),
+	auxiliary: bucketOf(2, { observedCalls: 1, measuredCalls: 1, hitTokens: 0, missTokens: 0 }),
+}));
+await tick();
+assert.equal(lanesWithHistory.item('cache-write-coverage').textContent, 'Calls reporting writes: 2 of 6', 'Write coverage keeps every recorded call as its denominator');
+assert.equal(lanesWithHistory.item('cache-chat-coverage').textContent, '2 of 2', 'A lane covers its own proven modern calls');
+assert.match(flatten(lanesWithHistory.item('cache-split')), /Split before 0.5\.4/, 'A lane with older sums names them');
+assert.match(flatten(lanesWithHistory.item('cache-split')), /Recorded calls 4/, 'A lane states its own recorded calls');
+assert.match(flatten(lanesWithHistory.item('cache-split')), /Recorded calls 2/, 'The other lane states its own recorded calls');
+console.log('Verified write coverage and the lanes against their own denominators.');
+
+// The historical labels are translated, never left as raw keys.
+for (const [code, title, tag] of [['ru', 'До 0.5.4 · прежняя методика', 'ru'], ['zh', '0.5.4 之前 · 旧方法', 'zh']]) {
+	const localized = cacheScreen(mixed);
+	await tick();
+	localized.click('lang-' + code);
+	assert.equal(localized.item('cache-historical').childNodes[0].textContent, title, 'The historical heading is translated for ' + code);
+	assert.equal(localized.item('cache-historical-share').textContent, new Intl.NumberFormat(tag, { style: 'percent', maximumFractionDigits: 1 }).format(0.4), 'The historical share keeps its value in ' + code);
+	assert.doesNotMatch(flatten(localized.item('cache-historical')), /cache\.[a-zA-Z]+\b/, 'No raw copy key reaches the ' + code + ' reader');
+}
+console.log('Verified the historical block in every language.');
+
+// The same block appears on a session detail, since the view is shared.
+const detailHistory = tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/overview') return response(200, overview);
+	const detail = /^\/__bili\/sessions\/([^/]+)\/detail$/.exec(target ?? '');
+	if (detail) return response(200, { session: { id: detail[1], title: 'Old session', blocks: 1 }, blocks: [], events: [], cache: bucketOf(2, { observedCalls: 0 }, { historical: { pairedCalls: 2, readTokens: 80, inputTokens: 200 }, unattributedCalls: 0 }), visibilityMarkers: true });
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+}, new Map([[keyName, fixtureKey]]));
+await tick();
+detailHistory.go('#/sessions/' + 'b'.repeat(64));
+await tick();
+await tick();
+assert.equal(detailHistory.item('cache-historical-calls').textContent, '2 of 2', 'A session detail shows its saved pair count');
+assert.equal(detailHistory.item('cache-historical-share').textContent, '40%', 'A session detail shows the saved volume share');
+assert.equal(detailHistory.item('cache-hit-value').textContent, 'Unknown', 'A session detail never turns an old session into a modern hit');
+console.log('Verified the historical block on a session detail.');
 
 
 // The effort belongs to the alias and is saved with it in one request. It is

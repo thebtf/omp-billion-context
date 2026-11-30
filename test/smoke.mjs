@@ -1002,12 +1002,26 @@ try {
 	await coldRecovery();
 	console.log('CPA disabled and re-enabled the same selected native image with a fresh host binding and lazy engine');
 	assert.deepEqual(await runtimeSnapshot(runtimeParent), originalRuntime, 'Real requests must not modify the installed runtime');
+	const historyProbe = { model, messages: [{ role: 'user', content: 'Inspect the cache history fixture' }] };
+	const historyHeaders = { 'x-acp-session': 'history-upgrade-fixture' };
+	const seedHistory = await call('chat/completions', historyProbe, historyHeaders);
+	assert.equal(seedHistory.status, 200, await seedHistory.text());
+	const historyID = (await savedSessions()).find(row => row.title === historyProbe.messages[0].content)?.id;
+	assert(historyID);
 	const savingsBeforeImport = (await (await readWebUI('/__bili/overview')).json()).tokensSaved;
 	assert(Number.isFinite(savingsBeforeImport));
 	assert.equal((await saveSummary(summaryAlias, 'medium')).status, 200);
 	await stopCPA(cpa, dataRoot);
 	assert.deepEqual(await runtimeSnapshot(runtimeParent), originalRuntime, 'Shutdown must retain the immutable runtime and stable lock');
 
+	const historyFile = join(dataRoot, 'sessions', 'kernel-v1', historyID + '.session');
+	const oldPairs = { requests: 3, reported: 2, reads: 80, writes: 0, written: 0, pairs: 2, pairedInput: 200, pairedRead: 80 };
+	const oldHistory = (await readFile(historyFile, 'utf8')).split('\n').map(line => {
+		const record = JSON.parse(line);
+		Object.assign(record.cacheStats, { total: oldPairs, chat: oldPairs });
+		return JSON.stringify(record);
+	}).join('\n');
+	await writeFile(historyFile, oldHistory);
 	const [runtimeOS, runtimeArch] = completion.platform.split('-');
 	const platformDir = join(pluginDir, runtimeOS, runtimeArch);
 	await mkdir(platformDir, { recursive: true });
@@ -1054,6 +1068,20 @@ try {
 	assert.deepEqual(await engineDirs(), [], 'Restart must not start an engine before its first supported request');
 	const restoredSettings = await (await readWebUI('/__bili/settings')).json();
 	assert.equal(restoredSettings.summaryModel, summaryAlias); assert.equal(restoredSettings.summaryEffort, 'medium');
+	const historyCache = async () => (await (await readWebUI(`/__bili/sessions/${historyID}/detail`)).json()).cache;
+	const oldCache = await historyCache();
+	assert.deepEqual(oldCache.historical, { pairedCalls: 2, inputTokens: 200, readTokens: 80 });
+	assert.equal(oldCache.exact.observedCalls, 0); assert.equal(oldCache.unattributedCalls, 1);
+	assert.equal(await readFile(historyFile, 'utf8'), oldHistory);
+	cacheProbe = { prompt_tokens_details: { cached_tokens: 90 } };
+	const historyReplay = await call('chat/completions', historyProbe, historyHeaders);
+	assert.equal(historyReplay.status, 200, await historyReplay.text()); cacheProbe = undefined;
+	const mixedCache = await historyCache();
+	assert.deepEqual(mixedCache.historical, oldCache.historical);
+	assert.equal(mixedCache.requests, 4); assert.equal(mixedCache.exact.observedCalls, 1);
+	assert.equal(mixedCache.exact.hitTokens, 90); assert.equal(mixedCache.exact.missTokens, 10);
+	assert.deepEqual((await (await readWebUI('/__bili/overview')).json()).cache.historical, oldCache.historical);
+	console.log('Historical 80 of 200 (40%) survives restart; 90 hits and 10 misses from a new call stay separate.');
 	const restoredReply = await call('messages', { ...witnessBody(false), messages: witnessAppend }, witnessHeaders);
 	assert.equal(restoredReply.status, 200, await restoredReply.text());
 	const restoredWire = nativeRequests.at(-1).body;
