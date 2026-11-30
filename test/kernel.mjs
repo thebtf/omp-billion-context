@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdir, mkdtemp, readdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { defaultCountTokens } from 'acp-kernel';
-import { cacheView, observeCache } from '../kernel/cache.mjs';
+import { cacheView, observeCache, markFold } from '../kernel/cache.mjs';
 import { startPayback, paybackProjection, observePayback, paybackView } from '../kernel/payback.mjs';
 import { createCaller as createHost } from './replay-fixture.mjs';
 import './replay-fence.mjs';
@@ -49,12 +49,64 @@ test('the exact cache pair excludes incomplete receipts and pre-upgrade estimate
 	const record = {}, legacy = { total: { requests: 2, pairs: 2, pairedRead: 80, pairedInput: 100 } };
 	for (const [phase, usage] of [['turn', { inputTokens: 100, readTokens: 80, missTokens: 20 }], ['auxiliary', { inputTokens: 50, readTokens: 0, missTokens: 50 }], ['turn', { inputTokens: 100, readTokens: 0 }], ['turn', { readTokens: 80 }], ['turn', { inputTokens: 20, readTokens: 10, missTokens: 15 }]]) observeCache(record, phase, usage);
 	const view = cacheView([record.cacheStats, legacy]);
-	assert.deepEqual(view.exact, { hitTokens: 80, missTokens: 70, measuredCalls: 2, unknownCalls: 5, unclassifiedInputTokens: 120, unknownInputCalls: 3, partialHitCalls: 1, partialHitTokens: 80 });
+	assert.deepEqual(view.exact, { hitTokens: 80, missTokens: 70, observedCalls: 5, measuredCalls: 2, unknownCalls: 3, unclassifiedInputTokens: 120, unknownInputCalls: 1, partialHitCalls: 1, partialHitTokens: 80 });
 	assert.equal(cacheView([record.cacheStats]).ratio, 80 / 150, 'A synthesized zero cannot change the measured ratio');
 	assert.equal(view.auxiliary.exact.hitTokens, 0); assert.equal(view.auxiliary.exact.missTokens, 50);
 	assert.equal(cacheView([legacy]).exact.hitTokens, null);
 	const big = {}; for (let i = 0; i < 2; i++) observeCache(big, 'turn', { inputTokens: Number.MAX_SAFE_INTEGER, readTokens: Number.MAX_SAFE_INTEGER, missTokens: 0 });
 	assert.equal(cacheView([JSON.parse(JSON.stringify(big.cacheStats))]).exact.hitTokens, '18014398509481982');
+});
+
+test('a pre-0.5.4 session keeps its paired totals separate across an upgrade and restart', async t => {
+	await mkdir(root, { recursive: true });
+	const dir = await mkdtemp(join(root, 'kernel-cache-history-'));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	await createHost(dir)({ op: 'prepare', session, format: 'openai', body: makeBody('openai') });
+	const file = join(dir, 'kernel-v1', session + '.session');
+	const stats = { total: { requests: 4, reported: 2, reads: 80, writes: 0, written: 0, pairedInput: 200, pairedRead: 80, pairs: 2 } };
+	stats.before = { ...stats.total }; stats.chat = { ...stats.total }; stats.after = { requests: 0 };
+	const old = (await readFile(file, 'utf8')).split('\n').map(line => JSON.stringify({ ...JSON.parse(line), cacheStats: stats })).join('\n');
+	await writeFile(file, old);
+	const api = createHost(dir);
+	const overview = () => ({ op: 'dashboard', target: '/__bili/overview' });
+	const historical = { pairedCalls: 2, inputTokens: 200, readTokens: 80 };
+	const before = (await api(overview())).cache;
+	assert.deepEqual(before.historical, historical);
+	assert.equal(before.exact.observedCalls, 0); assert.equal(before.exact.unknownInputCalls, 0);
+	assert.equal(before.exact.missTokens, null); assert.equal(before.unattributedCalls, 2);
+	assert.equal(await readFile(file, 'utf8'), old, 'Reading existing measurements must not migrate the stored session');
+	for (const usage of [{ readTokens: 90, missTokens: 10, inputTokens: 100 }, {}, { inputTokens: 300 }]) {
+		await api({ op: 'cache', phase: 'turn', session, usage });
+	}
+	const restarted = createHost(dir);
+	const current = (await restarted(overview())).cache;
+	assert.deepEqual((await restarted({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` })).cache, current);
+	assert.deepEqual(current.historical, historical); assert.deepEqual(current.chat.historical, historical);
+	assert.equal(current.requests, 7); assert.equal(current.unattributedCalls, 2);
+	assert.equal(current.exact.observedCalls, 3); assert.equal(current.exact.measuredCalls, 1);
+	assert.equal(current.exact.unknownCalls, 2); assert.equal(current.exact.unknownInputCalls, 1);
+	assert.equal(current.exact.hitTokens, 90); assert.equal(current.exact.missTokens, 10);
+});
+
+test('historical totals are weighted, precision-safe and never repaired by data from another session', () => {
+	const bucket = (input, read) => ({ total: { requests: 1, pairs: 1, pairedRead: read, pairedInput: input } });
+	assert.deepEqual(cacheView([bucket(200, 80), bucket(800, 720)]).historical, { pairedCalls: 2, inputTokens: 1000, readTokens: 800 });
+	assert.deepEqual(cacheView([bucket(0, 0)]).historical, { pairedCalls: 1, inputTokens: 0, readTokens: 0 });
+	assert.equal(cacheView([bucket(0, 1), bucket(200, 0)]).historical.readTokens, null);
+	const partial = cacheView([bucket(2 ** 53, 50)]).historical;
+	assert.equal(partial.inputTokens, null); assert.equal(partial.readTokens, 50);
+	assert.equal(cacheView([bucket(Number.MAX_SAFE_INTEGER, 1), bucket(2, 2)]).historical.inputTokens, '9007199254740993');
+	const record = { cacheStats: bucket(200, 80) };
+	observeCache(record, 'turn', { inputTokens: Number.MAX_SAFE_INTEGER, readTokens: Number.MAX_SAFE_INTEGER, missTokens: 0 });
+	assert.deepEqual(cacheView([JSON.parse(JSON.stringify(record.cacheStats))]).historical, { pairedCalls: 1, inputTokens: 200, readTokens: 80 });
+	const pending = { cacheStats: { total: bucket(200, 80).total, before: bucket(200, 80).total, last: { inputTokens: 100, readTokens: 0 } } };
+	markFold(pending);
+	const beforeFold = cacheView([pending.cacheStats]).beforeFold;
+	assert.equal(beforeFold.unattributedCalls, 1, 'Folding after upgrade cannot date an incomplete pre-upgrade pending reading');
+	assert.equal(beforeFold.exact.observedCalls, 0);
+	const silent = { total: { requests: 3, pairs: 0, pairedRead: 0, pairedInput: 0 } };
+	assert.equal(cacheView([silent]).unattributedCalls, 3);
+	assert.equal(cacheView([], [silent]).exact.unknownInputCalls, 3, 'Passthrough files did not exist before 0.5.4');
 });
 
 test('passthrough usage survives restart without changing replay evidence or creating a handoff', async t => {

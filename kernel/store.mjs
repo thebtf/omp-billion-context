@@ -284,7 +284,7 @@ export function createStore(root) {
 			const record = await get(id);
 			if (!record) return null;
 			if (detail[2] === 'handoff') return sessionHandoff(record);
-			return { session: row(record), payback: paybackView(record), cache: cacheView([record.cacheStats, passthrough.get(id)]), blocks: record.blockList ?? [], events: record.events ?? [] };
+			return { session: row(record), payback: paybackView(record), cache: cacheView([record.cacheStats], [passthrough.get(id)]), blocks: record.blockList ?? [], events: record.events ?? [] };
 		}
 		const list = [...rows.values()].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '') || a.id.localeCompare(b.id));
 		if (url.pathname === '/__bili/overview') {
@@ -294,7 +294,7 @@ export function createStore(root) {
 			const latestFold = recentFold ? { session: latest, payback: paybackView(recentFold), block: recentFold.blockList.at(-1) ?? null, events: recentFold.events.slice(-3).reverse() } : null;
 			const tokensSaved = total('tokensSaved');
 			const lastSummary = list.reduce((latest, item) => item.lastSummary && (!latest || item.lastSummary.at > latest.at) ? item.lastSummary : latest, null);
-			return { summaryModel, summaryEffort, lastSummary, latestFold, cache: cacheView([...caches.values(), ...passthrough.values()]), sessions: list.length, blocks: total('blocks'), tokensSaved, ...(tokensSaved === null ? { savingsCoverage: knownPart(list) } : {}), recent: list.slice(0, 12), visibilityMarkers: visibility };
+			return { summaryModel, summaryEffort, lastSummary, latestFold, cache: cacheView([...caches.values()], [...passthrough.values()]), sessions: list.length, blocks: total('blocks'), tokensSaved, ...(tokensSaved === null ? { savingsCoverage: knownPart(list) } : {}), recent: list.slice(0, 12), visibilityMarkers: visibility };
 		}
 		if (url.pathname !== '/__bili/sessions') return null;
 		const needle = (url.searchParams.get('q') ?? '').slice(0, 200).toLowerCase();

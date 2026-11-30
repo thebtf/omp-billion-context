@@ -1022,6 +1022,47 @@
 			font-weight: 620;
 		}
 
+		/* Sums saved before the exact method keep their own reading, set apart
+		   from the measured pair above by a rule and a named method. */
+		.cache-historical {
+			margin: 0 0 .7rem;
+			padding: .55rem 0 .7rem;
+			border-block: 1px solid var(--rule);
+		}
+
+		.cache-historical-title {
+			margin: 0 0 .2rem;
+			font-size: .9rem;
+			font-weight: 620;
+			color: var(--ink);
+		}
+
+		.cache-historical .cache-readings {
+			gap: .3rem 1.75rem;
+			margin: .35rem 0;
+		}
+
+		.cache-historical .cache-exact {
+			font-size: 1rem;
+		}
+
+		.cache-historical-note {
+			max-width: 62ch;
+			margin: 0;
+		}
+
+		.cache-unattributed {
+			max-width: 62ch;
+			margin: 0 0 .7rem;
+			padding: .55rem 0 .7rem;
+			border-bottom: 1px solid var(--rule);
+			font-size: .875rem;
+		}
+
+		.cache-unattributed p {
+			margin: .2rem 0 0;
+		}
+
 		.fold-payback {
 			margin-block: 1rem;
 		}
@@ -2050,7 +2091,8 @@
 					'cache.unknown': 'Calls without an exact split',
 					'cache.unknownValue': '{unknown} of {observed}',
 					'cache.unknownInputValue': 'Input unknown: {calls} of {observed}',
-					'cache.scope': 'Recorded model calls that bili observed. A cancelled turn or a failed write may leave no record, and requests that bypass bili are not in these sums. An older measurement still appears in the call coverage below.',
+					'cache.unknownInputPlain': 'Input unknown: {calls}',
+					'cache.scope': 'Recorded model calls that bili observed. A cancelled turn or a failed write may leave no record, and requests that bypass bili are not in these sums. Sums saved by the earlier method are shown separately and stay out of these counters.',
 					'cache.unreadable': 'Incomplete totals: unreadable cache records ({n}) are excluded.',
 					'cache.none': 'No call reported an exact cache pair yet, so hits and misses are unknown, not zero.',
 					'cache.partialTitle': 'Known part of incomplete receipts',
@@ -2074,6 +2116,19 @@
 					'cache.details': 'Coverage and method',
 					'cache.beforeFold': 'Before a fold',
 					'cache.afterFold': 'After a fold',
+					'cache.historicalTitle': 'Before 0.5.4 · earlier method',
+					'cache.historicalCalls': 'Calls with a split',
+					'cache.historicalCallsValue': '{calls} of {observed}',
+					'cache.historicalRead': 'Tokens read from cache',
+					'cache.historicalInput': 'Input tokens in those calls',
+					'cache.historicalShare': 'Input from cache, by volume',
+					'cache.historicalNote': 'Sums saved by the earlier method. It never recorded how much missed the cache, so no miss count is derived from them, and they stay out of the measured pair and its coverage above.',
+					'cache.historicalShort': 'Split before 0.5.4',
+					'cache.observed': 'Recorded calls',
+					'cache.unattributed': 'Method unknown',
+					'cache.unattributedValue': '{calls} of {observed}',
+					'cache.unattributedNote': 'The record does not tell the earlier method from the current one, so the call counts toward neither subset.',
+					'cache.modernMissing': 'No call has reported an exact pair yet, so the counters above are unknown rather than zero. The earlier sums below are kept apart from them.',
 					'app.tagline': 'Compression ledger for this CPA installation',
 					'lang.group': 'Language',
 					'refresh': 'Refresh',
@@ -2273,7 +2328,8 @@
 					'cache.unknown': 'Вызовы без точной разбивки',
 					'cache.unknownValue': '{unknown} из {observed}',
 					'cache.unknownInputValue': 'Вход неизвестен: {calls} из {observed}',
-					'cache.scope': 'Только вызовы, записанные bili. Запросы в обход плагина сюда не входят. Старые записи без точной разбивки учтены в охвате.',
+					'cache.unknownInputPlain': 'Вход неизвестен: {calls}',
+					'cache.scope': 'Только вызовы, записанные bili. Запросы в обход плагина сюда не входят. Суммы прежней методики показаны отдельно и в эти счётчики не попадают.',
 					'cache.unreadable': 'Итог неполный: не удалось прочитать записей кеша: {n}.',
 					'cache.none': 'Пока ни один вызов не сообщил точную пару, поэтому попадания и промахи неизвестны, а не равны нулю.',
 					'cache.partialTitle': 'Известная часть неполных отчётов',
@@ -2297,6 +2353,19 @@
 					'cache.details': 'Охват и метод',
 					'cache.beforeFold': 'До свёртки',
 					'cache.afterFold': 'После свёртки',
+					'cache.historicalTitle': 'До 0.5.4 · прежняя методика',
+					'cache.historicalCalls': 'Вызовы с разбивкой',
+					'cache.historicalCallsValue': '{calls} из {observed}',
+					'cache.historicalRead': 'Токенов прочитано из кеша',
+					'cache.historicalInput': 'Входных токенов в этих вызовах',
+					'cache.historicalShare': 'Вход из кеша по объёму',
+					'cache.historicalNote': 'Сохранённые суммы до 0.5.4. По ним нельзя подтвердить число токенов мимо кеша.',
+					'cache.historicalShort': 'Разбивка до 0.5.4',
+					'cache.observed': 'Записанных вызовов',
+					'cache.unattributed': 'Методика неизвестна',
+					'cache.unattributedValue': '{calls} из {observed}',
+					'cache.unattributedNote': 'Запись не позволяет отнести вызов к старой или новой методике. В обе доли он не входит.',
+					'cache.modernMissing': 'Точных замеров пока нет. Ниже показаны сохранённые суммы по прежней методике.',
 					'app.tagline': 'Журнал сжатия для этой установки CPA',
 					'lang.group': 'Язык',
 					'refresh': 'Обновить',
@@ -2496,7 +2565,8 @@
 					'cache.unknown': '无精确拆分的调用',
 					'cache.unknownValue': '{unknown} / {observed}',
 					'cache.unknownInputValue': '输入未知：{calls} / {observed}',
-					'cache.scope': 'bili 记录到的模型调用。被取消的一轮请求或写入失败可能没有留下记录，绕过 bili 的请求不计入这些总数。较早的测量仍会出现在下面的调用覆盖范围中。',
+					'cache.unknownInputPlain': '输入未知：{calls}',
+					'cache.scope': 'bili 记录到的模型调用。被取消的一轮请求或写入失败可能没有留下记录，绕过 bili 的请求不计入这些总数。旧方法保存的合计数单独显示，不计入这些计数。',
 					'cache.unreadable': '统计不完整：已排除 {n} 份无法读取的缓存记录。',
 					'cache.none': '尚未有调用给出精确的成对数据，因此命中与未命中是未知，而不是零。',
 					'cache.partialTitle': '不完整回执中已知的部分',
@@ -2520,6 +2590,19 @@
 					'cache.details': '覆盖范围与算法',
 					'cache.beforeFold': '压缩前',
 					'cache.afterFold': '压缩后',
+					'cache.historicalTitle': '0.5.4 之前 · 旧方法',
+					'cache.historicalCalls': '带拆分的调用',
+					'cache.historicalCallsValue': '{calls} / {observed}',
+					'cache.historicalRead': '从缓存读取的 token',
+					'cache.historicalInput': '这些调用的输入 token',
+					'cache.historicalShare': '按用量计的输入缓存占比',
+					'cache.historicalNote': '旧方法保存的合计数。它从未记录有多少未命中缓存，因此不从其中推算未命中量，也不计入上方的精确成对数据和覆盖范围。',
+					'cache.historicalShort': '0.5.4 之前的拆分',
+					'cache.observed': '已记录的调用',
+					'cache.unattributed': '方法未知',
+					'cache.unattributedValue': '{calls} / {observed}',
+					'cache.unattributedNote': '该记录无法区分旧方法还是当前方法，因此这个调用不计入两者中的任何一方。',
+					'cache.modernMissing': '尚未有调用给出精确的成对数据，因此上方计数是未知而不是零。下方的旧合计与它们分开保存。',
 					'app.tagline': '此 CPA 安装的压缩记录',
 					'lang.group': '语言',
 					'refresh': '刷新',
@@ -3093,20 +3176,21 @@
 						key ? h('button', {type: 'button', class: 'btn', text: t('lock.label'), onclick: lockDashboard}) : null));
 			}
 
-			// Two whole token counts from one confirmed pair, the coverage behind
-			// them and a named scope. A counter is either a count or unknown: a
-			// group with no exact pair never prints zero for its hits or misses,
-			// and an old percentage is never turned into a token count.
 			function cacheBucket(x) {
 				const source = x && typeof x === 'object' ? x : {};
 				const exact = source.exact && typeof source.exact === 'object' ? source.exact : {};
 				const measured = exactCount(exact.measuredCalls);
+				const unknown = exactCount(exact.unknownCalls);
+				const modern = exactCount(exact.observedCalls);
 				const hitRaw = measured !== null && measured > 0n ? exactCount(exact.hitTokens) : null;
 				const missRaw = measured !== null && measured > 0n ? exactCount(exact.missTokens) : null;
 				return {
 					observed: finite(source.requests) ?? 0,
+					modern,
 					measured,
-					unknown: exactCount(exact.unknownCalls),
+					unknown,
+					unattributed: exactCount(source.unattributedCalls),
+					historical: cacheHistorical(source.historical),
 					hitRaw,
 					missRaw,
 					hit: hitRaw === null ? null : formatNumber(hitRaw),
@@ -3120,15 +3204,25 @@
 				};
 			}
 
-			// The share is derived from the same measured pair that is printed
-			// beside it, so it can never describe a different denominator. Integer
-			// division truncates, so a pair with any misses cannot reach a full
-			// hundred percent however small they are.
-			function measuredShare(bucket) {
-				if (!bucket || bucket.hitRaw === null || bucket.missRaw === null) return null;
-				const total = bucket.hitRaw + bucket.missRaw;
-				if (total === 0n) return null;
-				return bucket.hitRaw * 1000n / total;
+			// Truncate to a tenth of a percent: a positive miss must never display as 100%.
+			function cacheShare(read, input) {
+				if (read === null || input === null || input === 0n || read > input) return null;
+				const permille = read * 1000n / input;
+				return permille === 0n && read > 0n ? '<' + formatShare(1n) : formatShare(permille);
+			}
+
+			function cacheHistorical(value) {
+				if (!value || typeof value !== 'object') return null;
+				const pairs = exactCount(value.pairedCalls);
+				if (pairs === null || pairs === 0n) return null;
+				const readRaw = exactCount(value.readTokens);
+				const inputRaw = exactCount(value.inputTokens);
+				return {
+					pairs,
+					read: readRaw === null ? null : formatNumber(readRaw),
+					input: inputRaw === null ? null : formatNumber(inputRaw),
+					share: cacheShare(readRaw, inputRaw),
+				};
 			}
 
 			function formatShare(permille) {
@@ -3139,8 +3233,11 @@
 				const unknownText = t('cache.unknownValueText');
 				const shown = value => value === null || value === undefined ? unknownText : String(value);
 				const c = cacheBucket(data?.cache);
-				const coverageOf = part => part.measured === null ? unknownText
-					: fill(t('cache.coverageValue'), {measured: formatNumber(part.measured), observed: formatNumber(part.observed)});
+				const historical = c.historical;
+				const coverageOf = part => part.modern === null || part.measured === null ? unknownText
+					: fill(t('cache.coverageValue'), {measured: formatNumber(part.measured), observed: formatNumber(part.modern)});
+				const shareOf = part => part.modern === null || part.unknown === null ? unknownText
+					: fill(t('cache.unknownValue'), {unknown: formatNumber(part.unknown), observed: formatNumber(part.modern)});
 				const valueClass = value => value === unknownText ? 'cache-unknown' : 'cache-exact';
 				const metric = (label, value, id) => h('div', {},
 					h('dt', {text: label}),
@@ -3150,12 +3247,12 @@
 					metric(t('cache.hit'), shown(c.hit), 'cache-hit-value'),
 					metric(t('cache.miss'), shown(c.miss), 'cache-miss-value'));
 
-				const shareValue = measuredShare(c);
+				const shareValue = cacheShare(c.hitRaw, c.hitRaw === null || c.missRaw === null ? null : c.hitRaw + c.missRaw);
 				const share = h('span', {class: 'cache-rate', title: t('cache.shareNote')},
 					h('span', {text: t('cache.share')}),
 					shareValue === null
 						? h('span', {id: 'cache-share', text: unknownText})
-						: h('strong', {id: 'cache-share', text: shareValue === 0n && c.hitRaw > 0n ? '<' + formatShare(1n) : formatShare(shareValue)}));
+						: h('strong', {id: 'cache-share', text: shareValue}));
 
 				const writeCoverage = c.writeReported === null ? null
 					: fill(t('cache.writeCoverage'), {n: formatNumber(c.writeReported), observed: formatNumber(c.observed)});
@@ -3187,26 +3284,45 @@
 							: h('p', {id: 'cache-partial-calls', text: fill(t('cache.partialCalls'), {calls: formatNumber(c.partialCalls)})}),
 						h('p', {class: 'muted', text: t('cache.partialNote')}));
 
+				const historicalBlock = historical === null ? null
+					: h('div', {class: 'cache-historical', id: 'cache-historical'},
+						h('h3', {class: 'cache-historical-title', text: t('cache.historicalTitle')}),
+						h('dl', {class: 'cache-readings'},
+							metric(t('cache.historicalCalls'), fill(t('cache.historicalCallsValue'), {calls: formatNumber(historical.pairs), observed: formatNumber(c.observed)}), 'cache-historical-calls'),
+							metric(t('cache.historicalRead'), shown(historical.read), 'cache-historical-read'),
+							metric(t('cache.historicalInput'), shown(historical.input), 'cache-historical-input'),
+							metric(t('cache.historicalShare'), shown(historical.share), 'cache-historical-share')),
+						h('p', {class: 'muted cache-historical-note', text: t('cache.historicalNote')}));
+
+				const unattributedBlock = c.unattributed !== null && c.unattributed > 0n
+					? h('div', {class: 'cache-unattributed', id: 'cache-unattributed', role: 'note'},
+						h('strong', {
+							id: 'cache-unattributed-value', class: 'cache-exact',
+							text: t('cache.unattributed') + ': ' + fill(t('cache.unattributedValue'), {calls: formatNumber(c.unattributed), observed: formatNumber(c.observed)})
+						}),
+						h('p', {class: 'muted', text: t('cache.unattributedNote')}))
+					: null;
+
 				const body = [
 					h('div', {class: 'cache-head'}, h('h2', {id: 'cache-label', text: t('cache.title')}), share),
 					pairs,
 					h('p', {class: 'cache-scope', id: 'cache-scope', text: t('cache.scope')}),
 					data?.cache?.unavailableRecords > 0 ? h('p', {class: 'cache-none', role: 'note', text: fill(t('cache.unreadable'), {n: formatNumber(data.cache.unavailableRecords)})}) : null,
-					c.measured !== null && c.measured > 0n ? null
-						: h('p', {class: 'cache-none', id: 'cache-none', role: 'note', text: t('cache.none')}),
+					c.measured !== null && c.measured > 0n ? null : h('p', {class: 'cache-none', id: 'cache-none', role: 'note', text: t(historical ? 'cache.modernMissing' : 'cache.none')}),
 					h('dl', {class: 'cache-readings'},
+						h('div', {}, h('dt', {text: t('cache.observed')}), h('dd', {id: 'cache-observed', text: formatNumber(c.observed)})),
 						h('div', {}, h('dt', {text: t('cache.coverage')}), h('dd', {id: 'cache-coverage', text: coverageOf(c)})),
 						h('div', {}, h('dt', {text: t('cache.unknown')}),
-							h('dd', {
-								id: 'cache-unknown-calls', text: c.unknown === null ? unknownText
-									: fill(t('cache.unknownValue'), {unknown: formatNumber(c.unknown), observed: formatNumber(c.observed)})
-							}),
+							h('dd', {id: 'cache-unknown-calls', text: shareOf(c)}),
 							c.unknownInput === null ? null
 								: h('dd', {}, h('small', {
 									class: 'muted', id: 'cache-unknown-input',
-									text: fill(t('cache.unknownInputValue'), {calls: formatNumber(c.unknownInput), observed: formatNumber(c.observed)})
+									text: c.modern === null ? fill(t('cache.unknownInputPlain'), {calls: formatNumber(c.unknownInput)})
+										: fill(t('cache.unknownInputValue'), {calls: formatNumber(c.unknownInput), observed: formatNumber(c.modern)})
 								}))),
 						writeMetric),
+					historicalBlock,
+					unattributedBlock,
 					unclassifiedBlock,
 					partialBlock,
 				];
@@ -3216,7 +3332,11 @@
 					h('dl', {class: 'cache-readings'},
 						metric(t('cache.hitShort'), shown(part.hit), ids[0]),
 						metric(t('cache.missShort'), shown(part.miss), ids[1]),
-						h('div', {}, h('dt', {text: t('cache.coverage')}), h('dd', {id: ids[2], text: coverageOf(part)}))));
+						h('div', {}, h('dt', {text: t('cache.coverage')}), h('dd', {id: ids[2], text: coverageOf(part)})),
+						h('div', {}, h('dt', {text: t('cache.observed')}), h('dd', {text: formatNumber(part.observed)})),
+						part.historical === null ? null
+							: h('div', {}, h('dt', {text: t('cache.historicalShort')}),
+								h('dd', {class: 'cache-exact', text: formatNumber(part.historical.pairs)}))));
 
 				const declared = part => part.observed > 0 || (part.measured !== null && part.measured > 0n);
 				const lanes = [['chat', cacheBucket(data?.cache?.chat)], ['auxiliary', cacheBucket(data?.cache?.auxiliary)]]
