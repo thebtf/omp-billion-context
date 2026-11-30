@@ -12,6 +12,8 @@ type replayStreamEnd struct {
 	terminal bool
 	line     []byte
 	frame    sseFrame
+	answer   *handoffAnswer
+	external bool
 }
 
 func (s *replayStreamEnd) event(data []byte) {
@@ -35,6 +37,9 @@ func (s *replayStreamEnd) event(data []byte) {
 	case claude:
 		s.terminal = s.terminal || e.Type == "message_stop"
 	case chat:
+		if s.answer != nil && len(e.Choices) > 0 {
+			s.captureChatAnswer(data)
+		}
 		for _, c := range e.Choices {
 			if c.Finish != "" {
 				s.terminal = true
@@ -43,6 +48,31 @@ func (s *replayStreamEnd) event(data []byte) {
 		}
 	}
 }
+func (s *replayStreamEnd) captureChatAnswer(data []byte) {
+	var frame struct {
+		Choices []struct {
+			Index  int    `json:"index"`
+			Finish string `json:"finish_reason"`
+			Delta  struct {
+				Content string            `json:"content"`
+				Refusal string            `json:"refusal"`
+				Tools   []json.RawMessage `json:"tool_calls"`
+			} `json:"delta"`
+		}
+	}
+	if json.Unmarshal(data, &frame) != nil || len(frame.Choices) != 1 || frame.Choices[0].Index != 0 {
+		s.answer.mixed = true
+		return
+	}
+	choice := frame.Choices[0]
+	s.answer.add(choice.Delta.Content)
+	s.answer.add(choice.Delta.Refusal)
+	s.external = s.external || len(choice.Delta.Tools) > 0
+	if choice.Finish != "" {
+		s.answer.finish(chat, choice.Finish, s.external)
+	}
+}
+
 func (s *replayStreamEnd) processLine(line []byte) {
 	line = bytes.TrimSuffix(line, []byte("\r"))
 	if len(line) == 0 {

@@ -636,7 +636,7 @@ try {
 	assert.deepEqual(cacheFields(replay.body), cacheFields(requests[beforeFold].body));
 	assert.equal(replay.auth, account, 'The replay stays on the same available fill-first account');
 
-	const followup = [...history, { role: 'assistant', content: 'smoke-ok' }, { role: 'user', content: 'Next turn after folding' }];
+	const followup = [...history, { role: 'user', content: 'Continue the previous task.' }, { role: 'assistant', content: 'smoke-ok' }, { role: 'user', content: 'Next turn after folding' }];
 	const cycleHeaders = { 'x-acp-session': 'smoke-compress' };
 	const next = await call('chat/completions', { model, stream: true, messages: followup, prompt_cache_key: 'existing-cache-key' }, cycleHeaders);
 	const nextText = await next.text();
@@ -1249,6 +1249,40 @@ try {
 	console.log('Preflight accepted visible summary text and refused the reasoning-only response without forwarding the original history');
 	assert.deepEqual(await runtimeSnapshot(runtimeParent), originalRuntime, 'Warm requests must leave installed runtime files unchanged');
 	assert.equal((await saveSummary(summaryAlias, 'low')).status, 200);
+	const pressureHistory = Array.from({ length: 28 }, (_, i) => ({
+		role: i % 2 ? 'assistant' : 'user',
+		content: `Entry ${i}: ` + (i % 2 ? 'old decision capsule '.repeat(1600) : 'working user material '.repeat(450)),
+	}));
+	pressureHistory[1].content = decision + ' First standalone decision '.repeat(4400);
+	pressureHistory.push({ role: 'user', content: 'Current decision ' + 'stable text '.repeat(400) });
+	const pressureHeaders = { 'x-acp-session': 'dedicated-post-fold-pressure' };
+	const beforePressure = requests.length, beforePressureAux = auxiliary.length;
+	let pressureReply = await call('chat/completions', { model, messages: pressureHistory }, pressureHeaders);
+	assert.equal(pressureReply.status, 200, await pressureReply.text());
+	assert.equal(requests.length, beforePressure + 1);
+	assert.equal(auxiliary.length, beforePressureAux + 1);
+	assert(JSON.stringify(requests.at(-1).body.messages).includes(summaryReceipt));
+
+	const followupPressure = [...pressureHistory, { role: 'assistant', content: 'Done' }, { role: 'user', content: 'Check the same inputs.' }];
+	pressureReply = await call('chat/completions', { model, messages: followupPressure }, pressureHeaders);
+	assert.equal(pressureReply.status, 200, await pressureReply.text());
+	assert.equal(requests.length, beforePressure + 2);
+	assert.equal(auxiliary.length, beforePressureAux + 1, 'The same raw prefix no longer triggers another summary below projected pressure');
+	const pressureWire = JSON.stringify(requests.at(-1).body.messages);
+	assert(pressureWire.includes(summaryReceipt) && pressureWire.includes('Check the same inputs.') && !pressureWire.includes('First standalone decision'));
+
+	const namedHistory = [...pressureHistory, { role: 'assistant', content: null, refusal: 'Earlier provider refusal' }, { role: 'user', name: 'named_speaker', content: 'Keep my caller identity.' }];
+	const nativeChat = await call('chat/completions?alt=json', { model, messages: namedHistory }, pressureHeaders);
+	assert.equal(nativeChat.status, 200, await nativeChat.text());
+	const nativeChatHistory = requests.at(-1).body.messages;
+	const beforeChatReplay = requests.length;
+	const chatReplay = await call('chat/completions', { model, messages: namedHistory }, pressureHeaders);
+	assert.equal(chatReplay.status, 200, await chatReplay.text());
+	assert.equal(requests.length, beforeChatReplay + 1);
+	assert.equal(auxiliary.length, beforePressureAux + 1);
+	assert.deepEqual(requests.at(-1).body.messages, nativeChatHistory, 'Chat replay with irreversible fields must keep the original CPA path');
+	console.log('CPA replay: the saved fold avoids a second advisory call, and a named or refused Chat history stays native');
+
 	for (const mode of ['proactive', 'overflow', 'refused']) {
 		const old = Array.from({ length: mode === 'proactive' ? 37 : 21 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${decision} Trace ${i}. ` + (`archive_${i}_ `).repeat(mode === 'proactive' ? 2700 : 260) }));
 		const history = [{ role: 'system', content: 'PRIVATE_SYSTEM_SENTINEL' }, ...old, { role: 'user', content: 'RECENT_USER_SENTINEL: what remains open?' }];

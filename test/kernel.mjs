@@ -870,7 +870,7 @@ for (const hasAlternative of [false, true]) test(`delegated folds skip unsafe to
 		for (const proactive of [false, true]) {
 			const { segments } = await api({ ...req, op: 'overflow', proactive });
 			assert.doesNotMatch(JSON.stringify(segments), /VISIBLE_DECISION|PRIVATE_THINKING|TOOL_PAYLOAD|toolu_fixture/);
-			if (hasAlternative) assert.match(segments[0]?.content, /Safe note 1:/);
+			if (hasAlternative) assert.match(segments[0]?.content, /Safe note \d+:/);
 			else assert.deepEqual(segments, []);
 			if (proactive) [segment] = segments;
 		}
@@ -889,7 +889,7 @@ for (const hasAlternative of [false, true]) test(`delegated folds skip unsafe to
 		const toolResult = body.messages.flatMap(m => m.content).find(block => block?.type === 'tool_result');
 		assert.deepEqual(toolResult, oldExchange[1].content[0]);
 		assert.match(JSON.stringify(body), /The earlier notes settled/);
-		assert.doesNotMatch(JSON.stringify(body), /Safe note 1:/);
+		assert(!JSON.stringify(body).includes(segment.content.match(/Safe note \d+:/)[0]));
 	}
 });
 
@@ -940,17 +940,26 @@ test('an accepted range is not hidden behind eight rejected candidates', async t
 	assert.doesNotMatch(JSON.stringify(prepared), /toolu_folded|Completed evidence /);
 });
 
-test('a short high-span candidate cannot exhaust the only useful preview budget', async t => {
+for (const shortFallback of [false, true]) test(shortFallback ? 'an expensive rejected standalone leaves room for a cheap valid batch' : 'a short high-span candidate cannot exhaust the only useful preview budget', async t => {
 	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-priority-')); t.after(() => rm(dir, { recursive: true, force: true }));
 	const api = createHost(dir), session = '9a'.repeat(32);
 	const req = {
-		session, format: 'openai', body: {
+		session, format: 'claude', body: {
 			model: 'main', messages: [
 				{ role: 'user', content: 'Keep separate reports.' },
-				...Array.from({ length: 2665 }, () => ({ role: 'assistant', content: 'a' })),
-				{ role: 'assistant', content: 'x'.repeat(129000) },
-				{ role: 'assistant', content: 'Safe independent note '.repeat(1000) },
-				...Array.from({ length: 331 }, (_, i) => ({ role: 'user', content: `Keep prompt ${i}` })),
+				...(shortFallback ? [
+					{ role: 'assistant', content: 'A'.repeat(4990) },
+					{ role: 'assistant', content: 'x'.repeat(129000) },
+					{ role: 'assistant', content: 'B'.repeat(4990) },
+					{ role: 'assistant', content: 'y'.repeat(129000) },
+					{ role: 'assistant', content: [{ type: 'thinking', thinking: 'Private boundary' }, { type: 'text', text: 'ab' }] },
+					...Array.from({ length: 2664 }, () => ({ role: 'assistant', content: 'ab' })),
+				] : [
+					...Array.from({ length: 2665 }, () => ({ role: 'assistant', content: 'a' })),
+					{ role: 'assistant', content: 'x'.repeat(129000) },
+					{ role: 'assistant', content: 'Safe independent note '.repeat(1000) },
+				]),
+				...Array.from({ length: shortFallback ? 328 : 331 }, (_, i) => ({ role: 'user', content: `Keep prompt ${i}` })),
 				{ role: 'user', content: 'Keep the active turn '.repeat(4000) },
 			]
 		}
@@ -961,10 +970,17 @@ test('a short high-span candidate cannot exhaust the only useful preview budget'
 	const before = await detail();
 	const plan = () => api({ ...req, op: 'overflow', proactive: false });
 	const { segments } = await plan();
-	assert.equal(segments.length, 1);
-	assert.match(segments[0].content, /Safe independent note/);
+	assert.equal(segments.length, shortFallback ? 2 : 1);
+	if (shortFallback) {
+		assert.match(segments[0].content, /A{4990}/);
+		assert.match(segments[1].content, /B{4990}/);
+	} else assert.match(segments[0].content, /Safe independent note/);
 	assert.deepEqual((await plan()).segments, segments);
 	assert.deepEqual(await detail(), before);
+	const ranges = segments.map(({ startId, endId }) => ({ startId, endId, summary: auxSummary }));
+	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: ranges } });
+	assert.equal(fold.ok, true, fold.feedback);
+	assert.equal((await detail()).blocks.length, segments.length);
 });
 
 for (const standalone of [true, false]) test(standalone ? 'required recovery does not delegate a short range when a strong standalone range exists' : 'structural filtering leaves a qualifying batch even when its parts cannot fold alone', async t => {
@@ -975,9 +991,13 @@ for (const standalone of [true, false]) test(standalone ? 'required recovery doe
 			model: 'main', messages: [
 				{ role: 'user', content: 'Earlier task' },
 				{ role: 'assistant', reasoning_content: 'Private thought', content: 'Unfoldable note '.repeat(400) },
+				{ role: 'user', content: 'First report' },
 				{ role: 'assistant', content: 'b'.repeat(129000) },
+				{ role: 'user', content: 'Second report' },
 				{ role: 'assistant', content: 'A'.repeat(4990) },
+				{ role: 'user', content: 'Third report' },
 				{ role: 'assistant', content: 'c'.repeat(129000) },
+				{ role: 'user', content: 'Fourth report' },
 				{ role: 'assistant', content: 'B'.repeat(standalone ? 20000 : 4990) },
 				...Array.from({ length: 9 }, (_, i) => ({ role: 'user', content: `Preserve ${i}` })),
 				{ role: 'user', content: auxAsk },
@@ -1001,6 +1021,60 @@ for (const standalone of [true, false]) test(standalone ? 'required recovery doe
 	assert.equal(fold.ok, true, fold.feedback);
 	const detail = await api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
 	assert.equal(detail.blocks.length, standalone ? 1 : 2);
+});
+
+test('Chat replays caller names and refusals without spending a compression request', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-chat-wire-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '9c'.repeat(32);
+	const req = { session, format: 'openai', body: auxBody('openai') };
+	await api({ op: 'configure', summaryModel: 'small' });
+	assert.equal((await api({ ...req, op: 'prepare' })).foldRecommended, true);
+	const { segments: [{ startId, endId }] } = await api({ ...req, op: 'overflow', proactive: true });
+	const saved = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: [{ startId, endId, summary: auxSummary }] } });
+	assert.equal(saved.ok, true, saved.feedback);
+	const boundary = await api.boundary(session);
+	for (const appended of [
+		[{ role: 'user', name: 'first_speaker', content: 'Keep my name.' }, { role: 'user', name: 'second_speaker', content: 'Keep my name.' }],
+		[{ role: 'assistant', content: null, refusal: 'A prior refusal' }, { role: 'user', content: 'Keep the earlier reply.' }],
+		[{ role: 'assistant', content: 'Explanation', refusal: 'A partial refusal' }, { role: 'user', content: 'Keep both fields.' }],
+		[{ role: 'assistant', content: 'First speaker' }, { role: 'assistant', content: 'Second speaker' }, { role: 'user', content: 'Keep the earlier replies distinct.' }],
+	]) {
+		const body = { ...req.body, messages: [...req.body.messages, ...appended] };
+		const replay = await api({ ...req, body, op: 'prepare' });
+		assert.equal(replay.untrackedReplay, true);
+		assert.deepEqual(replay.body, body);
+		assert.deepEqual(await api.boundary(session), boundary, 'Bypass does not advance the stored fold');
+	}
+	const { body } = await api({ ...req, op: 'prepare' });
+	assert.match(JSON.stringify(body), /The earlier notes settled/);
+});
+
+test('an append after dropping below pressure does not recommend another fold', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-projected-pressure-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '9d'.repeat(32);
+	const messages = Array.from({ length: 28 }, (_, i) => ({
+		role: i % 2 ? 'assistant' : 'user',
+		content: `Entry ${i}: ` + (i % 2 ? 'old decision capsule '.repeat(1600) : 'working user material '.repeat(450)),
+	}));
+	messages[1].content = 'First standalone decision '.repeat(4400);
+	messages.push({ role: 'user', content: 'Current decision ' + 'stable text '.repeat(400) });
+	const req = { session, format: 'openai', body: { model: 'main', messages } };
+	await api({ op: 'configure', summaryModel: 'small' });
+	const prepare = () => api({ ...req, op: 'prepare' });
+	assert.equal((await prepare()).foldRecommended, true);
+	const { segments: [{ startId, endId, content }] } = await api({ ...req, op: 'overflow', proactive: true });
+	assert.match(content, /First standalone decision/);
+	const saved = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: [{ startId, endId, summary: auxSummary }] } });
+	assert.equal(saved.ok, true, saved.feedback);
+	await prepare();
+	messages.push({ role: 'assistant', content: 'Done' }, { role: 'user', content: 'Check the same inputs.' });
+	const next = await prepare();
+	const size = items => items.reduce((total, item) => total + defaultCountTokens(item.content), 0);
+	assert(size(messages) > 150000 && size(next.body.messages) < 150000);
+	assert.equal(next.foldRecommended, false);
+	assert.match(JSON.stringify(next.body), /The earlier notes settled/);
+	assert.doesNotMatch(JSON.stringify(next.body), /First standalone decision/);
+	assert((await api({ ...req, op: 'overflow', proactive: true })).segments.length > 0, 'Another fold is possible but not needed on this turn');
 });
 
 test('a fluent summary that loses a concrete error reference leaves the original messages available', async t => {
@@ -1084,13 +1158,13 @@ test('delegated segments keep the recent turn, the system text, reasoning and op
 		{ role: 'assistant', content: null, tool_calls: [{ id: 'call_pair', type: 'function', function: { name: 'lookup', arguments: '{"paired":true}' } }] },
 		{ role: 'tool', tool_call_id: 'call_pair', content: pad('TOOL_RESULT_PAIRED') },
 		{ role: 'user', content: pad('OLD_USER_THREE') },
-		{ role: 'assistant', content: null, reasoning_content: pad('REASONING_SENTINEL private chain') },
-		{ role: 'assistant', content: pad('OLD_ASSISTANT_TWO') },
+		{ role: 'assistant', reasoning_content: pad('REASONING_SENTINEL private chain'), content: pad('OLD_ASSISTANT_TWO') },
+		{ role: 'user', content: 'Keep both reports distinct.' },
 		{ role: 'assistant', content: pad('OLD_ASSISTANT_FOUR') },
 		{ role: 'user', content: pad('RECENT_USER_FIVE') },
 		{ role: 'assistant', content: null, tool_calls: [{ id: 'call_open', type: 'function', function: { name: 'lookup', arguments: '{"open":true}' } }] },
 		{ role: 'user', content: pad('LATEST_QUESTION') },
-		...Array.from({ length: 6 }, (_, i) => ({ role: 'assistant', content: pad(`TRAILING_DRAFT_${i}`) })),
+		{ role: 'assistant', content: pad('TRAILING_DRAFT_0') },
 	];
 	const api = createHost(dir); await api({ op: 'configure', summaryModel: 'vendor/aux' });
 	const req = { session: 'b4'.repeat(32), format: 'openai', body: { model: 'test', messages } };

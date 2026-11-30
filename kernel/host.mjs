@@ -1,6 +1,7 @@
 import { prepareHandoff, finishHandoff } from './handoff.mjs';
 import { startPayback, paybackProjection, observePayback, reserveFirstReplay, settleFirstReplay } from './payback.mjs';
 import { markFold, observeCache } from './cache.mjs';
+import { isDeepStrictEqual } from 'node:util';
 import { createCore, createInitialState, defaultConfig, defaultCountTokens, coveredMessageIds, createContentStore, createRenderRefsNode, makeIO, runPipeline, parseCompressArgs, COMPRESS_TOOL, COMPRESS_TOOL_OPENAI, COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL, ACP_STATUS_TOOL_OPENAI, ACP_STATUS_TOOL_RESPONSES } from 'acp-kernel';
 import { openaiToCore, coreToOpenai, responsesToCore, patchResponsesInput, anthropicToCore, coreToAnthropic } from 'acp-kernel/wire';
 import { applyRequestTitle, cleanTitle, taskSegment, wantsModelTitle } from './title.mjs';
@@ -11,6 +12,14 @@ const core = createCore();
 // CPA handles a genuine context refusal. The worker must not silently shorten untouched messages.
 const foldNodes = core.defaultNodes().filter(node => node.name !== 'emergency-truncate' && node.name !== 'render-refs');
 const taggedFoldNodes = [...foldNodes, createRenderRefsNode('text-only')];
+const advisoryFoldNodes = foldNodes.map(node => node.name !== 'nudge-inject' ? node : {
+	...node,
+	run(io, ctx) {
+		if (!io.state.blocks.some(block => block.active)) return node.run(io, ctx);
+		const tokenCount = io.messages.reduce((n, message) => n + ctx.countTokens(message.text ?? ''), 0);
+		return node.run(io, { ...ctx, tokenCount });
+	},
+});
 const baseConfig = { ...defaultConfig(200000), neverPreserveRecentTools: [] };
 const formats = {
 	openai: { decode: openaiToCore, tools: [COMPRESS_TOOL_OPENAI, ACP_STATUS_TOOL_OPENAI] },
@@ -33,48 +42,52 @@ function matchesSummaryPlan(before, after, planned) {
 }
 
 function planSummaries(record, messages, config, protectedMessageIds, proactive) {
-	const candidates = summarySegments(record, messages, config);
-	if (!candidates.length) return [];
 	const { state } = record;
+	const minimum = config.compress.minCompressRange;
+	const retainedIds = state.blocks.reduce((n, block) => n + block.effectiveMessageIds.length, 0);
+	const candidates = summarySegments(record, messages, config).map(segment => ({
+		...segment,
+		work: messages.length * (segment.end - segment.start + state.blocks.length + 2) + retainedIds,
+	}));
+	const shortPossible = !proactive && candidates.reduce((n, segment) => n + (segment.rawChars < minimum ? segment.rawChars : 0), 0) >= minimum;
+	// Required recovery considers both standalone ranges and batches. Keep the
+	// ordinary advisory path in conversation order to preserve its fold boundary.
+	if (!proactive) candidates.sort((a, b) => a.work - b.work || Number(a.rawChars < minimum) - Number(b.rawChars < minimum) || a.start - b.start);
+
+	// The pinned core scans the history per covered item and clones its state per probe.
+	let remaining = 8_000_000;
 	// A dry run needs a summary of legal length. This text never leaves the worker.
 	const summary = 'x'.repeat(Math.max(1, config.compress.minSummaryLength));
 	const fits = (segments, config) => {
+		const work = segments.reduce((n, segment) => n + segment.work, 0);
+		if (work > remaining) return false;
+		remaining -= work;
 		const ranges = segments.map(({ startId, endId }) => ({ startRef: startId, endRef: endId, summary }));
 		const planned = new Map(segments.map(s => [s.startId + ':' + s.endId, s.ids]));
 		const folded = core.applyCompression({ messages, state, config, ranges, protectedMessageIds });
 		return !folded.result.errors.length && matchesSummaryPlan(state, folded.state, planned);
 	};
-	const minimum = config.compress.minCompressRange;
-	const retainedIds = state.blocks.reduce((n, block) => n + block.effectiveMessageIds.length, 0);
-	// The pinned core scans the history per covered item and clones its state per probe.
-	let remaining = 8_000_000;
-	const probe = (segment, policy) => {
-		const work = messages.length * (segment.end - segment.start + state.blocks.length + 2) + retainedIds;
-		if (work > remaining) return false;
-		remaining -= work;
-		return fits([segment], policy);
-	};
-	const selected = [];
-	for (const segment of candidates) {
-		if (segment.rawChars < minimum || segment.start <= (selected.at(-1)?.end ?? -1) || !probe(segment, config)) continue;
-		if (proactive) return [segment];
-		selected.push(segment);
-		if (selected.length === maxSummarySegments) break;
-	}
-	if (proactive || selected.length === 1) return selected;
-	if (selected.length > 1) return fits(selected, config) ? selected : selected.slice(0, 1);
-
-	const short = candidates.filter(segment => segment.rawChars < minimum);
-	if (short.reduce((n, segment) => n + segment.rawChars, 0) < minimum) return [];
 	const structural = { ...config, compress: { ...config.compress, minCompressRange: 0 } };
-	let rawChars = 0;
-	for (const segment of short) {
-		if (segment.start <= (selected.at(-1)?.end ?? -1) || !probe(segment, structural)) continue;
-		selected.push(segment);
-		rawChars += segment.rawChars;
-		if (rawChars >= minimum || selected.length === maxSummarySegments) break;
+	const within = (segment, batch) => batch.some(other => segment.start <= other.end && other.start <= segment.end);
+	const byStart = (a, b) => a.start - b.start;
+	const strong = [], short = [];
+	let shortChars = 0, fallback = [];
+	for (const segment of candidates) {
+		if (segment.rawChars >= minimum) {
+			if (within(segment, strong) || !fits([segment], config)) continue;
+			if (proactive) return [segment];
+			strong.push(segment);
+			if (strong.length === maxSummarySegments) break;
+		} else if (shortPossible && !strong.length && shortChars < minimum && short.length < maxSummarySegments
+			&& !within(segment, short) && fits([segment], structural)) {
+			short.push(segment);
+			shortChars += segment.rawChars;
+			if (shortChars >= minimum && fits(short.sort(byStart), config)) fallback = short;
+		}
 	}
-	return rawChars >= minimum && fits(selected, config) ? selected : [];
+	if (!strong.length) return fallback;
+	strong.sort(byStart);
+	return strong.length === 1 || fits(strong, config) ? strong : strong.slice(0, 1);
 }
 
 function acceptProof(record, proof) {
@@ -128,13 +141,16 @@ function encodeClaudeMessages(messages, decoded) {
 	}), decoded.cacheControls);
 }
 
+function chatPrefix(messages) {
+	const first = messages.findIndex(message => message.role !== 'system' && message.role !== 'developer');
+	return first < 0 ? messages : messages.slice(0, first);
+}
+
 function encode(format, original, decoded, messages, feedback, tools) {
 	const body = { ...original, tools: [...(original.tools ?? []), ...tools] };
 	const reminder = feedback ? [{ role: 'user', content: 'Context tool result:\n' + feedback }] : [];
 	if (format === 'openai') {
-		const first = original.messages.findIndex(m => m.role !== 'system' && m.role !== 'developer');
-		const prefix = first < 0 ? original.messages : original.messages.slice(0, first);
-		body.messages = [...prefix, { role: 'system', content: guidance }, ...coreToOpenai(messages), ...reminder];
+		body.messages = [...chatPrefix(original.messages), { role: 'system', content: guidance }, ...coreToOpenai(messages), ...reminder];
 	} else if (format === 'claude') {
 		const system = Array.isArray(original.system) ? original.system : original.system ? [{ type: 'text', text: original.system }] : [];
 		body.system = [...system, { type: 'text', text: guidance }];
@@ -150,9 +166,7 @@ function encode(format, original, decoded, messages, feedback, tools) {
 function dedicatedBody(format, original, decoded, projected) {
 	if (format === 'openai-response') return { ...original, input: patchResponsesInput(decoded, projected) };
 	if (format === 'claude') return { ...original, messages: encodeClaudeMessages(projected, decoded) };
-	const first = original.messages.findIndex(m => m.role !== 'system' && m.role !== 'developer');
-	const prefix = first < 0 ? original.messages : original.messages.slice(0, first);
-	return { ...original, messages: [...prefix, ...coreToOpenai(projected)] };
+	return { ...original, messages: [...chatPrefix(original.messages), ...coreToOpenai(projected)] };
 }
 
 
@@ -200,7 +214,25 @@ export function createHost(directory) {
 			if (request.op === 'prepare') return { untrackedReplay: true, body: request.body };
 			throw new Error('The request no longer owns this replay revision');
 		}
-		const decoded = adapter.decode(request.body);
+		let decoded;
+		if (request.op === 'prepare' && request.format === 'openai') {
+			// The Chat codec cannot represent every caller message, even when it can decode the request.
+			let compatible = false;
+			try {
+				decoded = adapter.decode(request.body);
+				const source = request.body.messages;
+				compatible = isDeepStrictEqual(source, [...chatPrefix(source), ...coreToOpenai(decoded.msgs)]);
+			} catch { }
+			if (!compatible) {
+				const handoffTurn = decoded && prepareHandoff(record, decoded.msgs, store.handoffConsent);
+				if (handoffTurn) {
+					record.updatedAt = new Date().toISOString();
+					applyRequestTitle(record, decoded.msgs);
+					await store.put(record);
+				}
+				return { body: request.body, untrackedReplay: true, ...(handoffTurn ? { handoffTurn } : {}) };
+			}
+		} else decoded = adapter.decode(request.body);
 		const messages = decoded.msgs;
 		const users = new Map(messages.filter(m => m.role === 'user' && m.contentType !== 'tool-result').map(m => [m.id, m]));
 		// A user turn can span dozens of tool calls. Keep the entire active turn outside a fold.
@@ -247,7 +279,7 @@ export function createHost(directory) {
 			const named = cleanTitle(request.body.metadata?.session_title);
 			if (named) { record.title = named; record.titleSource = 'explicit'; }
 			else applyRequestTitle(record, messages);
-			const turn = runPipeline(dedicated || request.singleResponse ? foldNodes : taggedFoldNodes, makeIO(messages, record.state), {
+			const turn = runPipeline(dedicated || request.singleResponse ? advisoryFoldNodes : taggedFoldNodes, makeIO(messages, record.state), {
 				config, tokenCount: tokens, countTokens: defaultCountTokens, contentStore: createContentStore(),
 			});
 			record.state = { ...turn.state, lastPassIds: messages.map(m => m.id) };

@@ -239,7 +239,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		return nil, engineFailure(err)
 	}
 	if proof == nil {
-		return t.forwardReplay(ctx, emit)
+		return t.forwardReplay(ctx, emit, "")
 	}
 	output := continuationStream{format: t.req.Format, emit: emit}
 	feedback, marker, phase := "", "", "turn"
@@ -307,7 +307,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		}
 		if err := t.p.kernelCall(ctx, "prepare", fields, &prepared); err != nil {
 			if loop == 0 && errors.Is(err, errKernelRequestTooLarge) {
-				return t.forwardReplay(ctx, emit)
+				return t.forwardReplay(ctx, emit, "")
 			}
 			return nil, engineFailure(err)
 		}
@@ -316,7 +316,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			if loop != 0 {
 				return nil, kernelError("replay_changed", "The conversation changed during compression. No further model request was sent.", 409)
 			}
-			return t.forwardReplay(ctx, emit)
+			return t.forwardReplay(ctx, emit, prepared.HandoffTurn)
 		}
 		// The worker hands out a token only for a tail it saved for this very
 		// request; a round without one copies nothing and keeps no earlier text.
