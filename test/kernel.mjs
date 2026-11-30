@@ -839,26 +839,58 @@ test('a dedicated fold that does not shrink the context is refused and records n
 	assert.equal(offPlan.ok, false);
 });
 
-test('an oversized tool exchange cannot be absorbed by an adjacent delegated fold', async t => {
+for (const hasAlternative of [false, true]) test(`delegated folds skip unsafe tool turns ${hasAlternative ? 'and select a safe successor' : 'without requesting a summary'}`, async t => {
 	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-expanded-')); t.after(() => rm(dir, { recursive: true, force: true }));
 	const api = createHost(dir), session = '6'.repeat(64);
-	const req = {
-		session, format: 'openai', body: {
-			model: 'main', messages: [
-				{ role: 'user', content: 'start' },
-				{ role: 'assistant', reasoning_content: 'private', content: 'VISIBLE_DECISION '.repeat(475), tool_calls: [{ id: 'c1', type: 'function', function: { name: 'lookup', arguments: 'x'.repeat(8000) } }] },
-				{ role: 'tool', tool_call_id: 'c1', content: 'TOOL_PAYLOAD '.repeat(12000) },
-				...Array.from({ length: 30 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `Note ${i} ` + 'b'.repeat(800) })),
+	const oldExchange = [
+		{
+			role: 'assistant', content: [
+				{ type: 'thinking', thinking: 'PRIVATE_THINKING', signature: 'fixture-signature' },
+				{ type: 'text', text: 'VISIBLE_DECISION '.repeat(475) },
+				{ type: 'tool_use', id: 'toolu_fixture', name: 'lookup', input: { prefix: 'x'.repeat(8000) } },
 			]
+		},
+		{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_fixture', content: 'TOOL_PAYLOAD '.repeat(12000) }] },
+	];
+	const tail = Array.from({ length: 30 }, (_, i) => hasAlternative
+		? { role: i % 2 ? 'assistant' : 'user', content: `Safe note ${i}: ` + 'old decision '.repeat(1200) }
+		: { role: 'user', content: `Question ${i}` });
+	if (!hasAlternative) tail.push({ role: 'user', content: auxAsk });
+	const messages = [{ role: 'user', content: 'start' }, ...oldExchange, ...tail];
+	const req = { session, format: 'claude', body: { model: 'main', messages } };
+	const detail = () => api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
+	const apply = ranges => api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: ranges } });
+	await api({ op: 'configure', summaryModel: 'small' });
+	let segment;
+	for (let retry = 0; retry < 2; retry++) {
+		const prepared = await api({ ...req, op: 'prepare' });
+		assert.equal(prepared.foldRecommended, true);
+		assert.deepEqual(prepared.body, req.body);
+		const before = await detail();
+		for (const proactive of [false, true]) {
+			const { segments } = await api({ ...req, op: 'overflow', proactive });
+			assert.doesNotMatch(JSON.stringify(segments), /VISIBLE_DECISION|PRIVATE_THINKING|TOOL_PAYLOAD|toolu_fixture/);
+			if (hasAlternative) assert.match(segments[0]?.content, /Safe note 1:/);
+			else assert.deepEqual(segments, []);
+			if (proactive) [segment] = segments;
 		}
-	};
-	await api({ op: 'configure', summaryModel: 'small' }); await api({ ...req, op: 'prepare' });
-	const { segments } = await api({ ...req, op: 'overflow' });
-	const part = segments.find(s => s.content.includes('VISIBLE_DECISION'));
-	assert(part && !part.content.includes('TOOL_PAYLOAD'));
-	const attempt = await api({ ...req, op: 'tool', name: 'compress', args: { content: [{ startId: part.startId, endId: part.endId, summary: auxSummary }] } });
-	assert.equal(attempt.ok, false); assert.equal(attempt.marker, undefined);
-	assert.equal((await api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` })).blocks.length, 0);
+		assert.deepEqual(await detail(), before, 'A dry run cannot write a block, event, or estimate');
+	}
+	const unsafe = await apply([{ startId: 'm00003', endId: 'm00003', summary: auxSummary }]);
+	assert.equal(unsafe.ok, false, 'A stale unsafe proposal is still rejected at apply time');
+	assert.equal((await detail()).blocks.length, 0);
+	if (segment) {
+		const { startId, endId } = segment;
+		const fold = await apply([{ startId, endId, summary: auxSummary }]);
+		assert.equal(fold.ok, true, fold.feedback);
+		assert.equal((await detail()).blocks.length, 1);
+		const { body } = await api({ ...req, op: 'prepare' });
+		assert.deepEqual(body.messages[1], oldExchange[0]);
+		const toolResult = body.messages.flatMap(m => m.content).find(block => block?.type === 'tool_result');
+		assert.deepEqual(toolResult, oldExchange[1].content[0]);
+		assert.match(JSON.stringify(body), /The earlier notes settled/);
+		assert.doesNotMatch(JSON.stringify(body), /Safe note 1:/);
+	}
 });
 
 test('a fluent summary that loses a concrete error reference leaves the original messages available', async t => {
@@ -939,11 +971,11 @@ test('delegated segments keep the recent turn, the system text, reasoning and op
 	const messages = [
 		{ role: 'system', content: pad('SYSTEM_SENTINEL installation notes') },
 		{ role: 'user', content: pad('OLD_USER_ONE') },
-		{ role: 'assistant', content: null, reasoning_content: pad('REASONING_SENTINEL private chain') },
-		{ role: 'assistant', content: pad('OLD_ASSISTANT_TWO') },
 		{ role: 'assistant', content: null, tool_calls: [{ id: 'call_pair', type: 'function', function: { name: 'lookup', arguments: '{"paired":true}' } }] },
 		{ role: 'tool', tool_call_id: 'call_pair', content: pad('TOOL_RESULT_PAIRED') },
 		{ role: 'user', content: pad('OLD_USER_THREE') },
+		{ role: 'assistant', content: null, reasoning_content: pad('REASONING_SENTINEL private chain') },
+		{ role: 'assistant', content: pad('OLD_ASSISTANT_TWO') },
 		{ role: 'assistant', content: pad('OLD_ASSISTANT_FOUR') },
 		{ role: 'user', content: pad('RECENT_USER_FIVE') },
 		{ role: 'assistant', content: null, tool_calls: [{ id: 'call_open', type: 'function', function: { name: 'lookup', arguments: '{"open":true}' } }] },

@@ -329,6 +329,63 @@ func TestSummaryBodyIsStandaloneInEveryProtocol(t *testing.T) {
 	}
 }
 
+// An empty segment plan is what the worker returns when its own filter rejected
+// every proposed range. The turn must stay ordinary: the conversation model gets
+// the prepared bytes it got before, no summarizer runs and no fold is announced.
+func TestFilteredSegmentPlanKeepsEveryRepeatOnTheWorkingModel(t *testing.T) {
+	const prepared = `{"model":"conversation-model","messages":[{"role":"user","content":"prepared-safe-turn"}]}`
+	host := &hostTrace{answer: func(hostModelRequest) hostModelResponse { return chatAnswer("ordinary answer") }}
+	ops, summaries := map[string]int{}, []map[string]any{}
+	base := summaryTurn(t, host, ops, &summaries, map[string]any{"body": json.RawMessage(prepared), "foldRecommended": true, "summaryModel": "summary-alias"}, nil)
+	for i := 1; i <= 3; i++ {
+		turn := *base
+		payload, failure := turn.run(context.Background(), nil)
+		if failure != nil {
+			t.Fatalf("request %d failed: %+v", i, failure)
+		}
+		if len(host.requests) != i {
+			t.Fatalf("request %d made %d model calls", i, len(host.requests))
+		}
+		if last := host.requests[i-1]; last.Model != "conversation-model" || !bytes.Equal(last.Body, []byte(prepared)) {
+			t.Fatalf("request %d reached %s with %s", i, last.Model, last.Body)
+		}
+		if !bytes.Contains(payload, []byte("ordinary answer")) || bytes.Contains(payload, []byte("[ACP]")) {
+			t.Fatalf("request %d answered with %s", i, payload)
+		}
+		for _, record := range summaries {
+			if record["outcome"] == "saved" {
+				t.Fatalf("request %d claimed a fold without a segment: %v", i, record)
+			}
+		}
+	}
+	if ops["tool"] != 0 {
+		t.Fatalf("an empty segment plan still reached the compress tool: %v", ops)
+	}
+
+	// A real overflow after a filtered plan is not retried either: the filtered
+	// range is gone, so the provider's own refusal reaches the caller once.
+	overflowHost := &hostTrace{answer: func(hostModelRequest) hostModelResponse {
+		return hostModelResponse{StatusCode: http.StatusBadRequest, Body: []byte(`{"error":{"code":"context_length_exceeded","message":"prompt is too long"}}`)}
+	}}
+	overflowOps, overflowSummaries := map[string]int{}, []map[string]any{}
+	overflowTurn := summaryTurn(t, overflowHost, overflowOps, &overflowSummaries, map[string]any{"body": json.RawMessage(prepared), "foldRecommended": true, "summaryModel": "summary-alias"}, nil)
+	_, failure := overflowTurn.run(context.Background(), nil)
+	if failure == nil || failure.Code != "context_length_exceeded" || failure.HTTPStatus != http.StatusBadRequest {
+		t.Fatalf("failure = %+v", failure)
+	}
+	if len(overflowHost.requests) != 1 || overflowHost.requests[0].Model != "conversation-model" {
+		t.Fatalf("an overflow after a filtered plan was retried: %v", overflowHost.models())
+	}
+	if overflowOps["tool"] != 0 {
+		t.Fatalf("an overflow after a filtered plan still reached the compress tool: %v", overflowOps)
+	}
+	for _, record := range overflowSummaries {
+		if record["outcome"] == "saved" {
+			t.Fatalf("an overflow after a filtered plan claimed a fold: %v", record)
+		}
+	}
+}
+
 func TestRealOverflowWithoutADedicatedFoldRefusesWithoutRetrying(t *testing.T) {
 	host := &hostTrace{answer: func(req hostModelRequest) hostModelResponse {
 		if req.Model == "summary-alias" {

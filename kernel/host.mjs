@@ -21,6 +21,35 @@ const validTurn = value => typeof value === 'string' && turnPattern.test(value);
 const digest = value => typeof value === 'string' && digestPattern.test(value);
 const validReplay = saved => saved?.version === 1 && Number.isSafeInteger(saved.count) && saved.count > 0 && digest(saved.digest) && validTurn(saved.revision);
 
+function matchesSummaryPlan(before, after, planned) {
+	const additions = after.blocks.slice(before.blocks.length);
+	return additions.length === planned.size && additions.every(block => {
+		const ids = planned.get(block.startRef + ':' + block.endRef);
+		return ids && !block.directBlockIds.length && block.effectiveMessageIds.length === ids.size && block.effectiveMessageIds.every(id => ids.has(id));
+	});
+}
+
+function planSummaries(record, messages, config, protectedMessageIds, proactive) {
+	const candidates = summarySegments(record, messages, config, true);
+	if (!candidates.length) return [];
+	// The core needs text to simulate applying a fold. The placeholder stays off the wire and out of the store.
+	const summary = 'x'.repeat(Math.max(1, config.compress.minSummaryLength));
+	const fits = segments => {
+		const ranges = segments.map(({ startId, endId }) => ({ startRef: startId, endRef: endId, summary }));
+		const planned = new Map(segments.map(s => [s.startId + ':' + s.endId, s.ids]));
+		const folded = core.applyCompression({ messages, state: structuredClone(record.state), config, ranges, protectedMessageIds });
+		return !folded.result.errors.length && matchesSummaryPlan(record.state, folded.state, planned);
+	};
+	if (!proactive && candidates.length > 1 && fits(candidates)) return candidates;
+	const selected = [];
+	for (const segment of candidates) {
+		if (!fits([...selected, segment])) continue;
+		selected.push(segment);
+		if (proactive) break;
+	}
+	return selected;
+}
+
 function acceptProof(record, proof) {
 	if (proof?.version !== 1 || !Number.isSafeInteger(proof.count) || proof.count <= 0 || !digest(proof.full) || !digest(proof.prefix) || !validTurn(proof.turn)) return false;
 	const saved = record.replay;
@@ -131,9 +160,9 @@ export function createHost(directory) {
 		const dedicated = request.dedicated === true || Boolean(summaryModel);
 		const tokens = messages.reduce((n, m) => n + defaultCountTokens(m.text ?? ''), 0);
 		const tools = adapter.tools.filter(t => !(request.body.tools ?? []).some(existing => nameOf(existing) === nameOf(t)));
+		const protectedUserRefs = () => new Set(Array.from(users.keys(), id => record.state.messageRefs.byRaw[id]));
 		if (request.op === 'overflow') {
-			const planned = summarySegments(record, messages, config, true);
-			const segments = request.proactive ? planned.slice(0, 1) : planned;
+			const segments = planSummaries(record, messages, config, protectedUserRefs(), request.proactive);
 			return { segments: segments.map(({ startId, endId, content }) => ({ startId, endId, content })), titleSegment: dedicated && wantsModelTitle(record) ? taskSegment(messages, segments) : '' };
 		}
 		if (request.op === 'prepare') {
@@ -208,13 +237,15 @@ export function createHost(directory) {
 		}
 		let planned, protectedMessageIds;
 		if (dedicated || request.auxiliarySummary === true) {
-			planned = new Map(summarySegments(record, messages, config, true).map(s => [s.startId + ':' + s.endId, s.ids]));
-			if (!ranges.every(r => planned.has(r.startRef + ':' + r.endRef))) return reject('The proposed fold no longer matches the safe segments for this turn.');
-			// The plan already excludes the kernel's recent zone. Carve out intervening user
-			// messages; the coverage check below must still see and refuse any boundary expansion.
-			protectedMessageIds = new Set(Array.from(users.keys(), id => record.state.messageRefs.byRaw[id]));
+			const candidates = new Map(summarySegments(record, messages, config, true).map(s => [s.startId + ':' + s.endId, s.ids]));
+			planned = new Map();
+			protectedMessageIds = protectedUserRefs();
 			for (const r of ranges) {
-				const refs = evidenceRefs(messages, planned.get(r.startRef + ':' + r.endRef));
+				const key = r.startRef + ':' + r.endRef;
+				const ids = candidates.get(key);
+				if (!ids || planned.has(key)) return reject('The proposed fold no longer matches the safe segments for this turn.');
+				planned.set(key, ids);
+				const refs = evidenceRefs(messages, ids);
 				if ([...refs].some(id => !new RegExp('\\b' + id + '\\b').test(r.summary))) return reject('The summary omitted a concrete identifier from a constraint or error. No fold was saved.');
 			}
 		}
@@ -224,11 +255,8 @@ export function createHost(directory) {
 		if (additions.some(b => b.effectiveMessageIds.some(id => users.has(id)))) {
 			return reject('This range includes user messages. Choose completed assistant work or tool results only. No fold was saved.');
 		}
-		if (planned) {
-			if (additions.length !== ranges.length || additions.some(b => {
-				const supplied = planned.get(b.startRef + ':' + b.endRef);
-				return !supplied || b.directBlockIds.length || b.effectiveMessageIds.some(id => !supplied.has(id));
-			})) return reject('The kernel expanded a fold beyond the messages supplied to the summarizer. No fold was saved.');
+		if (planned && !matchesSummaryPlan(record.state, folded.state, planned)) {
+			return reject('The kernel would replace a different set of messages than the summarizer received. No fold was saved.');
 		}
 		const before = foldSavings(record.state.blocks), after = foldSavings(folded.state.blocks);
 		const delta = before.complete && after.complete ? after.coverage.knownTokens - before.coverage.knownTokens : null;
