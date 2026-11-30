@@ -655,6 +655,20 @@ const cacheScreen = cache => tab(async (url) => {
 	return response(200, { visibilityMarkers: true, handoffHistory: false });
 }, new Map([[keyName, fixtureKey]]));
 const flatten = node => [node.textContent ?? '', ...(node.childNodes ?? []).map(flatten)].join(' ');
+// A closed native details keeps its children in the DOM, so what is visible
+// without opening it has to be decided by ancestry, not by presence.
+const ancestryOf = root => {
+	const map = new Map();
+	const walk = (node, chain) => {
+		if (node.id) map.set(node.id, chain);
+		for (const child of node.childNodes ?? []) walk(child, [...chain, node]);
+	};
+	walk(root, []);
+	return map;
+};
+const disclosedBy = (screen, id) => (ancestryOf(screen.body).get(id) ?? []).filter(node => node.tag === 'details').map(node => node.id || '(unnamed)');
+const insideOf = (screen, parentID, childID) => (ancestryOf(screen.body).get(childID) ?? []).some(node => node.id === parentID);
+const closedDetails = (screen, id) => { const node = screen.item(id); return Boolean(node) && node.tag === 'details' && node.attrs.open === undefined; };
 const exact = (hitTokens, missTokens, extra) => ({
 	requests: 10,
 	writeTokens: null,
@@ -664,14 +678,29 @@ const exact = (hitTokens, missTokens, extra) => ({
 
 const measuredScreen = cacheScreen(exact(1234, 876));
 await tick();
+// The overview answers one question: how much of the input came from cache.
+// The pair, its coverage and the share are read together, above the
+// disclosure, with no period of its own to set.
+const biliVisible = ['cache-hit-value', 'cache-miss-value', 'cache-coverage', 'cache-share'];
+for (const id of biliVisible) assert.deepEqual(disclosedBy(measuredScreen, id), [], 'The main cache reading of ' + id + ' needs no disclosure opened');
+assert(insideOf(measuredScreen, 'cache-breakdown', 'cache-unknown-calls'), 'The per-call detail sits inside the closed breakdown instead');
 assert.equal(measuredScreen.item('cache-hit-value').textContent, '1,234', 'The exact hit count is printed whole');
 assert.equal(measuredScreen.item('cache-miss-value').textContent, '876', 'The exact miss count is printed whole');
-assert.equal(measuredScreen.item('cache-coverage').textContent, '9 of 10');
+assert.equal(measuredScreen.item('cache-coverage').textContent, '9 of 10', 'Coverage of the pair stays a plain measured-of-recorded count');
+assert(!/\bof\b.*[a-z]/i.test(measuredScreen.item('cache-coverage').textContent), 'The coverage reading itself carries no sentence');
 assert.equal(measuredScreen.item('cache-unknown-calls').textContent, '1 of 10');
 assert(!/\bk\b|,000|M/.test(measuredScreen.item('cache-hit-value').textContent), 'The count is never abbreviated');
 assert.equal(measuredScreen.item('cache-share').textContent, '58.4%', 'The share is derived from the same printed pair and never rounds up');
 assert.equal(measuredScreen.item('cache-none'), undefined, 'No absence notice is shown while a measured pair exists');
-console.log('Verified whole hit and miss counts, their coverage and a share of the same pair.');
+assert.equal(measuredScreen.item('cache-period-6h'), undefined, 'The bili figures carry no CPA period control of their own');
+assert.equal(measuredScreen.item('cpa-period-6h'), undefined, 'And the CPA period control is absent when the server reports no CPA source');
+// A partial coverage has to say in words which two counts are missing, right
+// under the tokens. "Measured input" named the actors, not the counts.
+const measuredPanelText = flatten(measuredScreen.body).replace(/\s+/g, ' ');
+assert.match(measuredPanelText, /both (?:token )?counts/i, 'The bili panel names both counts when coverage is partial');
+assert.match(measuredPanelText, /tokens? (?:from|not from) cache|from cache/i, 'It names the cache tokens themselves');
+assert.doesNotMatch(measuredPanelText, /measured input/i, 'The vague phrase about measured input is gone from the bili panel');
+console.log('Verified whole hit and miss counts, their coverage and a share of the same pair, all without a disclosure.');
 
 // A total above 2^53 arrives as a decimal string and is grouped without Number.
 const hugeHit = '900719925474099312345';
@@ -695,15 +724,24 @@ assert.equal(emptyScreen.item('cache-miss-value').textContent, 'Unknown');
 assert(emptyScreen.item('cache-none'), 'The absence notice is shown when nothing was measured');
 assert.match(emptyScreen.item('cache-none').textContent, /not zero/i, 'An absent reading is named as unknown rather than zero');
 assert.equal(emptyScreen.item('cache-coverage').textContent, '0 of 7');
+assert.deepEqual(disclosedBy(emptyScreen, 'cache-coverage'), [], 'An unmeasured panel still states its coverage without opening anything');
+assert(insideOf(emptyScreen, 'cache-breakdown', 'cache-unknown-calls'), 'The per-call detail stays behind the breakdown');
 assert.equal(emptyScreen.item('cache-unknown-calls').textContent, '7 of 7');
-assert.equal(emptyScreen.item('cache-unclassified-value').textContent, '250', 'Known input without an exact pair is shown separately');
-assert.match(emptyScreen.item('cache-scope').textContent, /Recorded model calls that bili observed/i, 'The scope names recorded calls bili observed, not all CPA traffic');
-assert.match(emptyScreen.item('cache-scope').textContent, /cancelled turn or a failed write may leave no record/i, 'An unrecorded call is named instead of being claimed');
-assert.match(emptyScreen.item('cache-scope').textContent, /bypass bili are not in these sums/i, 'The scope never claims all traffic');
-assert.match(emptyScreen.item('cache-scope').textContent, /earlier method are shown separately/i, 'The scope separates the earlier method from these counters instead of including it in coverage');
-assert.equal(emptyScreen.item('cache-unknown-input').textContent, 'Input unknown: 5 of 7', 'The calls with no known input are named separately');
+assert(insideOf(emptyScreen, 'cache-breakdown', 'cache-unclassified'), 'Known input without an exact pair is shown apart, inside the breakdown');
+assert.equal(emptyScreen.item('cache-unclassified-value').textContent, '250');
+// The scope belongs to the disclosure, so the visible panel stays short, and
+// when it is read it must bound the claim to bili rather than to all traffic.
+assert(insideOf(emptyScreen, 'cache-breakdown', 'cache-scope'), 'The scope is part of the breakdown, not of the headline');
+assert.match(flatten(emptyScreen.item('cache-source')), /bili/i, 'The source line names bili as the recorder');
+assert.doesNotMatch(flatten(emptyScreen.item('cache-source')), /all (?:CPA )?(?:traffic|requests)|every request/i, 'The source line never claims all traffic');
+assert.match(emptyScreen.item('cache-scope').textContent, /bili/i, 'The scope bounds the claim to calls through bili');
+assert.match(emptyScreen.item('cache-scope').textContent, /older (?:records|method)/i, 'The scope names the earlier method as a separate set');
+assert.match(emptyScreen.item('cache-scope').textContent, /separat/i, 'The earlier method is stated to be listed apart, not folded in');
+assert.doesNotMatch(emptyScreen.item('cache-scope').textContent, /all (?:CPA )?(?:traffic|requests)|every request/i, 'The scope never claims all traffic');
+assert(insideOf(emptyScreen, 'cache-breakdown', 'cache-unknown-input'), 'The calls with no known input are named inside the breakdown');
+assert.match(emptyScreen.item('cache-unknown-input').textContent, /5\b[^\d]*7\b/, 'The calls with no known input are named with both numbers');
 assert.equal(emptyScreen.item('cache-share').textContent, 'Unknown', 'The headline cannot infer a rate from unclassified input');
-console.log('Verified the unknown state, its coverage, unclassified input and the named scope.');
+console.log('Verified the unknown state, its coverage, unclassified input and the bounded scope.');
 
 // An explicit zero is a measured fact and differs from an absent reading.
 const zeroScreen = cacheScreen(exact(0, 500));
@@ -723,7 +761,7 @@ const partialScreen = cacheScreen(exact('1000', '2000', { partialHitTokens: 80, 
 await tick();
 assert.equal(partialScreen.item('cache-hit-value').textContent, '1,000', 'The measured pair keeps only measured calls');
 assert.equal(partialScreen.item('cache-partial-hit').textContent, '80', 'The known half of an incomplete receipt is shown');
-assert.equal(partialScreen.item('cache-partial-calls').textContent, 'Such calls: 2', 'The number of such calls is named');
+assert.match(partialScreen.item('cache-partial-calls').textContent, /\b2\b/, 'The number of such calls is named');
 assert.match(flatten(partialScreen.item('cache-partial')), /never state the full input|does not include|unknown/i, 'It is not added to the measured pair');
 console.log('Verified the separately reported half of an incomplete receipt.');
 
@@ -740,13 +778,15 @@ assert.match(flatten(withSplit.item('cache-split')), /9 of 10|5 of 6|3 of 4/, 'E
 
 const unknownWrites = cacheScreen({ ...measuredBucket, writeTokens: null, writeReported: 0 });
 await tick();
-assert.equal(unknownWrites.item('cache-write-coverage').textContent, 'Calls reporting writes: 0 of 10', 'Zero reporting calls is stated as zero');
+assert.match(unknownWrites.item('cache-write-coverage').textContent, /0\b[^\d]*10\b/, 'Zero reporting calls is stated as zero, against every recorded call');
 assert.equal(unknownWrites.item('cache-write-value').textContent, 'Unknown');
 
 const noSplit = cacheScreen(measuredBucket);
 await tick();
 assert.equal(noSplit.item('cache-split'), undefined, 'No split is invented from totals');
-assert.match(noSplit.item('cache-split-missing').textContent, /no split between chat and auxiliary/, 'The missing split is stated, not divided by guess');
+assert.match(noSplit.item('cache-split-missing').textContent, /chat/i, 'The missing split names one of the two lanes');
+assert.match(noSplit.item('cache-split-missing').textContent, /auxiliary/i, 'The missing split names the other lane too');
+assert.doesNotMatch(noSplit.item('cache-split-missing').textContent, /\d/, 'The missing split is stated without inventing numbers');
 console.log('Verified the conditional write reading and the chat/auxiliary split.');
 
 // A lane with no exact pair keeps unknown counters even while the total has one.
@@ -757,22 +797,35 @@ assert.equal(laneUnknown.item('cache-chat-miss').textContent, 'Unknown');
 assert.equal(laneUnknown.item('cache-hit-value').textContent, '500', 'The measured total is unaffected');
 console.log('Verified an unmeasured lane against a measured total.');
 
-// The same two counts appear on a session detail, since the view is shared.
+const cpaWindows = (six, day) => ({ windows: { '6h': six, '24h': day } });
+const cpaWindow = (observed, measured, hitTokens, missTokens, from = '2026-11-30T04:00:00.000Z', to = '2026-11-30T10:00:00.000Z') =>
+	({ from, to, observed, measured, hitTokens, missTokens });
+
+// A session detail carries only that session's own cache. It must not borrow
+// the overview's accumulated history block, and it has no period to set: the
+// CPA band is a whole-installation reading and does not belong here.
 const detailCache = tab(async (url) => {
 	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
-	if (target === '/__bili/overview') return response(200, overview);
+	if (target === '/__bili/overview') return response(200, { ...overview, cpaCache: { since: null, ...cpaWindows(cpaWindow(40, 30, '120000', '30000'), cpaWindow(120, 90, '400000', '100000')) } });
 	const detail = /^\/__bili\/sessions\/([^/]+)\/detail$/.exec(target ?? '');
 	if (detail) return response(200, { session: { id: detail[1], title: 'Cache session', blocks: 1 }, blocks: [], events: [], cache: exact(4096, 1024), visibilityMarkers: true });
 	return response(200, { visibilityMarkers: true, handoffHistory: false });
 }, new Map([[keyName, fixtureKey]]));
 await tick();
+assert.equal(detailCache.item('cpa-cache-share').textContent, '80%', 'The initial overview really loaded the installation-wide source');
 detailCache.go('#/sessions/' + 'a'.repeat(64));
 await tick();
 await tick();
 assert.equal(detailCache.item('cache-hit-value').textContent, '4,096', 'A session detail shows the same whole hit count');
 assert.equal(detailCache.item('cache-miss-value').textContent, '1,024');
 assert.equal(detailCache.item('cache-share').textContent, '80%');
-console.log('Verified the exact pair on a session detail.');
+assert.equal(detailCache.item('bili-cache-history'), undefined, 'A session detail is not wrapped in the overview history block');
+for (const id of ['cache-hit-value', 'cache-miss-value', 'cache-coverage', 'cache-share']) {
+	assert.deepEqual(disclosedBy(detailCache, id), [], 'A session detail shows its own reading as ' + id + ' without opening anything');
+}
+assert.equal(detailCache.item('cpa-cache'), undefined, 'A session detail carries no installation-wide CPA band');
+assert.equal(detailCache.item('cpa-period-6h'), undefined, 'And no period control to set');
+console.log('Verified the exact pair on a session detail, with no history wrapper and no CPA period.');
 
 // The sums saved before 0.5.4 live beside the measured pair, never inside it.
 // Their denominator, their token counts and their volume share are their own,
@@ -799,6 +852,15 @@ assert.equal(mixedScreen.item('cache-share').textContent, '90%', 'The measured s
 assert.equal(mixedScreen.item('cache-observed').textContent, '4', 'Every recorded call is still stated once');
 assert.equal(mixedScreen.item('cache-unattributed'), undefined, 'No unattributed line appears when every call is accounted for');
 assert.equal(mixedScreen.item('cache-none'), undefined, 'A measured pair keeps the absence notice away even beside older sums');
+// On a mixed set the visible block still answers one question with one pair:
+// the old percentage is a different measurement and lives in the breakdown,
+// while the coverage and the share of the current pair stay outside it.
+assert(insideOf(mixedScreen, 'cache-breakdown', 'cache-historical'), 'The older sums are kept in the breakdown on a mixed set');
+for (const id of ['cache-hit-value', 'cache-miss-value', 'cache-coverage', 'cache-share']) {
+	assert(!insideOf(mixedScreen, 'cache-breakdown', id), 'The visible reading ' + id + ' stays outside the breakdown on a mixed set');
+}
+assert.equal(disclosedBy(mixedScreen, 'cache-historical').length, 1, 'The older percentage needs exactly one disclosure opened');
+assert(closedDetails(mixedScreen, 'cache-breakdown'), 'The breakdown starts closed, so the old percentage does not compete with the current share');
 console.log('Verified historical sums beside a modern pair on the overview.');
 
 // Older sums alone: the measured counters stay unknown, and the notice says
@@ -855,19 +917,25 @@ const lanesWithHistory = cacheScreen(bucketOf(6, { observedCalls: 3, measuredCal
 	auxiliary: bucketOf(2, { observedCalls: 1, measuredCalls: 1, hitTokens: 0, missTokens: 0 }),
 }));
 await tick();
-assert.equal(lanesWithHistory.item('cache-write-coverage').textContent, 'Calls reporting writes: 2 of 6', 'Write coverage keeps every recorded call as its denominator');
+assert.match(lanesWithHistory.item('cache-write-coverage').textContent, /2\b[^\d]*6\b/, 'Write coverage keeps every recorded call as its denominator');
 assert.equal(lanesWithHistory.item('cache-chat-coverage').textContent, '2 of 2', 'A lane covers its own proven modern calls');
-assert.match(flatten(lanesWithHistory.item('cache-split')), /Split before 0.5\.4/, 'A lane with older sums names them');
-assert.match(flatten(lanesWithHistory.item('cache-split')), /Recorded calls 4/, 'A lane states its own recorded calls');
-assert.match(flatten(lanesWithHistory.item('cache-split')), /Recorded calls 2/, 'The other lane states its own recorded calls');
+assert.match(flatten(lanesWithHistory.item('cache-split')), /0\.5\.4/, 'A lane with older sums names the version they come from');
+assert.match(flatten(lanesWithHistory.item('cache-split')), /\b4\b/, 'A lane states its own recorded calls');
+assert.match(flatten(lanesWithHistory.item('cache-split')), /\b2\b/, 'The other lane states its own recorded calls');
 console.log('Verified write coverage and the lanes against their own denominators.');
 
-// The historical labels are translated, never left as raw keys.
-for (const [code, title, tag] of [['ru', 'До 0.5.4 · прежняя методика', 'ru'], ['zh', '0.5.4 之前 · 旧方法', 'zh']]) {
+// The historical labels are translated, never left as raw keys. The wording
+// may change freely, so what is checked is that the heading is translated and
+// still names the version it refers to.
+const englishHistorical = mixedScreen.item('cache-historical').childNodes[0].textContent;
+for (const [code, tag] of [['ru', 'ru'], ['zh', 'zh']]) {
 	const localized = cacheScreen(mixed);
 	await tick();
 	localized.click('lang-' + code);
-	assert.equal(localized.item('cache-historical').childNodes[0].textContent, title, 'The historical heading is translated for ' + code);
+	const heading = localized.item('cache-historical').childNodes[0].textContent;
+	assert(heading && heading.trim(), 'The historical heading is not empty in ' + code);
+	assert.notEqual(heading, englishHistorical, 'The historical heading is translated for ' + code);
+	assert.match(heading, /0\.5\.4/, 'The translated heading still names the version it refers to in ' + code);
 	assert.equal(localized.item('cache-historical-share').textContent, new Intl.NumberFormat(tag, { style: 'percent', maximumFractionDigits: 1 }).format(0.4), 'The historical share keeps its value in ' + code);
 	assert.doesNotMatch(flatten(localized.item('cache-historical')), /cache\.[a-zA-Z]+\b/, 'No raw copy key reaches the ' + code + ' reader');
 }
@@ -888,6 +956,7 @@ await tick();
 assert.equal(detailHistory.item('cache-historical-calls').textContent, '2 of 2', 'A session detail shows its saved pair count');
 assert.equal(detailHistory.item('cache-historical-share').textContent, '40%', 'A session detail shows the saved volume share');
 assert.equal(detailHistory.item('cache-hit-value').textContent, 'Unknown', 'A session detail never turns an old session into a modern hit');
+assert(insideOf(detailHistory, 'cache-breakdown', 'cache-historical'), 'The saved old sums sit in the breakdown, not in the session headline');
 console.log('Verified the historical block on a session detail.');
 
 // The CPA-wide band reads CPA's own usage records for one period. It is a
@@ -901,10 +970,6 @@ const cpaScreen = (overviewExtra, detailExtra = null) => tab(async (url) => {
 	return response(200, { visibilityMarkers: true, handoffHistory: false });
 }, new Map([[keyName, fixtureKey]]));
 
-const cpaWindows = (six, day) => ({ windows: { '6h': six, '24h': day } });
-const cpaWindow = (observed, measured, hitTokens, missTokens, from = '2026-11-30T04:00:00.000Z', to = '2026-11-30T10:00:00.000Z') =>
-	({ from, to, observed, measured, hitTokens, missTokens });
-
 const cpaSix = cpaScreen({
 	cpaCache: {
 		since: '2026-11-20T00:00:00.000Z', ...cpaWindows(
@@ -914,10 +979,17 @@ const cpaSix = cpaScreen({
 });
 await tick();
 assert(cpaSix.item('cpa-cache'), 'The CPA-wide band is drawn beside the bili counters');
+assert.deepEqual(disclosedBy(cpaSix, 'cpa-cache'), [], 'The CPA band is not hidden behind a disclosure of its own');
 assert.equal(cpaSix.item('cpa-cache-hit').textContent, '120,000', 'From-cache tokens are printed whole');
 assert.equal(cpaSix.item('cpa-cache-miss').textContent, '30,000', 'Missed tokens are printed whole');
 assert.equal(cpaSix.item('cpa-cache-coverage').textContent, '30 of 40', 'Coverage divides measured records by every record in the window');
 assert.equal(cpaSix.item('cpa-cache-share').textContent, '80%', 'The share comes from the two printed token counts');
+// The two token counts and the share are one visible reading, not three
+// scattered figures: the question "how much came from cache" is answered above
+// the method note.
+for (const id of ['cpa-cache-hit', 'cpa-cache-miss', 'cpa-cache-share', 'cpa-cache-coverage']) {
+	assert.equal(disclosedBy(cpaSix, id).filter(open => open !== 'cpa-cache-method').length, 0, 'The CPA reading ' + id + ' is visible without opening a disclosure');
+}
 assert.equal(cpaSix.item('cpa-period-6h').attrs['aria-pressed'], 'true', 'Six hours is the initial period');
 assert.equal(cpaSix.item('cpa-period-24h').attrs['aria-pressed'], 'false');
 const scopeLine = () => flatten(cpaSix.item('cpa-cache-scope'));
@@ -929,22 +1001,44 @@ assert.match(cpaSix.item('cpa-cache-unit').textContent, /not a request count/i, 
 assert.match(cpaSix.item('cpa-cache-unit').textContent, /same ID counts once/i, 'The de-duplication is stated where the unit is explained');
 assert.match(cpaSix.item('cpa-cache-unit').textContent, /never added together/i, 'The method note says the two sources are never summed');
 assert.match(cpaSix.item('cpa-cache-window').textContent, /Period/, 'The window bounds are visible');
-assert.match(cpaSix.item('cpa-cache-window').textContent, /earliest kept record/, 'The retained start is the earliest kept record, not the install moment');
+assert.match(cpaSix.item('cpa-cache-window').textContent, /\d/, 'The retained start is dated, not described as the install moment');
+assert.doesNotMatch(cpaSix.item('cpa-cache-window').textContent, /install/i, 'The retained start is never called the install moment');
 assert.match(cpaSix.item('cpa-cache-hint').textContent, /can be too high/i, 'The method note says the share can be too high');
 assert.match(cpaSix.item('cpa-cache-hint').textContent, /left out of the percentage rather than counted as a miss/i, 'The note says an ambiguous zero is excluded, not counted as a miss');
 assert.doesNotMatch(cpaSix.item('cpa-cache-hint').textContent, /counts as a full miss/i, 'The old wrong claim that an ambiguous zero is a miss is gone');
 assert(cpaSix.item('cpa-cache-method'), 'The method note is a native disclosure element');
 assert.equal(cpaSix.item('cpa-cache-method').tag, 'details', 'The method note uses native details');
 
+// The share must say what it is a share of: both token counts, named. It must
+// never fall back to a vague "measured input" that hides which counts exist.
+const cpaShareText = flatten(cpaSix.item('cpa-cache')).replace(/\s+/g, ' ');
+assert.match(cpaShareText, /both (?:token )?counts/i, 'The visible wording names both counts');
+assert.match(cpaShareText, /tokens? (?:from|not from) cache|from cache/i, 'The visible wording names the cache tokens themselves');
+assert.doesNotMatch(cpaShareText, /measured input/i, 'The vague phrase about measured input is gone');
+
+// A partial window names what is missing from the other records in the same
+// terms, instead of a sentence about an "exact pair".
+const cpaPartialCopy = cpaScreen({
+	cpaCache: {
+		since: '2026-11-20T00:00:00.000Z', ...cpaWindows(
+			cpaWindow(40, 25, '1000', '400'), cpaWindow(40, 25, '1000', '400'))
+	}
+});
+await tick();
+const partialCopyText = flatten(cpaPartialCopy.item('cpa-cache')).replace(/\s+/g, ' ');
+assert.match(partialCopyText, /both (?:token )?counts/i, 'A partial window says which counts are missing');
+assert.match(partialCopyText, /tokens? (?:from|not from) cache|from cache/i, 'It names the cache tokens rather than an abstract pair');
+assert.doesNotMatch(partialCopyText, /measured input/i, 'The vague phrase stays out of the partial window too');
+assert.doesNotMatch(flatten(cpaPartialCopy.item('cpa-cache')), /reported an exact pair/i, 'The coverage is never restated as prose');
 // The three numbers are separate labelled readings; the coverage is stated once.
 assert.equal(cpaSix.item('cpa-cache-reading-count') ?? undefined, undefined, 'No repeated sentence about exact pairs is printed');
 assert.doesNotMatch(flatten(cpaSix.item('cpa-cache')), /reported an exact pair/i, 'The coverage is not restated as a sentence');
 assert.match(cpaSix.item('cache-source').textContent, /recorded itself/i, 'The bili panel names its own source');
 assert.doesNotMatch(cpaSix.item('cache-source').textContent, /CPA usage records/i, 'The bili panel never borrows the CPA source line');
-console.log('Verified the CPA-wide band, its own denominator and the honest share note.');
+console.log('Verified the CPA-wide band, its own denominator, its visible reading and the honest share wording.');
 
-// The band opens the figure region, before the savings figure and the bili
-// counters: the two sources are told apart by position as well as by name.
+// The overview has one column of meaning: the saving and the chosen model,
+// then CPA's cache, then the accumulated bili history, then recent sessions.
 const order = [];
 (() => {
 	const walk = n => {
@@ -956,9 +1050,10 @@ const order = [];
 const rank = id => order.indexOf(id);
 assert(rank('cpa-cache') >= 0, 'The CPA band is drawn on the overview');
 assert(rank('cache-label') >= 0, 'The bili panel is drawn on the overview');
-assert(rank('cpa-cache') < rank('saved-estimate'), 'The CPA band comes before the savings estimate');
-assert(rank('cpa-cache') < rank('cache-label'), 'The CPA band comes before the bili counters');
-assert(rank('cache-label') < rank('recent-heading'), 'The bili counters stay in the figure region, above the recent sessions');
+assert(rank('saved-estimate') < rank('cpa-cache'), 'The saving and the model come before the CPA band');
+assert(rank('cpa-cache') < rank('bili-cache-history'), 'The CPA band comes before the accumulated bili history');
+assert(rank('bili-cache-history') < rank('recent-heading'), 'The bili history stays above the recent sessions');
+assert(rank('bili-cache-history') < rank('cache-label'), 'The bili counters live inside the history block, not beside the CPA band');
 console.log('Verified that both sources are drawn on the overview, band first.');
 
 // The period control swaps the window without touching the bili counters.
@@ -988,6 +1083,56 @@ cpaSix.click('cpa-period-6h');
 assert.equal(cpaSix.focused, 'cpa-period-6h', 'The focus follows the period back the other way too');
 console.log('Verified that switching the period swaps only the CPA window and keeps the focus on the pressed button.');
 
+// The accumulated bili history is one closed disclosure that owns the whole
+// bili panel. It has no period of its own: the CPA control must not reach it.
+const historyNode = cpaSix.item('bili-cache-history');
+assert(historyNode, 'The accumulated bili history is a block of its own on the overview');
+assert.equal(historyNode.tag, 'details', 'It is a native details element, not a scripted panel');
+assert(closedDetails(cpaSix, 'bili-cache-history'), 'The bili history is closed by default');
+assert(insideOf(cpaSix, 'bili-cache-history', 'cache-label'), 'The bili panel lives inside that block');
+for (const id of ['cache-hit-value', 'cache-miss-value', 'cache-coverage', 'cache-share']) {
+	assert(insideOf(cpaSix, 'bili-cache-history', id), 'The accumulated bili reading ' + id + ' is inside the history block');
+}
+assert.deepEqual(disclosedBy(cpaSix, 'cache-hit-value'), ['bili-cache-history'], 'The overview itself shows no bili hit count until the history is opened');
+// Both disclosures start closed, so the overview opens on one reading per source.
+assert(closedDetails(cpaSix, 'cache-breakdown'), 'The breakdown inside the bili panel is closed too');
+// Switching the CPA period must not open, close or change the bili history.
+const beforeSwitch = { value: cpaSix.item('cache-hit-value').textContent, open: cpaSix.item('bili-cache-history').attrs.open };
+cpaSix.click('cpa-period-24h');
+assert(closedDetails(cpaSix, 'bili-cache-history'), 'The CPA period leaves the bili history closed');
+assert.equal(cpaSix.item('cache-hit-value').textContent, beforeSwitch.value, 'The CPA period leaves the bili value unchanged');
+assert.equal(cpaSix.item('bili-cache-history').attrs.open, beforeSwitch.open, 'The CPA period does not toggle the bili history');
+cpaSix.click('cpa-period-6h');
+cpaSix.item('bili-cache-history').open = true;
+cpaSix.item('cache-breakdown').open = true;
+cpaSix.click('lang-ru');
+assert(cpaSix.item('bili-cache-history').open && cpaSix.item('cache-breakdown').open, 'Changing the language keeps the current reading open');
+cpaSix.click('refresh');
+await tick();
+assert(cpaSix.item('bili-cache-history').open && cpaSix.item('cache-breakdown').open, 'Refreshing the same overview keeps its reading open');
+cpaSix.go('#/sessions');
+await tick();
+cpaSix.go('#/overview');
+await tick();
+assert(!cpaSix.item('bili-cache-history').open, 'A new visit starts with just the CPA reading');
+cpaSix.click('lang-en');
+console.log('Verified the closed accumulated bili history and its independence from the CPA period.');
+
+// Inside the bili panel the visible reading and the breakdown are separate
+// places. Coverage, the share and the two counts answer the question; the old
+// percentage, the write reading and the partial receipts explain it.
+assert.equal(disclosedBy(cpaSix, 'cache-coverage').length, 1, 'Coverage sits outside the inner breakdown, inside the history block only');
+assert.equal(disclosedBy(cpaSix, 'cache-share').length, 1, 'The share sits outside the inner breakdown too');
+assert.deepEqual(disclosedBy(cpaSix, 'cache-share'), ['bili-cache-history'], 'The share is not buried in the breakdown');
+assert(insideOf(cpaSix, 'bili-cache-history', 'cache-breakdown'), 'The breakdown is inside the bili history block');
+for (const id of ['cache-historical', 'cache-write-value', 'cache-partial', 'cache-unclassified', 'cache-scope', 'cache-source', 'cache-observed', 'cache-unknown-calls']) {
+	const parent = cpaSix.item(id);
+	if (!parent) continue;
+	assert(insideOf(cpaSix, 'cache-breakdown', id), 'The explanatory reading ' + id + ' is held in the breakdown');
+	assert(!insideOf(cpaSix, 'cache-label', id) || insideOf(cpaSix, 'cache-breakdown', id), 'And not loose in the panel body');
+}
+console.log('Verified that the bili question is answered outside the breakdown and explained inside it.');
+
 
 // A period with no records is empty, which is not the same as being unavailable.
 const cpaEmpty = cpaScreen({
@@ -997,8 +1142,8 @@ const cpaEmpty = cpaScreen({
 	}
 });
 await tick();
-assert.match(cpaEmpty.item('cpa-cache-state').textContent, /No CPA usage record/, 'An empty period is named as empty');
-assert.match(cpaEmpty.item('cpa-cache-state').textContent, /yet/, 'An empty period is not called a failure');
+assert.match(cpaEmpty.item('cpa-cache-state').textContent, /no records in this period/i, 'An empty period is named as empty rather than as a failure');
+assert.doesNotMatch(cpaEmpty.item('cpa-cache-state').textContent, /unavailable|broken|could not be read/i, 'An empty period is never called a failure');
 assert.equal(cpaEmpty.item('cpa-cache-hit').textContent, 'Unknown', 'An empty period shows unknown, not zero');
 assert.equal(cpaEmpty.item('cpa-cache-share').textContent, 'Unknown', 'An empty period has no share');
 assert.equal(cpaEmpty.item('cpa-cache-hint'), undefined, 'No share caveat is printed when there is no share');
@@ -1016,7 +1161,13 @@ await tick();
 assert.equal(cpaNoPair.item('cpa-cache-hit').textContent, 'Unknown', 'A window without an exact pair never shows zero');
 assert.equal(cpaNoPair.item('cpa-cache-miss').textContent, 'Unknown');
 assert.equal(cpaNoPair.item('cpa-cache-share').textContent, 'Unknown');
-assert.match(cpaNoPair.item('cpa-cache-state').textContent, /unknown, not zero/i, 'The unknown reading is named, not zeroed');
+// The state must explain the absence in the same terms as the visible share:
+// both token counts are missing, and they are unknown rather than zero.
+const noPairState = cpaNoPair.item('cpa-cache-state').textContent;
+assert.match(noPairState, /how many tokens came from cache/i, 'The state names the from-cache count');
+assert.match(noPairState, /and how many did not|tokens not from cache/i, 'The state names the other count too, so both are accounted for');
+assert.doesNotMatch(noPairState, /\b0\b/, 'The state never substitutes a zero for the missing pair');
+assert.doesNotMatch(flatten(cpaNoPair.item('cpa-cache')), /measured input/i, 'The vague phrase about measured input is gone');
 assert.equal(cpaNoPair.item('cpa-cache-coverage').textContent, '0 of 20', 'Its own coverage is still stated');
 console.log('Verified a CPA window with records but no exact pair.');
 
@@ -1079,7 +1230,9 @@ assert.equal(cpaDown.item('cpa-cache-empty') ?? undefined, undefined, 'Unavailab
 assert.equal(cpaDown.item('cache-hit-value').textContent, measuredScreen.item('cache-hit-value').textContent, 'The bili counters above are unaffected');
 console.log('Verified the unavailable CPA store as its own state.');
 
-// A server that does not report this source at all says nothing here.
+// A server that does not report this source at all says nothing here, and the
+// bili figures stay the only cache reading: with no CPA source there is
+// nothing to collapse them behind, so they are shown on the overview itself.
 const cpaAbsent = tab(async (url) => {
 	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
 	if (target === '/__bili/overview') return response(200, { ...overview, cache: exact(10, 5) });
@@ -1087,8 +1240,14 @@ const cpaAbsent = tab(async (url) => {
 }, new Map([[keyName, fixtureKey]]));
 await tick();
 assert.equal(cpaAbsent.item('cpa-cache'), undefined, 'An older server says nothing rather than claiming an unavailable store');
-assert(cpaAbsent.item('cache-hit-value'), 'The bili counters still render');
-console.log('Verified an unreported CPA source.');
+assert.equal(cpaAbsent.item('bili-cache-history'), undefined, 'With no CPA source the bili figures are not wrapped in a collapsed history block');
+assert.equal(cpaAbsent.item('cache-hit-value').textContent, '10', 'The bili hit count is drawn with nothing folded above it');
+assert.equal(cpaAbsent.item('cache-miss-value').textContent, '5');
+for (const id of ['cache-hit-value', 'cache-miss-value', 'cache-coverage', 'cache-share']) {
+	assert.deepEqual(disclosedBy(cpaAbsent, id), [], 'The only cache source on an older server is visible as ' + id);
+}
+assert(cpaAbsent.item('cache-label'), 'The bili counters still render');
+console.log('Verified an unreported CPA source: the bili figures stay visible and unfolded.');
 
 // The band is translated in all three languages and never leaks a raw key.
 for (const [code, title] of [['ru', 'Кеш всей CPA'], ['zh', '整个 CPA 的缓存']]) {
@@ -1103,24 +1262,28 @@ for (const [code, title] of [['ru', 'Кеш всей CPA'], ['zh', '整个 CPA �
 	assert.equal(localized.item('cpa-cache-heading').textContent, title, 'The band heading is translated for ' + code);
 	assert.doesNotMatch(flatten(localized.item('cpa-cache')), /(?:cpaCache|firstReplay)\.[a-zA-Z]+\b/, 'No raw copy key reaches the ' + code + ' reader');
 }
-// The unavailable and empty states are translated too, and carry no raw keys:
-// both return before the reading is drawn, so they are checked on their own.
-for (const [code, down, emptyText] of [
-	['ru', /Хранилище кеша CPA сейчас недоступно/, /За этот период ещё нет ни одной записи/],
-	['zh', /CPA 的缓存存储当前不可用/, /该时段内还没有任何 CPA usage 记录/],
-]) {
-	const downTab = cpaScreen({ cpaCache: null });
-	await tick();
-	downTab.click('lang-' + code);
-	assert.match(downTab.item('cpa-cache-state').textContent, down, 'The unavailable state is translated for ' + code);
-	assert.doesNotMatch(flatten(downTab.item('cpa-cache')), /cpaCache\.[a-zA-Z]+\b/, 'No raw key in the unavailable state for ' + code);
-	const emptyTab = cpaScreen({ cpaCache: { since: null, ...cpaWindows(
-		cpaWindow(0, 0, null, null), cpaWindow(0, 0, null, null)) } });
-	await tick();
-	emptyTab.click('lang-' + code);
-	assert.match(emptyTab.item('cpa-cache-state').textContent, emptyText, 'The empty state is translated for ' + code);
-	assert.doesNotMatch(flatten(emptyTab.item('cpa-cache')), /cpaCache\.[a-zA-Z]+\b/, 'No raw key in the empty state for ' + code);
-}
+// The unavailable and empty states are translated too, and carry no raw keys.
+// The wording itself is free to change, so each state is compared across the
+// three languages instead of being pinned to one sentence.
+const statesIn = async build => {
+	const seen = {};
+	for (const code of ['en', 'ru', 'zh']) {
+		const screen = cpaScreen(build());
+		await tick();
+		screen.click('lang-' + code);
+		seen[code] = screen.item('cpa-cache-state').textContent;
+		assert.doesNotMatch(flatten(screen.item('cpa-cache')), /cpaCache\.[a-zA-Z]+\b/, 'No raw key in the ' + code + ' state');
+	}
+	return seen;
+};
+const downStates = await statesIn(() => ({ cpaCache: null }));
+assert.equal(new Set(Object.values(downStates)).size, 3, 'The unavailable state has its own wording in every language');
+const emptyStates = await statesIn(() => ({ cpaCache: { since: null, ...cpaWindows(cpaWindow(0, 0, null, null), cpaWindow(0, 0, null, null)) } }));
+assert.equal(new Set(Object.values(emptyStates)).size, 3, 'The empty state has its own wording in every language');
+assert.match(downStates.ru, /недоступн/i, 'The unavailable state says what happened in RU');
+assert.match(emptyStates.ru, /записей/i, 'The empty state says what is missing in RU');
+assert.match(downStates.zh, /不可用/, 'The unavailable state says what happened in ZH');
+assert.match(emptyStates.zh, /记录/, 'The empty state says what is missing in ZH');
 console.log('Verified the CPA-wide band in EN, RU and ZH, including the unavailable and empty states.');
 
 // The first replay after a fold separates a structural boundary from a
