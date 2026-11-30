@@ -3152,6 +3152,7 @@
 			};
 			let lastSessionsHash = '#/sessions';
 			let viewState = {phase: 'login', message: ''};
+			let expandedOverview = [];
 			let noticeDismissed = storeGet(savedNotice) === 'dismissed';
 
 			const mount = h('div', {class: 'app'});
@@ -3395,7 +3396,15 @@
 				const active = document.activeElement;
 				const focusID = active && active.id ? active.id : '';
 				document.documentElement.setAttribute('lang', language);
+				if (viewState.view?.kind !== 'overview') expandedOverview = [];
+				else if (byID(mount, 'saved-estimate')) {
+					expandedOverview = ['bili-cache-history', 'cache-breakdown', 'cache-comparisons', 'cpa-cache-method'].filter(id => byID(mount, id)?.open);
+				}
 				mount.replaceChildren(masthead(), mainView(), colophon());
+				for (const id of expandedOverview) {
+					const details = byID(mount, id);
+					if (details) details.open = true;
+				}
 				if (focusID) {
 					const next = byID(mount, focusID);
 					if (next && typeof next.focus === 'function') next.focus();
@@ -3875,13 +3884,8 @@
 
 			function setCpaPeriod(id) {
 				if ((id !== '6h' && id !== '24h') || id === cpaPeriod) return;
-				const expanded = ['bili-cache-history', 'cache-breakdown', 'cache-comparisons', 'cpa-cache-method'].filter(key => byID(document.body, key)?.open);
 				cpaPeriod = id;
 				render();
-				for (const openId of expanded) {
-					const details = byID(document.body, openId);
-					if (details) details.open = true;
-				}
 				// The control is rebuilt by the render, so the pressed button takes the
 				// focus back and a keyboard reader does not fall out of the group.
 				if (!focusByID('cpa-period-' + id)) focusView();

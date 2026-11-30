@@ -797,6 +797,10 @@ assert.equal(laneUnknown.item('cache-chat-miss').textContent, 'Unknown');
 assert.equal(laneUnknown.item('cache-hit-value').textContent, '500', 'The measured total is unaffected');
 console.log('Verified an unmeasured lane against a measured total.');
 
+const cpaWindows = (six, day) => ({ windows: { '6h': six, '24h': day } });
+const cpaWindow = (observed, measured, hitTokens, missTokens, from = '2026-11-30T04:00:00.000Z', to = '2026-11-30T10:00:00.000Z') =>
+	({ from, to, observed, measured, hitTokens, missTokens });
+
 // A session detail carries only that session's own cache. It must not borrow
 // the overview's accumulated history block, and it has no period to set: the
 // CPA band is a whole-installation reading and does not belong here.
@@ -808,6 +812,7 @@ const detailCache = tab(async (url) => {
 	return response(200, { visibilityMarkers: true, handoffHistory: false });
 }, new Map([[keyName, fixtureKey]]));
 await tick();
+assert.equal(detailCache.item('cpa-cache-share').textContent, '80%', 'The initial overview really loaded the installation-wide source');
 detailCache.go('#/sessions/' + 'a'.repeat(64));
 await tick();
 await tick();
@@ -965,10 +970,6 @@ const cpaScreen = (overviewExtra, detailExtra = null) => tab(async (url) => {
 	return response(200, { visibilityMarkers: true, handoffHistory: false });
 }, new Map([[keyName, fixtureKey]]));
 
-const cpaWindows = (six, day) => ({ windows: { '6h': six, '24h': day } });
-const cpaWindow = (observed, measured, hitTokens, missTokens, from = '2026-11-30T04:00:00.000Z', to = '2026-11-30T10:00:00.000Z') =>
-	({ from, to, observed, measured, hitTokens, missTokens });
-
 const cpaSix = cpaScreen({
 	cpaCache: {
 		since: '2026-11-20T00:00:00.000Z', ...cpaWindows(
@@ -1102,6 +1103,19 @@ assert(closedDetails(cpaSix, 'bili-cache-history'), 'The CPA period leaves the b
 assert.equal(cpaSix.item('cache-hit-value').textContent, beforeSwitch.value, 'The CPA period leaves the bili value unchanged');
 assert.equal(cpaSix.item('bili-cache-history').attrs.open, beforeSwitch.open, 'The CPA period does not toggle the bili history');
 cpaSix.click('cpa-period-6h');
+cpaSix.item('bili-cache-history').open = true;
+cpaSix.item('cache-breakdown').open = true;
+cpaSix.click('lang-ru');
+assert(cpaSix.item('bili-cache-history').open && cpaSix.item('cache-breakdown').open, 'Changing the language keeps the current reading open');
+cpaSix.click('refresh');
+await tick();
+assert(cpaSix.item('bili-cache-history').open && cpaSix.item('cache-breakdown').open, 'Refreshing the same overview keeps its reading open');
+cpaSix.go('#/sessions');
+await tick();
+cpaSix.go('#/overview');
+await tick();
+assert(!cpaSix.item('bili-cache-history').open, 'A new visit starts with just the CPA reading');
+cpaSix.click('lang-en');
 console.log('Verified the closed accumulated bili history and its independence from the CPA period.');
 
 // Inside the bili panel the visible reading and the breakdown are separate
