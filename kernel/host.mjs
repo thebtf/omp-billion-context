@@ -22,7 +22,7 @@ const advisoryFoldNodes = foldNodes.map(node => node.name !== 'nudge-inject' ? n
 });
 const baseConfig = { ...defaultConfig(200000), neverPreserveRecentTools: [] };
 const formats = {
-	openai: { decode: openaiToCore, tools: [COMPRESS_TOOL_OPENAI, ACP_STATUS_TOOL_OPENAI] },
+	openai: { decode: decodeChat, tools: [COMPRESS_TOOL_OPENAI, ACP_STATUS_TOOL_OPENAI] },
 	'openai-response': { decode: decodeResponses, tools: [COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL_RESPONSES] },
 	claude: { decode: anthropicToCore, tools: [COMPRESS_TOOL, ACP_STATUS_TOOL] },
 };
@@ -141,6 +141,33 @@ function encodeClaudeMessages(messages, decoded) {
 	}), decoded.cacheControls);
 }
 
+function decodeChat(body) {
+	const decoded = openaiToCore(body);
+	const userContents = new Map();
+	let index = 0;
+	for (const message of decoded.msgs) {
+		if (message.role !== 'user') continue;
+		while (body.messages[index]?.role !== 'user' && index < body.messages.length) index++;
+		const source = body.messages[index++];
+		if (Array.isArray(source?.content)) userContents.set(message.id, source.content);
+	}
+	return { ...decoded, userContents };
+}
+
+function encodeChatMessages(messages, { userContents }) {
+	const encoded = coreToOpenai(messages);
+	if (!userContents.size) return encoded;
+	let index = 0;
+	for (const message of messages) {
+		if (message.role !== 'user') continue;
+		while (encoded[index]?.role !== 'user' && index < encoded.length) index++;
+		const item = encoded[index++];
+		const original = userContents.get(message.id);
+		if (original && item) item.content = original;
+	}
+	return encoded;
+}
+
 function chatPrefix(messages) {
 	const first = messages.findIndex(message => message.role !== 'system' && message.role !== 'developer');
 	return first < 0 ? messages : messages.slice(0, first);
@@ -150,7 +177,7 @@ function encode(format, original, decoded, messages, feedback, tools) {
 	const body = { ...original, tools: [...(original.tools ?? []), ...tools] };
 	const reminder = feedback ? [{ role: 'user', content: 'Context tool result:\n' + feedback }] : [];
 	if (format === 'openai') {
-		body.messages = [...chatPrefix(original.messages), { role: 'system', content: guidance }, ...coreToOpenai(messages), ...reminder];
+		body.messages = [...chatPrefix(original.messages), { role: 'system', content: guidance }, ...encodeChatMessages(messages, decoded), ...reminder];
 	} else if (format === 'claude') {
 		const system = Array.isArray(original.system) ? original.system : original.system ? [{ type: 'text', text: original.system }] : [];
 		body.system = [...system, { type: 'text', text: guidance }];
@@ -166,7 +193,7 @@ function encode(format, original, decoded, messages, feedback, tools) {
 function dedicatedBody(format, original, decoded, projected) {
 	if (format === 'openai-response') return { ...original, input: patchResponsesInput(decoded, projected) };
 	if (format === 'claude') return { ...original, messages: encodeClaudeMessages(projected, decoded) };
-	return { ...original, messages: [...chatPrefix(original.messages), ...coreToOpenai(projected)] };
+	return { ...original, messages: [...chatPrefix(original.messages), ...encodeChatMessages(projected, decoded)] };
 }
 
 
@@ -221,15 +248,16 @@ export function createHost(directory) {
 			try {
 				decoded = adapter.decode(request.body);
 				const source = request.body.messages;
-				compatible = isDeepStrictEqual(source, [...chatPrefix(source), ...coreToOpenai(decoded.msgs)]);
+				compatible = isDeepStrictEqual(source, [...chatPrefix(source), ...encodeChatMessages(decoded.msgs, decoded)]);
 			} catch { }
 			if (!compatible) {
-				const handoffTurn = decoded && prepareHandoff(record, decoded.msgs, store.handoffConsent);
+				const wasCurrent = record.handoff && !record.handoff.stale;
+				const handoffTurn = prepareHandoff(record, decoded?.msgs ?? [], decoded ? store.handoffConsent : null);
 				if (handoffTurn) {
 					record.updatedAt = new Date().toISOString();
 					applyRequestTitle(record, decoded.msgs);
-					await store.put(record);
 				}
+				if (handoffTurn || wasCurrent) await store.put(record);
 				return { body: request.body, untrackedReplay: true, ...(handoffTurn ? { handoffTurn } : {}) };
 			}
 		} else decoded = adapter.decode(request.body);

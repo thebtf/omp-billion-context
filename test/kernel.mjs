@@ -584,9 +584,12 @@ test('turning the switch off stops new recording without erasing what was saved'
 	const kept = await handoffOf(api, chat);
 	assert(kept.markdown.includes('Question saved while recording was on'));
 	assert(kept.markdown.includes('Answer saved while recording was on'), 'Disabling the switch does not promise to erase stored excerpts');
-	const later = await api({ ...request, body: smallTalk('Question asked after recording was turned off') });
+	const body = smallTalk('Question saved while recording was on');
+	body.messages.push({ role: 'assistant', content: null, refusal: 'Previous refusal' }, { role: 'user', content: 'Question asked after recording was turned off' });
+	const later = await api({ ...request, body });
+	assert.equal(later.untrackedReplay, true, 'An irreversible Chat replay is forwarded raw');
 	assert.equal(later.handoffTurn, undefined, 'A turn that is not recorded issues no confirmation token');
-	const afterLater = await handoffOf(api, chat);
+	const afterLater = await handoffOf(createHost(dir), chat);
 	assert(!afterLater.markdown.includes('Question asked after recording was turned off'), 'A disabled switch adds no new excerpt');
 	assert(!settled(afterLater), 'A stored excerpt from an older turn is not the settled end of the current one');
 });
@@ -1067,14 +1070,17 @@ test('an append after dropping below pressure does not recommend another fold', 
 	const saved = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: [{ startId, endId, summary: auxSummary }] } });
 	assert.equal(saved.ok, true, saved.feedback);
 	await prepare();
-	messages.push({ role: 'assistant', content: 'Done' }, { role: 'user', content: 'Check the same inputs.' });
-	const next = await prepare();
-	const size = items => items.reduce((total, item) => total + defaultCountTokens(item.content), 0);
+	const latest = { role: 'user', content: [{ type: 'text', text: 'Check the same inputs.' }] };
+	messages.push({ role: 'assistant', content: 'Done' }, latest);
+	const resumed = createHost(dir);
+	const next = await resumed({ ...req, op: 'prepare' });
+	assert.deepEqual(next.body.messages.at(-1), latest);
+	const size = items => items.reduce((total, item) => total + defaultCountTokens(typeof item.content === 'string' ? item.content : item.content.map(part => part.text).join('')), 0);
 	assert(size(messages) > 150000 && size(next.body.messages) < 150000);
 	assert.equal(next.foldRecommended, false);
 	assert.match(JSON.stringify(next.body), /The earlier notes settled/);
 	assert.doesNotMatch(JSON.stringify(next.body), /First standalone decision/);
-	assert((await api({ ...req, op: 'overflow', proactive: true })).segments.length > 0, 'Another fold is possible but not needed on this turn');
+	assert((await resumed({ ...req, op: 'overflow', proactive: true })).segments.length > 0, 'Another fold is possible but not needed on this turn');
 });
 
 test('a fluent summary that loses a concrete error reference leaves the original messages available', async t => {

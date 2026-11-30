@@ -1263,11 +1263,13 @@ try {
 	assert.equal(auxiliary.length, beforePressureAux + 1);
 	assert(JSON.stringify(requests.at(-1).body.messages).includes(summaryReceipt));
 
-	const followupPressure = [...pressureHistory, { role: 'assistant', content: 'Done' }, { role: 'user', content: 'Check the same inputs.' }];
+	const latestPressure = { role: 'user', content: [{ type: 'text', text: 'Check the same inputs.' }] };
+	const followupPressure = [...pressureHistory, { role: 'assistant', content: 'Done' }, latestPressure];
 	pressureReply = await call('chat/completions', { model, messages: followupPressure }, pressureHeaders);
 	assert.equal(pressureReply.status, 200, await pressureReply.text());
 	assert.equal(requests.length, beforePressure + 2);
 	assert.equal(auxiliary.length, beforePressureAux + 1, 'The same raw prefix no longer triggers another summary below projected pressure');
+	assert.deepEqual(requests.at(-1).body.messages.at(-1), latestPressure, 'CPA forwards the untouched input array next to the saved summary');
 	const pressureWire = JSON.stringify(requests.at(-1).body.messages);
 	assert(pressureWire.includes(summaryReceipt) && pressureWire.includes('Check the same inputs.') && !pressureWire.includes('First standalone decision'));
 
