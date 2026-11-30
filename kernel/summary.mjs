@@ -1,7 +1,8 @@
 import { coveredMessageIds, hasMediaPayload } from 'acp-kernel';
 
 const segmentBytes = 128000;
-const maxSegments = 8;
+export const maxSummarySegments = 8;
+const maxCandidates = 4 * maxSummarySegments;
 const injected = /^\s*<(?:system[-_](?:reminder|notice|instruction)|developer[-_](?:message|instruction)|environment_context|permissions instructions|turn_aborted|subagent_notification)(?:\s|>)/im;
 
 function eligible(m, covered) {
@@ -43,7 +44,7 @@ export function evidenceRefs(messages, ids) {
 	return refs;
 }
 
-export function summarySegments(record, messages, config, collectIds = false) {
+export function summarySegments(record, messages, config) {
 	const state = record.state, refs = state.messageRefs.byRaw;
 	const last = state.lastPassIds;
 	if (!Array.isArray(last) || last.length !== messages.length || last.some((id, i) => id !== messages[i].id)) return [];
@@ -63,10 +64,10 @@ export function summarySegments(record, messages, config, collectIds = false) {
 	for (const { start, end } of intervals) {
 		let current, bytes = 0;
 		const flush = () => {
-			if (current && current.content.length >= config.compress.minCompressRange && segments.length < maxSegments) segments.push(current);
+			if (current && current.content.length >= config.compress.minCompressRange && segments.length < maxCandidates) segments.push(current);
 			current = null; bytes = 0;
 		};
-		for (let i = start; i <= end && segments.length < maxSegments; i++) {
+		for (let i = start; i <= end && segments.length < maxCandidates; i++) {
 			const m = messages[i];
 			// User messages remain in place between selected assistant/tool entries.
 			if (m.role === 'user' && m.contentType !== 'tool-result') continue;
@@ -76,18 +77,19 @@ export function summarySegments(record, messages, config, collectIds = false) {
 				to = toolExchangeEnd(messages, i, end);
 				if (to < i) { flush(); while (i < end && messages[i + 1].contentType === 'tool-call') i++; continue; }
 			}
+			const from = i;
 			const group = messages.slice(i, to + 1); i = to;
 			if (group.some(item => !eligible(item, covered) || !/^m\d+$/.test(refs[item.id])) || group.reduce((n, item) => n + item.text.length, 0) > segmentBytes) { flush(); continue; }
 			const line = group.map(item => `${refs[item.id]} ${item.role}${item.toolName ? ` (${item.toolName})` : ''}: ${item.text}\n`).join('');
 			const size = Buffer.byteLength(line);
 			if (size > segmentBytes) { flush(); continue; }
 			if (bytes + size > segmentBytes) flush();
-			if (!current) current = { startId: refs[m.id], endId: refs[m.id], content: '', ...(collectIds ? { ids: new Set() } : {}) };
-			if (collectIds) for (const item of group) current.ids.add(item.id);
-			current.endId = refs[messages[to].id]; current.content += line; bytes += size;
+			if (!current) current = { startId: refs[m.id], start: from, content: '', ids: new Set() };
+			for (const item of group) current.ids.add(item.id);
+			current.endId = refs[messages[to].id]; current.end = to; current.content += line; bytes += size;
 		}
 		flush();
-		if (segments.length === maxSegments) break;
+		if (segments.length === maxCandidates) break;
 	}
 	return segments;
 }

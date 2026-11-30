@@ -855,7 +855,7 @@ for (const hasAlternative of [false, true]) test(`delegated folds skip unsafe to
 	const tail = Array.from({ length: 30 }, (_, i) => hasAlternative
 		? { role: i % 2 ? 'assistant' : 'user', content: `Safe note ${i}: ` + 'old decision '.repeat(1200) }
 		: { role: 'user', content: `Question ${i}` });
-	if (!hasAlternative) tail.push({ role: 'user', content: auxAsk });
+	tail.push({ role: 'user', content: auxAsk });
 	const messages = [{ role: 'user', content: 'start' }, ...oldExchange, ...tail];
 	const req = { session, format: 'claude', body: { model: 'main', messages } };
 	const detail = () => api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
@@ -891,6 +891,73 @@ for (const hasAlternative of [false, true]) test(`delegated folds skip unsafe to
 		assert.match(JSON.stringify(body), /The earlier notes settled/);
 		assert.doesNotMatch(JSON.stringify(body), /Safe note 1:/);
 	}
+});
+
+test('an accepted range is not hidden behind eight rejected candidates', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-later-range-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '8a'.repeat(32);
+	const messages = [{ role: 'user', content: 'Keep the earlier tool reports.' }];
+	for (let i = 1; i <= 8; i++) {
+		const id = `toolu_fixture_${i}`;
+		messages.push(
+			{
+				role: 'assistant', content: [
+					{ type: 'thinking', thinking: `Private chain ${i}`, signature: 'fixture-signature' },
+					{ type: 'text', text: `Not foldable ${i}: ` + 'old detail '.repeat(700) },
+					{ type: 'tool_use', id, name: 'lookup', input: { key: i } },
+				]
+			},
+			{ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `Report ${i} ` + 'large output '.repeat(10000) }] },
+		);
+	}
+	messages.push({ role: 'assistant', content: 'Ninth safe note: ' + 'standalone decision '.repeat(2500) });
+	messages.push(...Array.from({ length: 10 }, (_, i) => ({ role: 'user', content: `Preserve turn ${i}` })));
+	messages.push({ role: 'user', content: auxAsk });
+	const req = { session, format: 'claude', body: { model: 'main', messages } };
+	await api({ op: 'configure', summaryModel: 'small' });
+	await api({ ...req, op: 'prepare' });
+	const { segments } = await api({ ...req, op: 'overflow', proactive: true });
+	assert.equal(segments.length, 1);
+	assert.match(segments[0].content, /Ninth safe note:/);
+	assert.doesNotMatch(segments[0].content, /Not foldable|Private chain|large output/);
+	const [{ startId, endId }] = segments;
+	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: [{ startId, endId, summary: auxSummary }] } });
+	assert.equal(fold.ok, true, fold.feedback);
+	const prepared = (await api({ ...req, op: 'prepare' })).body.messages;
+	const results = prepared.flatMap(message => message.content).filter(block => block?.type === 'tool_result');
+	assert.deepEqual(results, messages.slice(1, 17).flatMap(message => message.content).filter(block => block?.type === 'tool_result'));
+	assert.match(JSON.stringify(prepared), /The earlier notes settled/);
+});
+
+test('structural filtering leaves a qualifying batch even when its parts cannot fold alone', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-aggregate-range-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '8b'.repeat(32);
+	const req = {
+		session, format: 'openai', body: {
+			model: 'main', messages: [
+				{ role: 'user', content: 'Earlier task' },
+				{ role: 'assistant', reasoning_content: 'Private thought', content: 'Unfoldable note '.repeat(400) },
+				{ role: 'assistant', content: 'b'.repeat(129000) },
+				{ role: 'assistant', content: 'A'.repeat(4990) },
+				{ role: 'assistant', content: 'c'.repeat(129000) },
+				{ role: 'assistant', content: 'B'.repeat(4990) },
+				...Array.from({ length: 9 }, (_, i) => ({ role: 'user', content: `Preserve ${i}` })),
+				{ role: 'user', content: auxAsk },
+			]
+		}
+	};
+	await api({ op: 'configure', summaryModel: 'small' });
+	await api({ ...req, op: 'prepare' });
+	assert.deepEqual((await api({ ...req, op: 'overflow', proactive: true })).segments, []);
+	const { segments } = await api({ ...req, op: 'overflow', proactive: false });
+	assert.equal(segments.length, 2);
+	assert.match(segments[0].content, /A{4990}/);
+	assert.match(segments[1].content, /B{4990}/);
+	const ranges = segments.map(({ startId, endId }) => ({ startId, endId, summary: auxSummary }));
+	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: ranges } });
+	assert.equal(fold.ok, true, fold.feedback);
+	const detail = await api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
+	assert.equal(detail.blocks.length, 2);
 });
 
 test('a fluent summary that loses a concrete error reference leaves the original messages available', async t => {

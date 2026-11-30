@@ -1,13 +1,16 @@
 import { prepareHandoff, finishHandoff } from './handoff.mjs';
 import { startPayback, paybackProjection, observePayback, reserveFirstReplay, settleFirstReplay } from './payback.mjs';
 import { markFold, observeCache } from './cache.mjs';
-import { createCore, createInitialState, defaultConfig, defaultCountTokens, coveredMessageIds, parseCompressArgs, COMPRESS_TOOL, COMPRESS_TOOL_OPENAI, COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL, ACP_STATUS_TOOL_OPENAI, ACP_STATUS_TOOL_RESPONSES } from 'acp-kernel';
+import { createCore, createInitialState, defaultConfig, defaultCountTokens, coveredMessageIds, createContentStore, createRenderRefsNode, makeIO, runPipeline, parseCompressArgs, COMPRESS_TOOL, COMPRESS_TOOL_OPENAI, COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL, ACP_STATUS_TOOL_OPENAI, ACP_STATUS_TOOL_RESPONSES } from 'acp-kernel';
 import { openaiToCore, coreToOpenai, responsesToCore, patchResponsesInput, anthropicToCore, coreToAnthropic } from 'acp-kernel/wire';
 import { applyRequestTitle, cleanTitle, taskSegment, wantsModelTitle } from './title.mjs';
-import { summarySegments, evidenceRefs } from './summary.mjs';
+import { summarySegments, evidenceRefs, maxSummarySegments } from './summary.mjs';
 import { createStore, updateSavings, foldSavings } from './store.mjs';
 
 const core = createCore();
+// CPA handles a genuine context refusal. The worker must not silently shorten untouched messages.
+const foldNodes = core.defaultNodes().filter(node => node.name !== 'emergency-truncate' && node.name !== 'render-refs');
+const taggedFoldNodes = [...foldNodes, createRenderRefsNode('text-only')];
 const baseConfig = { ...defaultConfig(200000), neverPreserveRecentTools: [] };
 const formats = {
 	openai: { decode: openaiToCore, tools: [COMPRESS_TOOL_OPENAI, ACP_STATUS_TOOL_OPENAI] },
@@ -30,24 +33,35 @@ function matchesSummaryPlan(before, after, planned) {
 }
 
 function planSummaries(record, messages, config, protectedMessageIds, proactive) {
-	const candidates = summarySegments(record, messages, config, true);
+	const candidates = summarySegments(record, messages, config);
 	if (!candidates.length) return [];
-	// The core needs text to simulate applying a fold. The placeholder stays off the wire and out of the store.
+	const { state } = record;
+	// A dry run needs a summary of legal length. This text never leaves the worker.
 	const summary = 'x'.repeat(Math.max(1, config.compress.minSummaryLength));
-	const fits = segments => {
+	const fits = (segments, config) => {
 		const ranges = segments.map(({ startId, endId }) => ({ startRef: startId, endRef: endId, summary }));
 		const planned = new Map(segments.map(s => [s.startId + ':' + s.endId, s.ids]));
-		const folded = core.applyCompression({ messages, state: structuredClone(record.state), config, ranges, protectedMessageIds });
-		return !folded.result.errors.length && matchesSummaryPlan(record.state, folded.state, planned);
+		const folded = core.applyCompression({ messages, state, config, ranges, protectedMessageIds });
+		return !folded.result.errors.length && matchesSummaryPlan(state, folded.state, planned);
 	};
-	if (!proactive && candidates.length > 1 && fits(candidates)) return candidates;
+	const structural = proactive ? config : { ...config, compress: { ...config.compress, minCompressRange: 0 } };
+	const retainedIds = state.blocks.reduce((n, block) => n + block.effectiveMessageIds.length, 0);
+	// The pinned core scans the history per covered item, and clones its state per probe.
+	let remaining = 8_000_000;
 	const selected = [];
+	let lastEnd = -1;
 	for (const segment of candidates) {
-		if (!fits([...selected, segment])) continue;
+		if (segment.start <= lastEnd) continue;
+		const work = messages.length * (segment.end - segment.start + state.blocks.length + 2) + retainedIds;
+		if (work > remaining) continue;
+		remaining -= work;
+		if (!fits([segment], structural)) continue;
+		if (proactive) return [segment];
 		selected.push(segment);
-		if (proactive) break;
+		lastEnd = segment.end;
+		if (selected.length === maxSummarySegments) break;
 	}
-	return selected;
+	return selected.length && fits(selected, config) ? selected : [];
 }
 
 function acceptProof(record, proof) {
@@ -149,7 +163,7 @@ export function createHost(directory) {
 		const decoded = adapter.decode(request.body);
 		const messages = decoded.msgs;
 		const users = new Map(messages.filter(m => m.role === 'user' && m.contentType !== 'tool-result').map(m => [m.id, m]));
-		// One user turn can span dozens of tool calls. Its request and results must survive both emergency truncation and an accepted fold.
+		// A user turn can span dozens of tool calls. Keep the entire active turn outside a fold.
 		const lastUser = messages.findLastIndex(m => m.role === 'user' && m.contentType !== 'tool-result');
 		const activeLength = lastUser < 0 ? messages.length : messages.length - lastUser;
 		const config = activeLength > baseConfig.preserveRecentMessages ? { ...baseConfig, preserveRecentMessages: activeLength } : baseConfig;
@@ -189,12 +203,15 @@ export function createHost(directory) {
 			const named = cleanTitle(request.body.metadata?.session_title);
 			if (named) { record.title = named; record.titleSource = 'explicit'; }
 			else applyRequestTitle(record, messages);
-			const turn = core.processTurn({ messages, state: record.state, config, tokenCount: tokens, renderTags: dedicated || request.singleResponse ? 'none' : 'text-only' });
-			record.state = turn.state;
-			record.summaryRanges = (turn.nudge?.compressibleRanges ?? []).slice(0, 128).map(r => [r.startRef, r.endRef]);
+			const turn = runPipeline(dedicated || request.singleResponse ? foldNodes : taggedFoldNodes, makeIO(messages, record.state), {
+				config, tokenCount: tokens, countTokens: defaultCountTokens, contentStore: createContentStore(),
+			});
+			record.state = { ...turn.state, lastPassIds: messages.map(m => m.id) };
+			const nudge = turn.effects.nudge;
+			record.summaryRanges = (nudge?.compressibleRanges ?? []).slice(0, 128).map(r => [r.startRef, r.endRef]);
 			// The kernel marks summaries as system for its internal pruning pipeline. On the wire they carry conversation data, not instructions.
 			const summaryIds = new Set(turn.state.blocks.map(b => 'acp_summary_' + b.blockId));
-			// Emergency truncation and ACP annotations must not rewrite user-authored text.
+			// ACP annotations must not rewrite user-authored text.
 			const projected = turn.messages.map(m => users.get(m.id) ?? (m.role === 'system' && summaryIds.has(m.id) ? { ...m, role: 'user' } : m));
 			const projection = paybackProjection(record, projected);
 			const firstReplayTicket = reserveFirstReplay(record, projection);
@@ -204,11 +221,11 @@ export function createHost(directory) {
 			await store.put(record);
 			if (dedicated) {
 				const body = turn.state.blocks.some(b => b.active) ? dedicatedBody(request.format, request.body, decoded, projected) : request.body;
-				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), summaryModel, summaryEffort, foldRecommended: Boolean(turn.nudge?.shouldInject && record.summaryRanges.length) };
+				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), summaryModel, summaryEffort, foldRecommended: Boolean(nudge?.shouldInject && record.summaryRanges.length) };
 			}
 			if (request.singleResponse && request.format === 'openai-response') {
 				const body = turn.state.blocks.some(b => b.active) ? { ...request.body, input: patchResponsesInput(decoded, projected) } : request.body;
-				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), foldRecommended: turn.nudge?.shouldInject === true && turn.nudge.compressibleRanges?.length > 0 };
+				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), foldRecommended: nudge?.shouldInject === true && record.summaryRanges.length > 0 };
 			}
 			return { body: encode(request.format, request.body, decoded, projected, request.feedback, tools), ...tracking, ...(handoffTurn ? { handoffTurn } : {}) };
 		}
@@ -237,7 +254,7 @@ export function createHost(directory) {
 		}
 		let planned, protectedMessageIds;
 		if (dedicated || request.auxiliarySummary === true) {
-			const candidates = new Map(summarySegments(record, messages, config, true).map(s => [s.startId + ':' + s.endId, s.ids]));
+			const candidates = new Map(summarySegments(record, messages, config).map(s => [s.startId + ':' + s.endId, s.ids]));
 			planned = new Map();
 			protectedMessageIds = protectedUserRefs();
 			for (const r of ranges) {

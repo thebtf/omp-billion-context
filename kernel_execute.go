@@ -244,8 +244,14 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 	output := continuationStream{format: t.req.Format, emit: emit}
 	feedback, marker, phase := "", "", "turn"
 	failures := map[string]bool{}
-	// A successful advisory fold covers one segment. If it still does not fit, an actual overflow may recover once from the remaining history.
-	foldTried, advisoryApplied := false, false
+	// Each planning mode is attempted at most once. An advisory fold runs before
+	// the conversation model writes a draft; a required plan answers a real
+	// context rejection, so an advisory attempt that found no safe range must not
+	// spend it, and no advisory attempt starts after the required one.
+	advisoryTried, requiredTried := false, false
+	// advisoryEmpty records that the advisory plan found no safe range. A real
+	// overflow that follows still spends the required plan once.
+	advisoryEmpty := false
 	// summaryLost records that the selected summarizer produced no fold, so a
 	// later real overflow is answered without asking the conversation model.
 	summaryLost := false
@@ -323,12 +329,11 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		dedicated := t.summaryModel != ""
 		// A dedicated summarizer folds before the conversation model is asked for
 		// a draft, so the expensive model never writes the summary itself.
-		if prepared.FoldRecommended && !foldTried && len(t.groups) == 0 && !t.client["compress"] && (singleResponse || dedicated) {
-			foldTried = true
+		if prepared.FoldRecommended && !advisoryTried && !requiredTried && len(t.groups) == 0 && !t.client["compress"] && (singleResponse || dedicated) {
+			advisoryTried = true
 			applied, f := t.recoverOverflow(ctx, false)
 			switch {
 			case applied:
-				advisoryApplied = true
 				phase = "after_fold"
 				if dedicated {
 					marker = t.marker
@@ -341,11 +346,15 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 				// blocks and change the conversation's cache identity. No fold is
 				// claimed and the summary is not retried.
 				summaryLost = true
-			case f != nil && f.Code != noSafeRange:
+			case f != nil && f.Code == noSafeRange:
+				// Nothing safe existed to fold, so the round stays ordinary. A real
+				// overflow still spends the required plan once, and an empty plan
+				// there answers with the provider's own refusal.
+				advisoryEmpty = true
+			case f != nil:
 				return nil, f
 			}
-			// noSafeRange leaves the round ordinary: nothing safe existed to fold,
-			// which is not a summarizer failure and must not block a later attempt.
+			// noSafeRange is not a summarizer failure and must not end the turn.
 		}
 		fallback := len(t.groups) > 0 && !t.groups.intact(prepared.Body)
 		if fallback {
@@ -412,10 +421,16 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			return nil, sidecarFailure(err)
 		}
 		if failure != nil {
-			if (!foldTried || advisoryApplied) && !summaryLost && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
-				foldTried, advisoryApplied = true, false
+			if !summaryLost && !requiredTried && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
+				requiredTried = true
 				applied, f := t.recoverOverflow(ctx, true)
 				if f != nil {
+					// An empty required plan after an empty advisory one leaves the
+					// provider's own rejection as the answer, so a filtered plan that
+					// already refused once keeps its observable error.
+					if advisoryEmpty && f.Code == noSafeRange {
+						return nil, failure
+					}
 					return nil, f
 				}
 				if !applied {

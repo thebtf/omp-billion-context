@@ -671,9 +671,14 @@ try {
 	try {
 		const result = await call('responses', { model, input: largeStoredInput, stream: true, tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object', properties: {} } }] }, { 'x-acp-session': 'stored-under-pressure' });
 		const wire = await result.text(); assert.equal(result.status, 200, wire); assert.match(wire, /smoke-ok/);
-		const seen = requests.slice(storedStart); assert(seen.length > 1 && seen.length <= 9, `Expected bounded summary calls and one visible answer, saw ${seen.length}`);
-		const final = seen.at(-1).body;
-		assert.equal(seen.filter(r => r.body.stream).length, 1); assert.deepEqual(final.tools.map(t => t.function?.name ?? t.name), ['lookup']);
+		const seen = requests.slice(storedStart).map(r => r.body);
+		const main = seen.filter(b => b.stream), auxiliary = seen.filter(b => !b.stream);
+		assert.equal(main.length, 2, 'The fixture refuses one still-oversized projection before recovery');
+		assert.equal(seen[1], main[0], 'Only one advisory summary precedes the provider’s refusal');
+		assert(auxiliary.length > 1 && auxiliary.length <= 9, 'Recovery can use at most eight summaries after the advisory fold');
+		const final = seen.at(-1);
+		assert.equal(final, main[1]);
+		assert.deepEqual(final.tools.map(t => t.function?.name ?? t.name), ['lookup']);
 		assert(JSON.stringify(final.messages).includes(preflightSummary)); assert(JSON.stringify(final.messages).includes('STORED_HISTORY_0 '.repeat(10))); assert(!JSON.stringify(final.messages).includes('STORED_HISTORY_1 '.repeat(10))); assert(JSON.stringify(final.messages).includes('Return the final answer.'));
 		const onlyUser = 'do not rewrite this instruction '.repeat(30000);
 		const start = requests.length;
