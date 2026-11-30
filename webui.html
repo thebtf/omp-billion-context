@@ -911,6 +911,14 @@
 			line-height: 1.5;
 		}
 
+		/* Each panel names its own source in one line: the two are never inferred
+		   from position alone. */
+		.cache-source {
+			margin: .3rem 0 0;
+			color: var(--ink-2);
+			font-size: .8125rem;
+		}
+
 		.cache-none {
 			max-width: 60ch;
 			margin: .7rem 0 0;
@@ -1122,6 +1130,222 @@
 		.cache-comparison p {
 			max-width: 65ch;
 			margin: 0;
+		}
+
+		/* The CPA-wide band opens the figure region and spans it: one row for the
+		   title, the share and the period, one row of three numbers, one line of
+		   source. The bili counters sit under it with their own source named. The
+		   two never share a denominator, so they never share a figure. */
+		.cpa-cache {
+			grid-column: 1 / -1;
+			margin: 0;
+			padding: 0 0 .85rem;
+			border-bottom: 1px solid var(--rule-strong);
+		}
+
+		.cpa-cache-head {
+			display: flex;
+			align-items: baseline;
+			flex-wrap: wrap;
+			gap: .35rem 1rem;
+		}
+
+		.cpa-cache-head h2 {
+			margin: 0;
+			font-size: .9875rem;
+			font-weight: 650;
+			letter-spacing: -.01em;
+		}
+
+		/* The share stays on the title's baseline instead of floating to the far
+		   edge, where it read as a separate column. */
+		.cpa-cache-rate {
+			display: inline-flex;
+			align-items: baseline;
+			gap: .3rem;
+			min-width: 0;
+			margin: 0;
+			color: var(--ink-2);
+			font-size: .8125rem;
+			line-height: 1.2;
+			white-space: nowrap;
+		}
+
+		.cpa-cache-share-of {
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+
+		.cpa-cache-rate strong {
+			color: var(--accent);
+			font-size: 1.05rem;
+			font-weight: 650;
+			line-height: 1.2;
+			font-variant-numeric: tabular-nums;
+			white-space: nowrap;
+		}
+
+		/* A pressed-segment period control, matching the language switch. It keeps
+		   a full touch target on a phone without widening the band. */
+		.cpa-cache-period {
+			display: flex;
+			gap: 1px;
+			margin-inline-start: auto;
+			background: var(--control-line);
+			border: 1px solid var(--control-line);
+			border-radius: 2px;
+			overflow: hidden;
+		}
+
+		.cpa-cache-period button {
+			min-width: 3rem;
+			min-height: 2.05rem;
+			padding: .2rem .55rem;
+			border: 0;
+			border-radius: 0;
+			background: var(--control);
+			color: var(--ink-2);
+			font: 550 .8125rem/1.3 var(--sans);
+			cursor: pointer;
+			font-variant-numeric: tabular-nums;
+		}
+
+		.cpa-cache-period button[aria-pressed="true"] {
+			background: var(--accent);
+			color: var(--on-accent);
+		}
+
+		.cpa-cache-period button:focus-visible {
+			outline: 2px solid var(--ring);
+			outline-offset: -2px;
+		}
+
+		/* Three readings on one line. The whole count is never clipped: it scales
+		   down and scrolls only if it still does not fit. */
+		.cpa-cache-readings {
+			display: flex;
+			flex-wrap: wrap;
+			gap: .3rem 2rem;
+			margin: .55rem 0 0;
+		}
+
+		.cpa-cache-readings>div {
+			min-width: 0;
+		}
+
+		.cpa-cache-readings dt {
+			font-size: .75rem;
+			color: var(--ink-2);
+		}
+
+		.cpa-cache-readings dd {
+			margin: .05rem 0 0;
+			font-weight: 650;
+			font-variant-numeric: tabular-nums;
+		}
+
+		.cpa-cache-readings dd.cpa-cache-tokens {
+			font-size: clamp(.9375rem, 1.5vw, 1.15rem);
+			letter-spacing: -.015em;
+			white-space: nowrap;
+			overflow-x: auto;
+			scrollbar-width: thin;
+		}
+
+		.cpa-cache-readings dd.cpa-cache-unknown {
+			color: var(--ink-2);
+			font-size: .875rem;
+			font-weight: 550;
+		}
+
+		/* Two lines of provenance. They wrap rather than truncate: a cut sentence
+		   tells the reader less than a second line. */
+		.cpa-cache-scope,
+		.cpa-cache-bounds {
+			margin: .35rem 0 0;
+			color: var(--ink-2);
+			font-size: .8125rem;
+			line-height: 1.45;
+			overflow-wrap: anywhere;
+		}
+
+		.cpa-cache-bounds {
+			margin-top: .15rem;
+			font-variant-numeric: tabular-nums;
+		}
+
+		.cpa-cache-state {
+			margin: .5rem 0 0;
+			font-size: .875rem;
+			color: var(--ink-2);
+		}
+
+		.cpa-cache-state[data-tone="warn"] {
+			color: var(--warn);
+		}
+
+		/* The method note is available, not in the way: a native disclosure keeps
+		   the band short while the reasoning stays one click away. */
+		.cpa-cache-method {
+			margin: .45rem 0 0;
+			font-size: .8125rem;
+		}
+
+		.cpa-cache-method summary {
+			cursor: pointer;
+			width: fit-content;
+			padding: .2rem 0;
+			color: var(--ink-2);
+		}
+
+		.cpa-cache-method p {
+			max-width: 78ch;
+			margin: .35rem 0 0;
+			color: var(--ink-2);
+			line-height: 1.5;
+		}
+
+		/* First replay after a fold: a structural boundary and a provider reading.
+		   The counted items and the observed read are deliberately separate rows
+		   so a structural boundary is never read as a cache hit. */
+		.first-replay {
+			margin: 1rem 0;
+			padding: .8rem 0 0;
+			border-top: 1px solid var(--rule);
+		}
+
+		.first-replay h4 {
+			margin: 0;
+			font-size: .9375rem;
+			font-weight: 650;
+			letter-spacing: -.008em;
+		}
+
+		.first-replay-state {
+			margin: .35rem 0 0;
+			font-size: .875rem;
+		}
+
+		.first-replay-state[data-tone="warn"] {
+			color: var(--warn);
+		}
+
+		.first-replay .cache-readings {
+			margin: .5rem 0 0;
+		}
+
+		.first-replay-controls {
+			margin: .45rem 0 0;
+			font-size: .8125rem;
+			color: var(--ink-2);
+		}
+
+		.first-replay-note {
+			max-width: 62ch;
+			margin: .45rem 0 0;
+			font-size: .8125rem;
+			color: var(--ink-2);
+			line-height: 1.5;
 		}
 
 		.app {
@@ -1918,6 +2142,18 @@
 				border-top: 1px solid var(--rule);
 			}
 
+			/* The band keeps its own controls reachable: the period buttons keep a
+			   full touch target and the share drops to its own line instead of
+			   squeezing the heading. */
+			.cpa-cache-period button {
+				min-height: 2.75rem;
+				padding-inline: .75rem;
+			}
+
+			.cpa-cache-readings {
+				gap: .55rem 1.25rem;
+			}
+
 			.saved-value {
 				font-size: 1.875rem;
 				line-height: 1.15;
@@ -2129,6 +2365,42 @@
 					'cache.unattributedValue': '{calls} of {observed}',
 					'cache.unattributedNote': 'The record does not tell the earlier method from the current one, so the call counts toward neither subset.',
 					'cache.modernMissing': 'No call has reported an exact pair yet, so the counters above are unknown rather than zero. The earlier sums below are kept apart from them.',
+					'cache.source': 'Source: model calls this plugin recorded itself.',
+					'cpaCache.title': 'Cache across this CPA',
+					'cpaCache.period': 'Period',
+					'cpaCache.period6': '6 h',
+					'cpaCache.period24': '24 h',
+					'cpaCache.fromCache': 'From cache',
+					'cpaCache.missed': 'Missed the cache',
+					'cpaCache.share': 'of measured input',
+					'cpaCache.shareNote': 'Share of the measured records only, not of all CPA traffic. When CPA cannot tell a zero read from a missing one, that record is left out of the percentage rather than counted as a miss, so the share can be too high.',
+					'cpaCache.coverage': 'Measured records',
+					'cpaCache.coverageValue': '{measured} of {observed}',
+					'cpaCache.scope': 'Source: CPA usage records on every route, including traffic that bypasses bili.',
+					'cpaCache.window': 'Period {from} – {to}',
+					'cpaCache.since': 'earliest kept record {since}',
+					'cpaCache.unavailable': 'CPA cache storage is unavailable right now, so these figures could not be read. The bili counters below are not affected.',
+					'cpaCache.empty': 'No CPA usage record was written in this period yet.',
+					'cpaCache.unknownReading': 'Records exist, but none reported an exact cache pair. Both token counts are unknown, not zero.',
+					'cpaCache.unreadable': 'The usage records in this period could not be read exactly.',
+					'cpaCache.noWindow': 'This period was not reported by CPA, so there is nothing to show for it.',
+					'cpaCache.partialReading': 'The token counts come from the {measured} exact records only, out of {observed} recorded in this period.',
+					'cpaCache.unknownValue': 'Unknown',
+					'cpaCache.method': 'How this percentage is estimated',
+					'cpaCache.unitNote': 'Records are written per model. A repeated event with the same ID counts once, so this is not a request count. These calls are a different set from the bili counters below, and the two are never added together.',
+					'firstReplay.title': 'First replay after this fold',
+					'firstReplay.none': 'No replay was recorded for this fold, so there is no first response and no cache reading to show.',
+					'firstReplay.waiting': 'No completed response has been observed yet for the request that carries this fold. The boundary below is structural: it is not a cache reading.',
+					'firstReplay.boundary': 'Before CPA: the first {unchanged} of {original} history items are unchanged',
+					'firstReplay.boundaryOnly': 'Before CPA: the first {unchanged} history items are unchanged',
+					'firstReplay.boundaryUnknown': 'The number of unchanged history items is not recorded for this fold.',
+					'firstReplay.controls': 'Instructions, tools and parameters',
+					'firstReplay.controlsYes': 'changed',
+					'firstReplay.controlsNo': 'unchanged',
+					'firstReplay.controlsUnknown': 'not recorded',
+					'firstReplay.read': 'Read from cache in that response, tokens',
+					'firstReplay.readUnknown': 'That response did not report a cache read, so it is unknown, not zero.',
+					'firstReplay.note': 'The unchanged range marks where the outgoing request first differs. It is not a cache boundary and does not show what the provider kept. Only the token reading comes from the response.',
 					'app.tagline': 'Compression ledger for this CPA installation',
 					'lang.group': 'Language',
 					'refresh': 'Refresh',
@@ -2366,6 +2638,42 @@
 					'cache.unattributedValue': '{calls} из {observed}',
 					'cache.unattributedNote': 'Запись не позволяет отнести вызов к старой или новой методике. В обе доли он не входит.',
 					'cache.modernMissing': 'Точных замеров пока нет. Ниже показаны сохранённые суммы по прежней методике.',
+					'cache.source': 'Источник: вызовы, записанные самим плагином.',
+					'cpaCache.title': 'Кеш всей CPA',
+					'cpaCache.period': 'Период',
+					'cpaCache.period6': '6 ч',
+					'cpaCache.period24': '24 ч',
+					'cpaCache.fromCache': 'Из кеша',
+					'cpaCache.missed': 'Мимо кеша',
+					'cpaCache.share': 'измеренного входа',
+					'cpaCache.shareNote': 'Доля только измеренных записей, а не всего трафика CPA. Если CPA не отличает нулевое чтение от отсутствующего, запись не входит в процент, а не считается промахом. Из-за этого доля может быть завышена.',
+					'cpaCache.coverage': 'Измерено записей',
+					'cpaCache.coverageValue': '{measured} из {observed}',
+					'cpaCache.scope': 'Источник: записи CPA по всем маршрутам, включая обход bili.',
+					'cpaCache.window': 'Период {from} – {to}',
+					'cpaCache.since': 'самая ранняя сохранённая запись {since}',
+					'cpaCache.unavailable': 'Хранилище кеша CPA сейчас недоступно, поэтому значения прочитать не удалось. Счётчики bili ниже это не затрагивает.',
+					'cpaCache.empty': 'За этот период ещё нет ни одной записи usage в CPA.',
+					'cpaCache.unknownReading': 'Записи есть, но ни одна не содержит точных значений кеша. Оба счётчика токенов неизвестны, а не ноль.',
+					'cpaCache.unreadable': 'Записи за этот период не удалось прочитать точно.',
+					'cpaCache.noWindow': 'CPA не сообщил этот период, поэтому показать для него нечего.',
+					'cpaCache.partialReading': 'Счётчики токенов взяты только из {measured} записей с точными значениями из {observed} за период.',
+					'cpaCache.unknownValue': 'Неизвестно',
+					'cpaCache.method': 'Как считается доля',
+					'cpaCache.unitNote': 'Записи пишутся по моделям. Повторное событие с тем же идентификатором считается один раз, поэтому это не счёт запросов. Это другой набор вызовов, чем счётчики bili ниже, и они никогда не складываются.',
+					'firstReplay.title': 'Первый повторный запрос после свёртки',
+					'firstReplay.none': 'Для этой свёртки повторный запрос не записан: ни первого ответа, ни чтения кеша показать нельзя.',
+					'firstReplay.waiting': 'Завершённого ответа на запрос с этой свёрткой ещё не наблюдалось. Граница ниже — структурная: это не чтение кеша.',
+					'firstReplay.boundary': 'До CPA: первые {unchanged} из {original} элементов истории не изменены',
+					'firstReplay.boundaryOnly': 'До CPA: первые {unchanged} элементов истории не изменены',
+					'firstReplay.boundaryUnknown': 'Число неизменённых элементов истории для этой свёртки не записано.',
+					'firstReplay.controls': 'Инструкции, инструменты и параметры',
+					'firstReplay.controlsYes': 'изменены',
+					'firstReplay.controlsNo': 'не изменены',
+					'firstReplay.controlsUnknown': 'не записано',
+					'firstReplay.read': 'Прочитано из кеша в том ответе, токены',
+					'firstReplay.readUnknown': 'Тот ответ не отчитался о чтении кеша, поэтому значение неизвестно, а не ноль.',
+					'firstReplay.note': 'Диапазон неизменённых элементов показывает, где исходящий запрос впервые отличается. Это не граница кеша и не говорит, что сохранил провайдер. Из ответа берётся только счётчик токенов.',
 					'app.tagline': 'Журнал сжатия для этой установки CPA',
 					'lang.group': 'Язык',
 					'refresh': 'Обновить',
@@ -2603,6 +2911,42 @@
 					'cache.unattributedValue': '{calls} / {observed}',
 					'cache.unattributedNote': '该记录无法区分旧方法还是当前方法，因此这个调用不计入两者中的任何一方。',
 					'cache.modernMissing': '尚未有调用给出精确的成对数据，因此上方计数是未知而不是零。下方的旧合计与它们分开保存。',
+					'cache.source': '来源：本插件自己记录的模型调用。',
+					'cpaCache.title': '整个 CPA 的缓存',
+					'cpaCache.period': '时间范围',
+					'cpaCache.period6': '6 小时',
+					'cpaCache.period24': '24 小时',
+					'cpaCache.fromCache': '来自缓存',
+					'cpaCache.missed': '未命中缓存',
+					'cpaCache.share': '已测量的输入',
+					'cpaCache.shareNote': '只占已测量记录的比例，不是 CPA 的全部流量。CPA 无法区分零读取和缺失读取时，该记录不计入百分比，也不当作未命中，因此比例可能偏高。',
+					'cpaCache.coverage': '已测量记录',
+					'cpaCache.coverageValue': '{measured} / {observed}',
+					'cpaCache.scope': '来源：CPA 所有路由的 usage 记录，包括绕过 bili 的流量。',
+					'cpaCache.window': '区间 {from} – {to}',
+					'cpaCache.since': '最早保存的记录 {since}',
+					'cpaCache.unavailable': 'CPA 的缓存存储当前不可用，因此读不到这些数值。下面的 bili 计数不受影响。',
+					'cpaCache.empty': '该时段内还没有任何 CPA usage 记录。',
+					'cpaCache.unknownReading': '有记录，但没有任何一条包含精确的缓存数值。两个 token 计数都是未知，而不是零。',
+					'cpaCache.unreadable': '该时段的记录无法被精确读取。',
+					'cpaCache.noWindow': 'CPA 没有报告该区间，因此没有可显示的内容。',
+					'cpaCache.partialReading': 'token 计数只来自该时段 {observed} 条记录中具有精确数值的 {measured} 条。',
+					'cpaCache.unknownValue': '未知',
+					'cpaCache.method': '比例如何计算',
+					'cpaCache.unitNote': '记录按模型写入。同一标识的重复事件只计一次，所以这不是请求数。这些调用与下面的 bili 计数是两组不同的集合，从不相加。',
+					'firstReplay.title': '这次折叠后的首个重放',
+					'firstReplay.none': '这次折叠没有记录重放，因此没有首个响应，也没有可显示的缓存读取。',
+					'firstReplay.waiting': '还没有观察到携带这次折叠的请求的完整响应。下面的边界是结构性的：它不是缓存读取。',
+					'firstReplay.boundary': '到 CPA 之前：历史中前 {unchanged} / {original} 项未改变',
+					'firstReplay.boundaryOnly': '到 CPA 之前：历史中前 {unchanged} 项未改变',
+					'firstReplay.boundaryUnknown': '这次折叠没有记录未改变的历史项数量。',
+					'firstReplay.controls': '指令、工具与参数',
+					'firstReplay.controlsYes': '有变化',
+					'firstReplay.controlsNo': '无变化',
+					'firstReplay.controlsUnknown': '未记录',
+					'firstReplay.read': '该响应中从缓存读取的 token',
+					'firstReplay.readUnknown': '该响应没有报告缓存读取，所以是未知，而不是零。',
+					'firstReplay.note': '未改变的范围标出外发请求首次出现差异的位置。它不是缓存边界，也不代表提供商保留了什么。只有 token 计数来自响应。',
 					'app.tagline': '此 CPA 安装的压缩记录',
 					'lang.group': '语言',
 					'refresh': '刷新',
@@ -3003,6 +3347,10 @@
 				render();
 			}
 
+			// The dashboard is rebuilt on every render, so the element that had the
+			// focus is looked up by its own id and focused again. This is a DOM
+			// lookup through the mount, not document.getElementById: the shell may be
+			// embedded, and a test stub does not have to provide that method.
 			function render() {
 				const active = document.activeElement;
 				const focusID = active && active.id ? active.id : '';
@@ -3305,6 +3653,7 @@
 
 				const body = [
 					h('div', {class: 'cache-head'}, h('h2', {id: 'cache-label', text: t('cache.title')}), share),
+					h('p', {class: 'cache-source', id: 'cache-source', text: t('cache.source')}),
 					pairs,
 					h('p', {class: 'cache-scope', id: 'cache-scope', text: t('cache.scope')}),
 					data?.cache?.unavailableRecords > 0 ? h('p', {class: 'cache-none', role: 'note', text: fill(t('cache.unreadable'), {n: formatNumber(data.cache.unavailableRecords)})}) : null,
@@ -3376,6 +3725,165 @@
 				return h('nav', {class: 'journal-nav', 'aria-label': copy.journal}, ['overview', 'sessions', 'settings'].map(k => h('a', {href: '#/' + k, 'aria-current': (k === route || k === 'sessions' && route === 'detail') ? 'page' : null, text: copy[k]})));
 			}
 
+			// The CPA-wide band reads one period of CPA's own usage records. Its
+			// denominator is the records CPA wrote, not the calls bili observed, so
+			// it is drawn on its own and never combined with the counters beside it.
+			let cpaPeriod = '6h';
+
+			function cpaCacheReading(windows) {
+				if (!windows || typeof windows !== 'object' || Array.isArray(windows)) return {missing: true};
+				const window = windows[cpaPeriod];
+				if (!window || typeof window !== 'object') return {missing: true};
+				const observed = finite(window.observed);
+				const measured = finite(window.measured);
+				const hit = exactCount(window.hitTokens);
+				const miss = exactCount(window.missTokens);
+				return {
+					from: text(window.from), to: text(window.to),
+					observed: observed === null ? null : Math.round(observed),
+					measured: measured === null ? null : Math.round(measured),
+					hit, miss,
+				};
+			}
+
+			function cpaCacheView(data) {
+				// An older server that does not report this source at all says
+				// nothing here; only a reported null means the storage is unavailable.
+				if (data?.cpaCache === undefined) return null;
+				const source = data.cpaCache;
+				const unknownText = t('cpaCache.unknownValue');
+				const periods = ['6h', '24h'].map(id => h('button', {
+					type: 'button', id: 'cpa-period-' + id, 'aria-pressed': String(id === cpaPeriod),
+					text: t(id === '6h' ? 'cpaCache.period6' : 'cpaCache.period24'),
+					onclick: () => setCpaPeriod(id),
+				}));
+				// One row: title, the share beside it, the period at the right edge.
+				const head = share => h('div', {class: 'cpa-cache-head'},
+					h('h2', {id: 'cpa-cache-heading', text: t('cpaCache.title')}),
+					share === undefined ? null : share,
+					h('div', {class: 'cpa-cache-period', role: 'group', 'aria-label': t('cpaCache.period')}, periods));
+				const method = share => h('details', {class: 'cpa-cache-method', id: 'cpa-cache-method'},
+					h('summary', {id: 'cpa-cache-method-label', text: t('cpaCache.method')}),
+					share === null ? null : h('p', {id: 'cpa-cache-hint', text: t('cpaCache.shareNote')}),
+					h('p', {id: 'cpa-cache-unit', text: t('cpaCache.unitNote')}));
+
+				if (source === null) {
+					return h('section', {class: 'cpa-cache', id: 'cpa-cache', 'aria-labelledby': 'cpa-cache-heading'},
+						head(), h('p', {class: 'cpa-cache-state', id: 'cpa-cache-state', role: 'note', 'data-tone': 'warn', text: t('cpaCache.unavailable')}));
+				}
+				// A payload that is not an object at all is a broken reading, which
+				// is not the same as an unavailable store.
+				if (typeof source !== 'object' || Array.isArray(source)) {
+					return h('section', {class: 'cpa-cache', id: 'cpa-cache', 'aria-labelledby': 'cpa-cache-heading'},
+						head(), h('p', {class: 'cpa-cache-state', id: 'cpa-cache-state', role: 'note', 'data-tone': 'warn', text: t('cpaCache.unreadable')}));
+				}
+
+				const reading = cpaCacheReading(source.windows);
+				// A missing window is no data for that period, not an unreadable
+				// store: it is printed without a token figure.
+				if (reading.missing) {
+					return h('section', {class: 'cpa-cache', id: 'cpa-cache', 'aria-labelledby': 'cpa-cache-heading'},
+						head(),
+						h('p', {class: 'cpa-cache-state', id: 'cpa-cache-state', role: 'note', text: t('cpaCache.noWindow')}),
+						h('p', {class: 'cpa-cache-scope', id: 'cpa-cache-scope', text: t('cpaCache.scope')}));
+				}
+
+				// A missing token count is unknown, never a zero; a zero the provider
+				// actually reported stays a measured zero.
+				const shownTokens = value => value === null ? unknownText : formatNumber(value);
+				const pair = reading.hit !== null && reading.miss !== null;
+				const share = pair ? cacheShare(reading.hit, reading.hit + reading.miss) : null;
+				// The share reads as one labelled figure: a value, then what it is a
+				// share of, on the same baseline.
+				const rate = h('p', {class: 'cpa-cache-rate'},
+					share === null
+						? h('span', {id: 'cpa-cache-share', class: 'cpa-cache-unknown', text: unknownText})
+						: h('strong', {id: 'cpa-cache-share', text: share}),
+					h('span', {class: 'cpa-cache-share-of', text: t('cpaCache.share')}));
+
+				const tokens = (label, value, id, tone) => h('div', {},
+					h('dt', {text: label}),
+					h('dd', {id, class: tone, text: shownTokens(value)}));
+				const unknownTone = value => value === null ? 'cpa-cache-unknown' : 'cpa-cache-tokens';
+				const coverage = reading.measured === null || reading.observed === null
+					? unknownText
+					: fill(t('cpaCache.coverageValue'), {measured: formatNumber(reading.measured), observed: formatNumber(reading.observed)});
+
+				const body = [head(rate), h('dl', {class: 'cpa-cache-readings'},
+					tokens(t('cpaCache.fromCache'), reading.hit, 'cpa-cache-hit', unknownTone(reading.hit)),
+					tokens(t('cpaCache.missed'), reading.miss, 'cpa-cache-miss', unknownTone(reading.miss)),
+					h('div', {}, h('dt', {text: t('cpaCache.coverage')}), h('dd', {id: 'cpa-cache-coverage', text: coverage})))];
+				// An empty window is one with no records at all. A window that
+				// reported zeros has records, and its zeros are facts. A partial window
+				// needs no sentence: the coverage reading above already states it.
+				if (!pair && reading.observed !== null && reading.observed === 0) {
+					body.push(h('p', {class: 'cpa-cache-state', id: 'cpa-cache-state', role: 'note', text: t('cpaCache.empty')}));
+				} else if (!pair) {
+					body.push(h('p', {class: 'cpa-cache-state', id: 'cpa-cache-state', role: 'note', text: t('cpaCache.unknownReading')}));
+				}
+				// Two short lines: what is counted, then which period. Anything longer
+				// goes behind the native disclosure below.
+				body.push(h('p', {class: 'cpa-cache-scope', id: 'cpa-cache-scope', text: t('cpaCache.scope')}));
+				const bounds = [];
+				if (reading.from || reading.to) bounds.push(fill(t('cpaCache.window'), {
+					from: formatDate(reading.from) || unknownText, to: formatDate(reading.to) || unknownText,
+				}));
+				if (text(source.since)) bounds.push(fill(t('cpaCache.since'), {since: formatDate(source.since) || text(source.since)}));
+				if (bounds.length) body.push(h('p', {class: 'cpa-cache-bounds', id: 'cpa-cache-bounds'},
+					h('span', {id: 'cpa-cache-window', text: bounds.join(' · ')})));
+				body.push(method(share));
+				return h('section', {class: 'cpa-cache', id: 'cpa-cache', 'aria-labelledby': 'cpa-cache-heading'}, body);
+			}
+
+			function setCpaPeriod(id) {
+				if ((id !== '6h' && id !== '24h') || id === cpaPeriod) return;
+				cpaPeriod = id;
+				render();
+				// The control is rebuilt by the render, so the pressed button takes the
+				// focus back and a keyboard reader does not fall out of the group.
+				if (!focusByID('cpa-period-' + id)) focusView();
+			}
+
+			function firstReplayView(value) {
+				if (!value || typeof value !== 'object') {
+					return h('div', {class: 'first-replay', id: 'first-replay'},
+						h('h4', {id: 'first-replay-heading', text: t('firstReplay.title')}),
+						h('p', {class: 'first-replay-state', id: 'first-replay-state', role: 'note', text: t('firstReplay.none')}));
+				}
+				const state = text(value.state);
+				const count = n => finite(n) === null ? null : Math.round(n);
+				const unchanged = count(value.unchangedItems);
+				const original = count(value.originalItems);
+				const read = exactCount(value.readTokens);
+				const controls = typeof value.controlsChanged === 'boolean' ? value.controlsChanged : null;
+				const body = [h('h4', {id: 'first-replay-heading', text: t('firstReplay.title')})];
+
+				if (state === 'waiting') {
+					body.push(h('p', {class: 'first-replay-state', id: 'first-replay-state', role: 'note', text: t('firstReplay.waiting')}));
+				} else if (state !== 'observed') {
+					body.push(h('p', {class: 'first-replay-state', id: 'first-replay-state', role: 'note', text: t('firstReplay.none')}));
+				} else {
+					const boundary = unchanged === null
+						? t('firstReplay.boundaryUnknown')
+						: fill(original === null ? t('firstReplay.boundaryOnly') : t('firstReplay.boundary'), {
+							unchanged: formatNumber(unchanged), original: formatNumber(original ?? 0),
+						});
+					const controlText = controls === null ? t('firstReplay.controlsUnknown')
+						: controls ? t('firstReplay.controlsYes') : t('firstReplay.controlsNo');
+					body.push(h('p', {class: 'first-replay-state', id: 'first-replay-state', text: boundary}),
+						h('dl', {class: 'cache-readings'},
+							h('div', {id: 'first-replay-controls'},
+								h('dt', {text: t('firstReplay.controls')}),
+								h('dd', {'data-tone': controls === true ? 'warn' : null, text: controlText})),
+							h('div', {},
+								h('dt', {text: t('firstReplay.read')}),
+								h('dd', {id: 'first-replay-read', class: read === null ? 'cpa-cache-unknown' : 'cpa-cache-tokens', text: read === null ? t('cpaCache.unknownValue') : formatNumber(read)}))),
+						read === null ? h('p', {class: 'first-replay-note', id: 'first-replay-read-note', text: t('firstReplay.readUnknown')}) : null,
+						h('p', {class: 'first-replay-note', text: t('firstReplay.note')}));
+				}
+				return h('div', {class: 'first-replay', id: 'first-replay'}, body);
+			}
+
 			function foldPaybackView(value) {
 				const c = {
 					en: {title: 'Fold payback', paid: 'Paid back', pending: 'Not yet paid back', measuring: 'Measuring the cache refill', no_gain: 'No saving per request', waiting: 'Waiting for replay', unknown: 'Insufficient measurements', observed: 'Working requests', threshold: 'Requests to break even', reread: 'Estimated input tokens re-read', details: 'How this is estimated', profile: 'Standalone reference rates: cache read 0.1×, cache write 1×, output 4× the input rate. This is an estimate for the latest fold operation, not a bill.', extra: 'The separate summarizer’s input is not included in this estimate.'},
@@ -3402,6 +3910,7 @@
 					if (Array.isArray(fold.events) && fold.events.length) body.push(h('ol', {class: 'latest-events'}, fold.events.map(e => h('li', {},
 						h('time', {datetime: e.at, title: formatDate(e.at), text: formatDate(e.at, true)}), h('span', {class: 'event-kind', 'data-tone': eventTone(e.kind), text: eventLabel(e.kind)})))));
 					body.push(foldPaybackView(fold.payback));
+					body.push(firstReplayView(fold.payback?.firstReplay));
 					body.push(h('a', {class: 'link', href: '#/sessions/' + fold.session.id, text: c.inspect + ' · ' + text(fold.block.id)}));
 				} else body.push(h('p', {class: 'muted', text: c.empty}));
 				return h('aside', {class: 'fold-receipt'}, h('h2', {text: c.last}), body);
@@ -3874,7 +4383,7 @@
 				const saved = partial ? coverage.knownTokens : total;
 				return h('div', {class: 'journal'},
 					h('h1', {class: 'journal-title', id: 'view-heading', tabindex: '-1', text: t('overview.title')}),
-					h('div', {class: 'journal-metrics'}, h('section', {class: 'journal-savings', 'aria-label': t('overview.saved')},
+					h('div', {class: 'journal-metrics'}, cpaCacheView(data), h('section', {class: 'journal-savings', 'aria-label': t('overview.saved')},
 						h('div', {class: 'savings-line'}, h('strong', {id: 'saved-estimate', 'aria-describedby': partial ? 'savings-coverage' : null, class: saved === null ? 'saved-value unavailable' : 'saved-value', title: saved === null ? null : formatSavings(saved), 'aria-label': saved === null ? null : formatSavings(saved), text: compactSavings(saved)}), saved !== null ? h('span', {class: 'savings-unit', text: t(partial ? 'overview.partialUnit' : 'overview.unit')}) : null),
 						h('p', {class: 'savings-counts'}, t('overview.blockUnit') + ': ' + formatMetric(data.blocks), h('span', {'aria-hidden': 'true', text: '·'}), t('overview.sessionUnit') + ': ' + formatMetric(data.sessions)),
 						partial ? h('p', {id: 'savings-coverage', class: 'savings-coverage', text: t('overview.partial', {known: formatNumber(coverage.estimatedBlocks), total: formatNumber(coverage.totalBlocks)})}) : null,
@@ -3988,6 +4497,7 @@
 					handoffView(view.id),
 					providerCacheView(data),
 					blocks.length || data.payback ? foldPaybackView(data.payback) : null,
+					blocks.length || data.payback ? firstReplayView(data.payback?.firstReplay) : null,
 					h('section', {class: 'section', 'aria-labelledby': 'blocks-heading'},
 						h('div', {class: 'section-head'}, h('h2', {id: 'blocks-heading', text: t('detail.blocks')})),
 						blocksTable),

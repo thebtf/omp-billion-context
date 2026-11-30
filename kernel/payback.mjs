@@ -1,4 +1,5 @@
 import { computeFoldEconomics, decomposeSample, defaultCountTokens } from 'acp-kernel';
+import { randomUUID } from 'node:crypto';
 import { measuredCachePair } from './cache.mjs';
 
 const valid = value => Number.isSafeInteger(value) && value >= 0;
@@ -11,6 +12,7 @@ export function startPayback(record, blocks, auxiliary) {
 	record.payback = {
 		ids, removed: blocks.reduce((n, b) => n + b.compressedTokens, 0),
 		summary: blocks.reduce((n, b) => n + Math.ceil(b.summary.length / 4), 0),
+		firstReplay: { state: 'waiting' },
 		prefix: null, previousInput: record.paybackInput ?? null,
 		requests: 0, claims: 0, reread: 0, retired: false, auxiliary,
 		incomplete: record.paybackInput == null || Boolean(previous && !previous.retired),
@@ -30,6 +32,33 @@ export function paybackProjection(record, messages) {
 	if (missing.size) return '';
 	fold.prefix ??= prefix;
 	return fold.ids.at(-1);
+}
+
+// Reserve in the same durable write as prepare. An interrupted delivery must
+// never allow a later response to be shown as the first one.
+export function reserveFirstReplay(record, projection) {
+	const f = record.payback;
+	if (!f || f.requests || f.firstReplay?.state !== 'waiting' || projection !== f.ids.at(-1)) return '';
+	const ticket = randomUUID();
+	f.firstReplay = { state: 'reserved', ticket };
+	return ticket;
+}
+
+export function settleFirstReplay(record, request, usage) {
+	const f = record.payback, receipt = request.firstReplay;
+	if (!receipt?.ticket || f?.firstReplay?.state !== 'reserved' || f.firstReplay.ticket !== receipt.ticket || request.phase === 'auxiliary') return;
+	if (!request.completed || !request.projection) {
+		f.firstReplay = { state: 'waiting' };
+		return;
+	}
+	if (request.projection !== f.ids.at(-1)) return;
+	const boundary = receipt.boundary;
+	const known = valid(boundary?.unchangedItems) && valid(boundary?.originalItems) && boundary.unchangedItems <= boundary.originalItems;
+	f.firstReplay = {
+		state: 'observed', readTokens: valid(usage.readTokens) && (usage.readTokens > 0 || measuredCachePair(usage)) ? usage.readTokens : null,
+		unchangedItems: known ? boundary.unchangedItems : null, originalItems: known ? boundary.originalItems : null,
+		controlsChanged: typeof boundary?.controlsChanged === 'boolean' ? boundary.controlsChanged : null
+	};
 }
 
 export function observePayback(record, projection, usage) {
@@ -60,7 +89,8 @@ export function observePayback(record, projection, usage) {
 export function paybackView(record) {
 	const f = record?.payback;
 	if (!f) return null;
-	const common = { blocks: f.ids.length, requests: f.requests, auxiliary: f.auxiliary };
+	const firstReplay = f.firstReplay?.state === 'observed' || (f.firstReplay?.state === 'waiting' && !f.requests) ? f.firstReplay : null;
+	const common = { blocks: f.ids.length, requests: f.requests, auxiliary: f.auxiliary, firstReplay };
 	if (f.incomplete || f.claims === 0) return { ...common, status: f.incomplete ? 'unknown' : 'waiting' };
 	const { breakevenTurns } = computeFoldEconomics({ S: f.removed, sigma: f.summary, T: f.reread, requestsAfter: f.requests, turnsToNextFold: null });
 	// v0.1.217 uses lifetime requestsAfter; the pinned kernel's paidBack field still uses turnsToNextFold.

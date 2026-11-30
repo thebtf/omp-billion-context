@@ -1,5 +1,5 @@
 import { prepareHandoff, finishHandoff } from './handoff.mjs';
-import { startPayback, paybackProjection, observePayback } from './payback.mjs';
+import { startPayback, paybackProjection, observePayback, reserveFirstReplay, settleFirstReplay } from './payback.mjs';
 import { markFold, observeCache } from './cache.mjs';
 import { createCore, createInitialState, defaultConfig, defaultCountTokens, coveredMessageIds, parseCompressArgs, COMPRESS_TOOL, COMPRESS_TOOL_OPENAI, COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL, ACP_STATUS_TOOL_OPENAI, ACP_STATUS_TOOL_RESPONSES } from 'acp-kernel';
 import { openaiToCore, coreToOpenai, responsesToCore, patchResponsesInput, anthropicToCore, coreToAnthropic } from 'acp-kernel/wire';
@@ -89,11 +89,21 @@ export function createHost(directory) {
 			if (finishHandoff(record, request, store.handoffConsent)) await store.put(record);
 			return {};
 		}
+		if (request.op === 'releaseReplay') {
+			const record = await store.get(request.session);
+			const pending = record?.payback?.firstReplay;
+			if (pending?.state === 'reserved' && pending.ticket === request.ticket) {
+				record.payback.firstReplay = { state: 'waiting' };
+				await store.put(record);
+			}
+			return {};
+		}
 		if (request.op === 'cache') {
 			const usage = request.usage ?? {};
 			const record = request.phase === 'passthrough' ? null : await store.get(request.session);
 			if (!record) { await store.recordPassthrough(request.session, usage, request.phase); return {}; }
 			observeCache(record, request.phase, usage);
+			settleFirstReplay(record, request, usage);
 			if (request.phase !== 'auxiliary' && request.completed) observePayback(record, request.projection, usage);
 			await store.put(record);
 			return {};
@@ -158,18 +168,20 @@ export function createHost(directory) {
 			// Emergency truncation and ACP annotations must not rewrite user-authored text.
 			const projected = turn.messages.map(m => users.get(m.id) ?? (m.role === 'system' && summaryIds.has(m.id) ? { ...m, role: 'user' } : m));
 			const projection = paybackProjection(record, projected);
+			const firstReplayTicket = reserveFirstReplay(record, projection);
+			const tracking = { projection, ...(firstReplayTicket ? { firstReplayTicket } : {}) };
 			const handoffTurn = prepareHandoff(record, messages, store.handoffConsent);
 			record.updatedAt = now;
 			await store.put(record);
 			if (dedicated) {
 				const body = turn.state.blocks.some(b => b.active) ? dedicatedBody(request.format, request.body, decoded, projected) : request.body;
-				return { body, projection, ...(handoffTurn ? { handoffTurn } : {}), summaryModel, summaryEffort, foldRecommended: Boolean(turn.nudge?.shouldInject && record.summaryRanges.length) };
+				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), summaryModel, summaryEffort, foldRecommended: Boolean(turn.nudge?.shouldInject && record.summaryRanges.length) };
 			}
 			if (request.singleResponse && request.format === 'openai-response') {
 				const body = turn.state.blocks.some(b => b.active) ? { ...request.body, input: patchResponsesInput(decoded, projected) } : request.body;
-				return { body, projection, ...(handoffTurn ? { handoffTurn } : {}), foldRecommended: turn.nudge?.shouldInject === true && turn.nudge.compressibleRanges?.length > 0 };
+				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), foldRecommended: turn.nudge?.shouldInject === true && turn.nudge.compressibleRanges?.length > 0 };
 			}
-			return { body: encode(request.format, request.body, decoded, projected, request.feedback, tools), projection, ...(handoffTurn ? { handoffTurn } : {}) };
+			return { body: encode(request.format, request.body, decoded, projected, request.feedback, tools), ...tracking, ...(handoffTurn ? { handoffTurn } : {}) };
 		}
 		if (!dedicated && !tools.some(t => nameOf(t) === request.name)) throw new Error('Tool belongs to the calling client');
 		if (request.name === 'acp_status') {

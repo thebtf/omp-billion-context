@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readdir, rm, readFile, writeFile } from 'node:fs/promis
 import { join, resolve } from 'node:path';
 import { defaultCountTokens } from 'acp-kernel';
 import { cacheView, observeCache, markFold } from '../kernel/cache.mjs';
-import { startPayback, paybackProjection, observePayback, paybackView } from '../kernel/payback.mjs';
+import { startPayback, paybackProjection, observePayback, paybackView, reserveFirstReplay, settleFirstReplay } from '../kernel/payback.mjs';
 import { createCaller as createHost } from './replay-fixture.mjs';
 import './replay-fence.mjs';
 
@@ -19,14 +19,39 @@ test('standalone v0.1.217 payback trace: cold replay, warm cache, then 15 workin
 	const id = paybackProjection(record, [{ id: 'acp_summary_b1', text: 's' }]);
 	assert.equal(paybackView(record).status, 'waiting');
 	observePayback(record, id, { inputTokens: 31000, readTokens: 20000, missTokens: 11000 });
-	assert.deepEqual(paybackView(record), { blocks: 1, requests: 1, auxiliary: true, status: 'measuring', rereadTokens: 11000, breakEvenRequests: 15 });
+	assert.deepEqual(paybackView(record), { blocks: 1, requests: 1, auxiliary: true, firstReplay: null, status: 'measuring', rereadTokens: 11000, breakEvenRequests: 15 });
 	for (let n = 2; n <= 14; n++) observePayback(record, id, { inputTokens: 31000, readTokens: 30000, missTokens: 1000 });
 	assert.equal(paybackView(record).status, 'pending');
 	observePayback(record, '', { inputTokens: 90000, readTokens: 10 });
 	assert.equal(paybackView(record).requests, 14);
 	const restored = JSON.parse(JSON.stringify(record));
 	observePayback(restored, id, { inputTokens: 31000, readTokens: 30000, missTokens: 1000 });
-	assert.deepEqual(paybackView(restored), { blocks: 1, requests: 15, auxiliary: true, status: 'paid', rereadTokens: 11000, breakEvenRequests: 15 });
+	assert.deepEqual(paybackView(restored), { blocks: 1, requests: 15, auxiliary: true, firstReplay: null, status: 'paid', rereadTokens: 11000, breakEvenRequests: 15 });
+});
+
+test('only the reserved first reply can supply cache evidence after a restart', () => {
+	const fold = { active: true, blockId: 'b1', compressedTokens: 500, summary: 'retained' };
+	const initial = {}; startPayback(initial, [fold], false);
+	assert.equal(reserveFirstReplay(initial, ''), '');
+	const ticket = reserveFirstReplay(initial, 'b1'); assert(ticket);
+	const restored = JSON.parse(JSON.stringify(initial));
+	assert.equal(reserveFirstReplay(restored, 'b1'), '');
+	assert.equal(paybackView(restored).firstReplay, null);
+	const request = { firstReplay: { ticket, boundary: { unchangedItems: 2, originalItems: 7, controlsChanged: true } }, projection: 'b1', completed: true };
+	settleFirstReplay(restored, { ...request, phase: 'auxiliary' }, { readTokens: 999 });
+	settleFirstReplay(restored, { ...request, projection: 'b2' }, { readTokens: 444 });
+	assert.equal(paybackView(restored).firstReplay, null);
+	settleFirstReplay(restored, request, {});
+	settleFirstReplay(restored, request, { readTokens: 300 });
+	assert.deepEqual(paybackView(restored).firstReplay, { state: 'observed', readTokens: null, unchangedItems: 2, originalItems: 7, controlsChanged: true });
+	const next = {}; startPayback(next, [fold], false);
+	const failed = reserveFirstReplay(next, 'b1');
+	settleFirstReplay(next, { ...request, completed: false, firstReplay: { ticket: failed } }, {});
+	const retried = reserveFirstReplay(next, 'b1'); assert(retried && retried !== failed);
+	settleFirstReplay(next, { ...request, firstReplay: { ticket: retried } }, { inputTokens: 100, readTokens: 0, missTokens: 100 });
+	assert.equal(paybackView(next).firstReplay.readTokens, 0);
+	delete next.payback.firstReplay;
+	assert.equal(reserveFirstReplay(next, 'b1'), '');
 });
 
 test('missing usage and overlapping folds never fabricate a zero re-read cost', () => {

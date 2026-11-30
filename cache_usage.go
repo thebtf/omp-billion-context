@@ -456,7 +456,12 @@ func (u *wireUsage) finish() {
 	u.body = nil
 }
 
-func (p *plugin) cacheObserved(ctx context.Context, session string, format protocol, phase, projection string, base hostCall) (hostCall, func(bool)) {
+type firstReplayReceipt struct {
+	Ticket   string          `json:"ticket"`
+	Boundary *replayBoundary `json:"boundary"`
+}
+
+func (p *plugin) cacheObserved(ctx context.Context, session string, format protocol, phase, projection string, receipt *firstReplayReceipt, base hostCall) (hostCall, func(bool)) {
 	// A relay with no accounting target has nothing to report: without a session
 	// there is no engine to start, and starting one would fail every call.
 	if session == "" {
@@ -471,9 +476,13 @@ func (p *plugin) cacheObserved(ctx context.Context, session string, format proto
 			usage.finish()
 			sample := usage.sample(format)
 			mu.Unlock()
-			reportCtx, cancel := context.WithTimeout(ctx, handoffReportTimeout)
+			reportParent := ctx
+			if receipt != nil {
+				reportParent = p.ctx
+			}
+			reportCtx, cancel := context.WithTimeout(reportParent, handoffReportTimeout)
 			defer cancel()
-			_ = p.kernelCall(reportCtx, "cache", map[string]any{"session": session, "phase": phase, "usage": sample, "projection": projection, "completed": completed}, nil)
+			_ = p.kernelCall(reportCtx, "cache", map[string]any{"session": session, "phase": phase, "usage": sample, "projection": projection, "completed": completed, "firstReplay": receipt}, nil)
 		})
 	}
 	return func(method string, payload, into any) *rpcError {

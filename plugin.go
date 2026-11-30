@@ -91,6 +91,7 @@ type engineAttempt struct {
 
 type plugin struct {
 	turns              sessionTurns
+	cpaCache           cpaWindowStore
 	engineMu           sync.Mutex
 	attempt            *engineAttempt
 	startEngine        func(startupCtx, lifetimeCtx context.Context) (engine, error)
@@ -202,6 +203,7 @@ func (p *plugin) shutdown() {
 		p.cancel()
 		p.streamMu.Unlock()
 		p.streams.Wait()
+		p.cpaCache.close()
 		p.engineMu.Lock()
 		attempt := p.attempt
 		p.engineMu.Unlock()
@@ -223,6 +225,8 @@ func (p *plugin) handle(method string, raw []byte) (any, *rpcError) {
 	case "plugin.shutdown":
 		p.shutdown()
 		return struct{}{}, nil
+	case "usage.handle":
+		return p.handleCPAUsage(raw)
 	case "model.route":
 		var req routeRequest
 		if json.Unmarshal(raw, &req) != nil {
@@ -263,7 +267,7 @@ func registration() any {
 			"GitHubRepository": "https://github.com/thebtf/omp-billion-context",
 		},
 		"capabilities": map[string]any{
-			"model_router": true, "executor": true, "executor_model_scope": "static", "management_api": true,
+			"usage_plugin": true, "model_router": true, "executor": true, "executor_model_scope": "static", "management_api": true,
 			"executor_input_formats": formats, "executor_output_formats": formats,
 		},
 	}
