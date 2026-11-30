@@ -52,6 +52,7 @@ func firstReplayBoundary(format protocol, original, sent []byte) *replayBoundary
 	if _, err := right.Token(); err != nil {
 		return nil
 	}
+	// Once a difference is found, later item contents cannot move the boundary.
 	var skip json.RawMessage
 	for left.More() {
 		if boundary.UnchangedItems == boundary.OriginalItems && right.More() {

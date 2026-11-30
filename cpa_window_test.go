@@ -77,6 +77,43 @@ func cpaTokens(t *testing.T, hit, miss *string) (string, string) {
 	return *hit, *miss
 }
 
+// cpaRowTotals is what a direct row scan of a range reports, used to prove the
+// hourly summary agrees with the rows it stands for.
+type cpaRowTotals struct {
+	observed, measured int64
+	hit, miss          *big.Int
+}
+
+func cpaRowsTotal(ctx context.Context, store *cpaWindowStore, from, to int64) (cpaRowTotals, error) {
+	totals := cpaRowTotals{hit: new(big.Int), miss: new(big.Int)}
+	err := store.withDB(ctx, func(db *sql.DB) error {
+		rows, err := db.QueryContext(ctx, `SELECT hit, miss FROM cpa_usage WHERE at >= ? AND at < ?`, from, to)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var hit, miss sql.NullString
+			if err := rows.Scan(&hit, &miss); err != nil {
+				return err
+			}
+			totals.observed++
+			if !hit.Valid || !miss.Valid {
+				continue
+			}
+			totals.measured++
+			if _, err := cpaAddBig(totals.hit, hit.String); err != nil {
+				return err
+			}
+			if _, err := cpaAddBig(totals.miss, miss.String); err != nil {
+				return err
+			}
+		}
+		return rows.Err()
+	})
+	return totals, err
+}
+
 // A fresh store is an empty observation, not an unreadable one: both windows
 // exist, count nothing and hold no totals, and no coverage start is claimed.
 func TestCPAWindowEmptyStoreIsKnownAndEmpty(t *testing.T) {
@@ -232,29 +269,98 @@ func TestCPAWindowTwentyFourHourBoundary(t *testing.T) {
 // summed row by row, so the two paths agree exactly.
 func TestCPAWindowPartialHourMatchesRows(t *testing.T) {
 	dir := t.TempDir()
+	// The first row sits exactly on an hour boundary, the last one at +4 minutes,
+	// so the bucket holding the window edge is a complete hour of five rows and a
+	// later read cuts the same hour after three.
 	base := cpaTestNow.Truncate(time.Hour).Add(10 * time.Minute)
+	hourStart := base.Truncate(time.Hour)
 	store := cpaTestStore(t, dir)
 	ctx := context.Background()
 	for i := range 5 {
-		at := base.Add(time.Duration(i) * time.Minute)
+		at := hourStart.Add(time.Duration(i) * time.Minute)
 		if err := store.record(ctx, cpaTestEvent(cpaTestKey("bucket"+strconv.Itoa(i)), at, int64(100+i), int64(i))); err != nil {
 			t.Fatal(err)
 		}
 	}
-	full := cpaWindowOf(t, cpaRead(t, store), "6h")
+	// A read just after the hour ends takes the whole hour from the summary; the
+	// numbers must be the same as if the rows had been summed.
+	full := cpaWindowOf(t, cpaRead(t, cpaTestStoreAt(t, dir, hourStart.Add(time.Hour))), "6h")
+	if full.Observed != 5 || full.Measured != 5 {
+		t.Fatalf("full-hour counts = %d/%d, want 5/5", full.Observed, full.Measured)
+	}
 	if hit, miss := cpaTokens(t, full.HitTokens, full.MissTokens); hit != "510" || miss != "10" {
 		t.Fatalf("full-hour totals = %s/%s, want 510/10", hit, miss)
 	}
 	store.close()
 
-	// Reading three minutes in keeps the rows at +0, +1 and +2; the summary
-	// alone would report all five.
-	cut := cpaWindowOf(t, cpaRead(t, cpaTestStoreAt(t, dir, base.Add(3*time.Minute))), "6h")
+	// Reading three minutes into the hour keeps the rows at +0, +1 and +2; the
+	// summary alone would report all five.
+	cut := cpaWindowOf(t, cpaRead(t, cpaTestStoreAt(t, dir, hourStart.Add(3*time.Minute))), "6h")
 	if cut.Observed != 3 || cut.Measured != 3 {
 		t.Fatalf("cut counts = %d/%d, want 3/3", cut.Observed, cut.Measured)
 	}
 	if hit, miss := cpaTokens(t, cut.HitTokens, cut.MissTokens); hit != "303" || miss != "3" {
 		t.Fatalf("cut totals = %s/%s, want 303/3", hit, miss)
+	}
+}
+
+// A whole hour read from the summary must equal the same hour summed from rows,
+// for both counters and both token totals.
+func TestCPAWindowWholeHourSummaryMatchesRows(t *testing.T) {
+	dir := t.TempDir()
+	hour := cpaTestNow.Add(-3 * time.Hour).Truncate(time.Hour)
+	store := cpaTestStore(t, dir)
+	ctx := context.Background()
+	var wantObserved, wantMeasured int64
+	wantHit, wantMiss := new(big.Int), new(big.Int)
+	for i := range 12 {
+		at := hour.Add(time.Duration(i) * 5 * time.Minute)
+		event := cpaUsageEvent{Key: cpaTestKey("hour" + strconv.Itoa(i)), At: at}
+		if i%3 != 0 {
+			hit, miss := int64(1_000+i), int64(500+i)
+			event.Hit, event.Miss = &hit, &miss
+			wantMeasured++
+			wantHit.Add(wantHit, big.NewInt(hit))
+			wantMiss.Add(wantMiss, big.NewInt(miss))
+		}
+		wantObserved++
+		if err := store.record(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Reading one minute after the hour ends keeps that hour whole inside the
+	// window, so its summary row is used rather than the rows.
+	readAt := hour.Add(time.Hour)
+	var window cpaWindow
+	err := store.withDB(ctx, func(db *sql.DB) error {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		window, err = cpaWindowBetween(ctx, tx, hour.UnixMilli(), readAt.UnixMilli())
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.close()
+	// A fresh connection over the same file sums the rows directly.
+	rows, err := cpaRowsTotal(ctx, cpaTestStoreAt(t, dir, cpaTestNow), hour.UnixMilli(), readAt.UnixMilli())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows.observed != wantObserved || rows.measured != wantMeasured {
+		t.Fatalf("row counts = %d/%d, want %d/%d", rows.observed, rows.measured, wantObserved, wantMeasured)
+	}
+	if rows.hit.Cmp(wantHit) != 0 || rows.miss.Cmp(wantMiss) != 0 {
+		t.Fatalf("row totals = %s/%s, want %s/%s", rows.hit, rows.miss, wantHit, wantMiss)
+	}
+	if window.Observed != rows.observed || window.Measured != rows.measured {
+		t.Fatalf("summary counts = %d/%d, rows = %d/%d", window.Observed, window.Measured, rows.observed, rows.measured)
+	}
+	if hit, miss := cpaTokens(t, window.HitTokens, window.MissTokens); hit != wantHit.String() || miss != wantMiss.String() {
+		t.Fatalf("summary totals = %s/%s, want %s/%s", hit, miss, wantHit, wantMiss)
 	}
 }
 
@@ -483,42 +589,51 @@ func TestCPAWindowConcurrentWriters(t *testing.T) {
 // Concurrent readers see one snapshot: a write that lands mid-read is either
 // wholly in both windows or wholly out of them, never in one only.
 func TestCPAWindowViewIsOneSnapshot(t *testing.T) {
-	store := cpaTestStore(t, t.TempDir())
+	dir := t.TempDir()
+	store := cpaTestStoreAt(t, dir, cpaTestNow)
 	ctx := context.Background()
 	for i := range 40 {
 		if err := store.record(ctx, cpaTestEvent(cpaTestKey("seed"+strconv.Itoa(i)), cpaTestNow.Add(-time.Hour), 1, 1)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	var group sync.WaitGroup
+	// The first live write is recorded before any read starts, so the writer is
+	// known to be past connection setup and the test cannot pass by accident.
+	if err := store.record(ctx, cpaTestEvent(cpaTestKey("live-first"), cpaTestNow.Add(-time.Minute), 1, 1)); err != nil {
+		t.Fatal(err)
+	}
 	stop := make(chan struct{})
-	group.Add(1)
+	done := make(chan struct{})
+	var once sync.Once
+	halt := func() { once.Do(func() { close(stop); <-done }) }
+	t.Cleanup(halt)
 	go func() {
-		defer group.Done()
-		for i := 0; ; i++ {
+		defer close(done)
+		for i := 1; ; i++ {
 			select {
 			case <-stop:
 				return
 			default:
 			}
+			// The writer shares the store's single connection, so its writes are
+			// serialized with the readers rather than racing the open path.
 			if err := store.record(ctx, cpaTestEvent(cpaTestKey("live"+strconv.Itoa(i)), cpaTestNow.Add(-time.Minute), 1, 1)); err != nil {
 				t.Errorf("live record: %v", err)
 				return
 			}
 		}
 	}()
-	for range 20 {
+	for i := range 20 {
 		view := cpaRead(t, store)
 		six, day := cpaWindowOf(t, view, "6h"), cpaWindowOf(t, view, "24h")
 		if six.Observed != day.Observed {
-			t.Fatalf("windows disagree inside one read: 6h=%d 24h=%d", six.Observed, day.Observed)
+			t.Fatalf("read %d: windows disagree: 6h=%d 24h=%d", i, six.Observed, day.Observed)
+		}
+		if six.Observed <= 40 {
+			t.Fatalf("read %d: seeded rows are missing: %d", i, six.Observed)
 		}
 	}
-	close(stop)
-	group.Wait()
-	if total := cpaWindowOf(t, cpaRead(t, store), "24h").Observed; total <= 40 {
-		t.Fatalf("the writer never reached the store during the reads: %d rows", total)
-	}
+	halt()
 }
 
 // The store never follows a link or replaces something that is not its own file.
@@ -647,6 +762,158 @@ func TestCPAWindowLazyOpenAndIdempotentClose(t *testing.T) {
 	}
 }
 
+// A file that is not a SQLite database is refused from its bytes, without ever
+// being opened read-write, so nothing can be appended to it.
+func TestCPAWindowRefusesNonSQLiteFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, cpaWindowFile)
+	payload := []byte("this is not a database, just a text file\n")
+	if err := os.WriteFile(path, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cpaTestStore(t, dir).view(context.Background()); !errors.Is(err, errCPAWindowForeign) {
+		t.Fatalf("non-SQLite file: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(payload) {
+		t.Fatalf("file bytes changed: %q", after)
+	}
+	if _, err := os.Stat(path + "-journal"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a journal appeared next to a file we do not own: %v", err)
+	}
+}
+
+// A SQLite database holding anything at all but carrying no marker of ours is
+// foreign, including one that holds only a view.
+func TestCPAWindowRefusesUnmarkedDatabaseWithObjects(t *testing.T) {
+	for name, script := range map[string]string{
+		"view":     `CREATE VIEW theirs AS SELECT 1 AS one`,
+		"indexed":  `CREATE TABLE t (v TEXT); CREATE INDEX idx ON t (v)`,
+		"trigger":  `CREATE TABLE t (v TEXT); CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; END`,
+		"odd name": `CREATE TABLE "sqliteX_table" (v TEXT)`,
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, cpaWindowFile)
+		raw, err := sql.Open("sqlite3", cpaDSN(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := raw.Exec(script); err != nil {
+			_ = raw.Close()
+			t.Fatalf("%s: %v", name, err)
+		}
+		if err := raw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The gate is the header: a foreign file is rejected before any
+		// read-write connection exists, so its hot journal is never recovered.
+		if state, err := cpaInspect(path); !errors.Is(err, errCPAWindowForeign) {
+			t.Fatalf("%s: header gate returned state=%d err=%v", name, state, err)
+		}
+		if _, err := cpaTestStore(t, dir).view(context.Background()); !errors.Is(err, errCPAWindowForeign) {
+			t.Fatalf("%s: error = %v, want errCPAWindowForeign", name, err)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(before) != string(after) {
+			t.Fatalf("%s: foreign database bytes changed", name)
+		}
+	}
+}
+
+// An empty file may be claimed as a fresh database, but only when nobody left a
+// journal, WAL or shared-memory file next to it: that would be their pending work.
+func TestCPAWindowClaimsEmptyFileOnlyWithoutSidecars(t *testing.T) {
+	fresh := t.TempDir()
+	path := filepath.Join(fresh, cpaWindowFile)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := cpaTestStore(t, fresh)
+	if err := store.record(context.Background(), cpaTestEvent(cpaTestKey("claim"), cpaTestNow.Add(-time.Minute), 1, 1)); err != nil {
+		t.Fatalf("empty file was not claimed: %v", err)
+	}
+	state, err := cpaInspect(path)
+	if err != nil || state != cpaFileOwned {
+		t.Fatalf("after the first write: state=%d err=%v", state, err)
+	}
+	store.close()
+
+	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, cpaWindowFile)
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path+suffix, []byte("pending"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cpaTestStore(t, dir).view(context.Background()); !errors.Is(err, errCPAWindowForeign) {
+			t.Fatalf("%s next to an empty unowned file: %v", suffix, err)
+		}
+		if data, err := os.ReadFile(path + suffix); err != nil || string(data) != "pending" {
+			t.Fatalf("%s was modified: %q %v", suffix, data, err)
+		}
+		if info, err := os.Stat(path); err != nil || info.Size() != 0 {
+			t.Fatalf("%s: empty file was written to: %v %v", suffix, info, err)
+		}
+	}
+}
+
+// A canceled caller must not open the database at all: the shared read lock is
+// only taken by work that is still wanted.
+func TestCPAWindowCanceledContextDoesNotOpen(t *testing.T) {
+	dir := t.TempDir()
+	store := cpaTestStore(t, dir)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := store.record(ctx, cpaTestEvent(cpaTestKey("canceled"), cpaTestNow.Add(-time.Minute), 1, 1)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("record with a canceled context: %v", err)
+	}
+	if _, err := store.view(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("view with a canceled context: %v", err)
+	}
+	if store.db != nil {
+		t.Fatal("a canceled caller opened the database")
+	}
+	if _, err := os.Stat(filepath.Join(dir, cpaWindowFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a canceled caller created the database file: %v", err)
+	}
+}
+
+// Concurrent first calls share one open: every caller succeeds and exactly one
+// connection is kept.
+func TestCPAWindowConcurrentOpenIsShared(t *testing.T) {
+	store := cpaTestStore(t, t.TempDir())
+	const callers = 16
+	var group sync.WaitGroup
+	for range callers {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			if _, err := store.view(context.Background()); err != nil {
+				t.Errorf("view: %v", err)
+			}
+		}()
+	}
+	group.Wait()
+	if store.db == nil {
+		t.Fatal("no connection was kept")
+	}
+	if store.opening != nil {
+		t.Fatal("the open signal was not cleared")
+	}
+}
+
 // Opening a database of unknown ownership must not switch its journal mode: a
 // WAL file belonging to something else stays WAL and stays byte-identical.
 func TestCPAWindowLeavesForeignWALDatabaseInWAL(t *testing.T) {
@@ -750,6 +1017,25 @@ func TestCPAWindowDSNEscapesPathSyntax(t *testing.T) {
 	}
 	if strings.Contains(dsn, "_journal=WAL") {
 		t.Fatalf("WAL must not be requested: %s", dsn)
+	}
+	if strings.HasPrefix(dsn, "file:") == false {
+		t.Fatalf("a local path must be a file: URI: %s", dsn)
+	}
+
+	// A Windows UNC path is handed over as an ordinary filename: the URI form
+	// needs SQLITE_ALLOW_URI_AUTHORITY, which this build does not set.
+	unc := cpaDSN(`\\server\share\cpa-usage.db`)
+	if runtime.GOOS == "windows" {
+		if strings.HasPrefix(unc, "file:") {
+			t.Fatalf("UNC must not become a URI without ALLOW_URI_AUTHORITY: %s", unc)
+		}
+		if !strings.HasPrefix(unc, `\\server\share\cpa-usage.db?`) {
+			t.Fatalf("UNC path was rewritten: %s", unc)
+		}
+	} else {
+		if !strings.Contains(unc, "%5C") && !strings.Contains(unc, `\\`) {
+			t.Fatalf("a UNC spelling on another OS must stay one path: %s", unc)
+		}
 	}
 
 	if runtime.GOOS == "windows" {

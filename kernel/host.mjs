@@ -89,6 +89,15 @@ export function createHost(directory) {
 			if (finishHandoff(record, request, store.handoffConsent)) await store.put(record);
 			return {};
 		}
+		if (request.op === 'releaseReplay') {
+			const record = await store.get(request.session);
+			const pending = record?.payback?.firstReplay;
+			if (pending?.state === 'reserved' && pending.ticket === request.ticket) {
+				record.payback.firstReplay = { state: 'waiting' };
+				await store.put(record);
+			}
+			return {};
+		}
 		if (request.op === 'cache') {
 			const usage = request.usage ?? {};
 			const record = request.phase === 'passthrough' ? null : await store.get(request.session);

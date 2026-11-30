@@ -476,7 +476,11 @@ func (p *plugin) cacheObserved(ctx context.Context, session string, format proto
 			usage.finish()
 			sample := usage.sample(format)
 			mu.Unlock()
-			reportCtx, cancel := context.WithTimeout(ctx, handoffReportTimeout)
+			reportParent := ctx
+			if receipt != nil {
+				reportParent = p.ctx
+			}
+			reportCtx, cancel := context.WithTimeout(reportParent, handoffReportTimeout)
 			defer cancel()
 			_ = p.kernelCall(reportCtx, "cache", map[string]any{"session": session, "phase": phase, "usage": sample, "projection": projection, "completed": completed, "firstReplay": receipt}, nil)
 		})

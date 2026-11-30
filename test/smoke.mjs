@@ -1029,8 +1029,13 @@ try {
 	assert.deepEqual(await runtimeSnapshot(runtimeParent), originalRuntime, 'Real requests must not modify the installed runtime');
 	const historyProbe = { model, messages: [{ role: 'user', content: 'Inspect the cache history fixture' }] };
 	const historyHeaders = { 'x-acp-session': 'history-upgrade-fixture' };
-	const seedHistory = await call('chat/completions', historyProbe, historyHeaders);
-	assert.equal(seedHistory.status, 200, await seedHistory.text());
+	const hitsBeforeSeed = BigInt((await installationCache())['24h'].hitTokens);
+	cacheProbe = { prompt_tokens: 1000010, total_tokens: 1000011, prompt_tokens_details: { cached_tokens: 1000000 } };
+	try {
+		const seedHistory = await call('chat/completions', historyProbe, historyHeaders);
+		assert.equal(seedHistory.status, 200, await seedHistory.text());
+	} finally { cacheProbe = undefined; }
+	await eventually(async () => BigInt((await installationCache())['24h'].hitTokens) >= hitsBeforeSeed + 1000000n, 'Last usage record was not committed before restart');
 	const historyID = (await savedSessions()).find(row => row.title === historyProbe.messages[0].content)?.id;
 	assert(historyID);
 	const beforeRestart = (await installationCache())['24h'];
@@ -1094,7 +1099,9 @@ try {
 	assert.equal(restartedListing.plugins.find(plugin => plugin.id === 'omp-billion-context')?.registered, true);
 	assert.deepEqual(await engineDirs(), [], 'Restart must not start an engine before its first supported request');
 	const afterRestart = (await installationCache())['24h'];
-	assert(BigInt(afterRestart.hitTokens) >= BigInt(beforeRestart.hitTokens), 'A CPA restart must retain installation usage');
+	for (const field of ['observed', 'measured', 'hitTokens', 'missTokens']) {
+		assert.equal(afterRestart[field], beforeRestart[field], 'A CPA restart must retain ' + field);
+	}
 	const restoredSettings = await (await readWebUI('/__bili/settings')).json();
 	assert.equal(restoredSettings.summaryModel, summaryAlias); assert.equal(restoredSettings.summaryEffort, 'medium');
 	const historyCache = async () => (await (await readWebUI(`/__bili/sessions/${historyID}/detail`)).json()).cache;

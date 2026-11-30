@@ -262,7 +262,19 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 	if singleResponse {
 		clientTools = map[string]bool{"compress": true, "acp_status": true}
 	}
+	var unsentTicket string
+	releaseUnsent := func() {
+		if unsentTicket == "" {
+			return
+		}
+		reportCtx, cancel := context.WithTimeout(t.p.ctx, handoffReportTimeout)
+		defer cancel()
+		_ = t.p.kernelCall(reportCtx, "releaseReplay", map[string]any{"session": t.session, "ticket": unsentTicket}, nil)
+		unsentTicket = ""
+	}
+	defer releaseUnsent()
 	for loop := 0; loop < 8; loop++ {
+		releaseUnsent()
 		if ctx.Err() != nil {
 			return nil, sidecarFailure(ctx.Err())
 		}
@@ -293,6 +305,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			}
 			return nil, engineFailure(err)
 		}
+		unsentTicket = prepared.FirstReplayTicket
 		if prepared.UntrackedReplay {
 			if loop != 0 {
 				return nil, kernelError("replay_changed", "The conversation changed during compression. No further model request was sent.", 409)
@@ -355,6 +368,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			}
 		}
 		call, settleUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, phase, prepared.Projection, receipt, t.p.call)
+		unsentTicket = ""
 		req := t.request(bound, stream)
 		var res hostModelResponse
 		var round kernelRound

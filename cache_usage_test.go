@@ -154,6 +154,45 @@ func TestPaybackRequiresAValidProtocolResponse(t *testing.T) {
 	}
 }
 
+func TestFirstReplayTicketOnTransportFailure(t *testing.T) {
+	for _, cancelDuringCall := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		p := newPlugin(func(string, any, any) *rpcError {
+			cancel()
+			return &rpcError{Code: "cancelled"}
+		})
+		body := json.RawMessage(`{"model":"fixture","messages":[{"role":"user","content":"next"}]}`)
+		var report string
+		p.startEngine = func(context.Context, context.Context) (engine, error) {
+			return lifecycleWorker(t, func(op string, fields map[string]json.RawMessage) (any, string) {
+				switch op {
+				case "prepare":
+					return map[string]any{"body": map[string]any{"model": "fixture", "messages": []string{"next"}, "stream": !cancelDuringCall}, "projection": "b1", "firstReplayTicket": "one"}, ""
+				case "releaseReplay":
+					report = op + string(fields["ticket"])
+				case "cache":
+					var receipt firstReplayReceipt
+					if json.Unmarshal(fields["firstReplay"], &receipt) == nil {
+						report = op + receipt.Ticket + string(fields["completed"])
+					}
+				}
+				return map[string]any{}, ""
+			}), nil
+		}
+		turn := kernelTurn{p: p, req: executorRequest{Model: "fixture", Format: chat, SourceFormat: chat}, original: body, session: strings.Repeat("a", 64)}
+		_, failure := turn.run(ctx, func([]byte) error { return nil })
+		cancel()
+		p.shutdown()
+		want := `releaseReplay"one"`
+		if cancelDuringCall {
+			want = "cacheonefalse"
+		}
+		if failure == nil || report != want {
+			t.Fatalf("cancel during call=%v: failure=%v report=%q, want %q", cancelDuringCall, failure, report, want)
+		}
+	}
+}
+
 func sampleJSON(t *testing.T, format protocol, body string) map[string]any {
 	t.Helper()
 	var u wireUsage

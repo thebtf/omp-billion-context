@@ -21,6 +21,7 @@ func TestCPAUsageInput(t *testing.T) {
 		{"inconsistent split", "openai", "", cpaTokenDetail{InputTokens: 100, CacheReadTokens: 80, CacheCreationTokens: 30}, -1, -1},
 		{"contradictory counts", "openai", "", cpaTokenDetail{InputTokens: 100, CachedTokens: 50, CacheReadTokens: 80}, -1, -1},
 		{"inconsistent total", "codex", "", cpaTokenDetail{InputTokens: 100, CacheReadTokens: 80, TotalTokens: 70}, -1, -1},
+		{"Claude denominator absent or explicit zero produce the same synthesized total", "claude", "ClaudeExecutor", cpaTokenDetail{CacheReadTokens: 4096, OutputTokens: 10, TotalTokens: 4106}, -1, -1},
 		{"Claude writes not reads", "claude", "", cpaTokenDetail{InputTokens: 10, CachedTokens: 500, CacheCreationTokens: 500}, -1, -1},
 		{"Claude independent", "claude", "ClaudeExecutor", cpaTokenDetail{InputTokens: 145, CacheReadTokens: 12288, CachedTokens: 12288, CacheCreationTokens: 1024}, 12288, 1169},
 		{"compatible not native Claude", "openai-compatible-claude", "OpenAICompatExecutor", cpaTokenDetail{InputTokens: 100, CacheReadTokens: 80}, 80, 20},

@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,7 +27,8 @@ import (
 const (
 	cpaWindowFile = "cpa-usage.db"
 	// Both rolling windows end at the read instant, so a retention of two whole
-	// days always covers the longer one with room for a late delivery.
+	// days always covers the longer one with room for a late delivery. Expired
+	// rows are pruned on the write path, at most once per interval.
 	cpaWindowRetention  = 48 * time.Hour
 	cpaWindowFutureSkew = 5 * time.Minute
 	cpaWindowPruneEvery = 10 * time.Minute
@@ -38,6 +42,18 @@ const (
 	cpaWindowAppID = 0x42494C49 // "BILI"
 	// Older schema versions are upgraded in place; a newer one is left alone.
 	cpaWindowSchemaVersion = 1
+	// The SQLite header carries its magic in the first 16 bytes and the
+	// application_id at offset 68, big-endian.
+	cpaSQLiteMagic = "SQLite format 3\x00"
+	cpaHeaderSize  = 100
+	cpaAppIDOffset = 68
+)
+
+// What cpaInspect found at the database path.
+const (
+	cpaFileMissing = iota
+	cpaFileEmpty
+	cpaFileOwned
 )
 
 var (
@@ -98,6 +114,7 @@ var cpaWindowPeriods = []struct {
 type cpaWindowStore struct {
 	mu        sync.Mutex
 	db        *sql.DB
+	opening   chan struct{}
 	closed    bool
 	pruneMu   sync.Mutex
 	prunedAt  time.Time
@@ -156,8 +173,7 @@ func (s *cpaWindowStore) view(ctx context.Context) (any, error) {
 		// One deferred transaction holds a shared read lock from the first SELECT
 		// to COMMIT, so every query below sees the same snapshot. The driver
 		// ignores TxOptions.ReadOnly, so the guarantee comes from the transaction
-		// itself, not from the option; the context still bounds the wait for the
-		// single connection.
+		// itself; the context bounds the wait for the single connection.
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
@@ -241,26 +257,57 @@ func cpaAttemptKey(key string) bool {
 	return true
 }
 
+// withDB hands out the shared connection. The first caller opens it outside the
+// lock while the others wait on a channel: a stuck open must not block close, and
+// close must not leave a waiter behind, so every waiter also watches its context.
 func (s *cpaWindowStore) withDB(ctx context.Context, work func(*sql.DB) error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return errCPAWindowClosed
-	}
-	if s.db == nil {
-		db, err := s.open(ctx)
-		if err != nil {
-			s.mu.Unlock()
+	for {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		s.db = db
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return errCPAWindowClosed
+		}
+		if s.db != nil {
+			db := s.db
+			s.mu.Unlock()
+			return work(db)
+		}
+		if wait := s.opening; wait != nil {
+			s.mu.Unlock()
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		opening := make(chan struct{})
+		s.opening = opening
+		s.mu.Unlock()
+
+		db, err := s.open(ctx)
+
+		s.mu.Lock()
+		s.opening = nil
+		if err == nil && s.closed {
+			// close ran while the file was being opened: release it here.
+			_ = db.Close()
+			err = errCPAWindowClosed
+		}
+		if err == nil {
+			s.db = db
+		}
+		s.mu.Unlock()
+		close(opening)
+
+		if err != nil {
+			return err
+		}
+		return work(db)
 	}
-	db := s.db
-	s.mu.Unlock()
-	return work(db)
 }
 
 func (s *cpaWindowStore) directory() (string, error) {
@@ -287,21 +334,27 @@ func (s *cpaWindowStore) open(ctx context.Context) (*sql.DB, error) {
 		return nil, err
 	}
 	path := filepath.Join(dir, cpaWindowFile)
-	if err := cpaPrivateFile(path); err != nil {
+	// Ownership is decided from the file header before any read-write connection
+	// exists: opening somebody else's database could recover their hot journal.
+	state, err := cpaInspect(path)
+	if err != nil {
 		return nil, err
 	}
-	// The sidecar files belong to SQLite. A link planted at one of those names
-	// would redirect its writes, so the store refuses instead of following it.
-	for _, suffix := range []string{"-journal", "-wal", "-shm"} {
-		info, err := os.Lstat(path + suffix)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
+	sidecars := []string{path + "-journal", path + "-wal", path + "-shm"}
+	if state == cpaFileOwned {
+		// Recovery is ours to perform, but a link or a special file at a sidecar
+		// name would redirect SQLite's writes.
+		if err := cpaCheckSidecars(sidecars, false); err != nil {
 			return nil, err
 		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%w: %s", errCPAWindowUnsafe, path+suffix)
+	} else {
+		// Someone's journal next to a file without our marker is their pending
+		// work, so the store refuses instead of recovering it.
+		if err := cpaCheckSidecars(sidecars, true); err != nil {
+			return nil, err
+		}
+		if err := cpaPrivateFile(path); err != nil {
+			return nil, err
 		}
 	}
 	// A plain rollback journal, not WAL: the CPA directory may live on a network
@@ -322,19 +375,86 @@ func (s *cpaWindowStore) open(ctx context.Context) (*sql.DB, error) {
 	return db, nil
 }
 
-// cpaDSN builds a URL-style name so a directory containing '?' or '#' cannot be
-// mistaken for connection parameters. Nothing here is persisted into the file:
-// the busy timeout and the synchronous level are per-connection settings, and
-// the journal mode is deliberately left alone, because the driver applies every
-// parameter while opening the file, before this program knows whether the
-// database is its own. The default rollback journal is what a network share
-// needs; the driver would otherwise pick synchronous=NORMAL, so durability is
-// raised here for every connection.
+// cpaInspect reads the SQLite header without opening the database: a path that is
+// missing or empty is new, a file carrying our application_id is ours, and
+// anything else is refused untouched.
+func cpaInspect(path string) (int, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return cpaFileMissing, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return 0, fmt.Errorf("%w: %s", errCPAWindowUnsafe, path)
+	}
+	if info.Size() == 0 {
+		return cpaFileEmpty, nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = file.Close() }()
+	header := make([]byte, cpaHeaderSize)
+	n, readErr := io.ReadFull(file, header)
+	if readErr != nil && !errors.Is(readErr, io.ErrUnexpectedEOF) && !errors.Is(readErr, io.EOF) {
+		return 0, readErr
+	}
+	if n < cpaHeaderSize || string(header[:len(cpaSQLiteMagic)]) != cpaSQLiteMagic {
+		return 0, fmt.Errorf("%w: %s has no SQLite header", errCPAWindowForeign, path)
+	}
+	if binary.BigEndian.Uint32(header[cpaAppIDOffset:]) != cpaWindowAppID {
+		return 0, fmt.Errorf("%w: %s does not carry this store's marker", errCPAWindowForeign, path)
+	}
+	return cpaFileOwned, nil
+}
+
+func cpaCheckSidecars(paths []string, refuseExisting bool) error {
+	for _, path := range paths {
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: %s", errCPAWindowUnsafe, path)
+		}
+		if refuseExisting {
+			return fmt.Errorf("%w: %s would need recovery", errCPAWindowForeign, path)
+		}
+	}
+	return nil
+}
+
+// cpaDSN names the database for the driver. For an ordinary path the conversion
+// is SQLite's documented one for file: URIs: backslashes become slashes,
+// repeated slashes collapse, and a drive letter gets a slash in front. A Windows
+// UNC path cannot be expressed that way without SQLITE_ALLOW_URI_AUTHORITY, which
+// this build does not set, so on Windows it is passed as an ordinary filename
+// instead; Windows forbids '?' in such names, so no query text can be mistaken
+// for part of the path. Nothing here is written into the file: the busy timeout
+// and the synchronous level are per-connection settings, and the journal mode is
+// left alone because the driver applies every parameter while opening the file,
+// before this program knows whether the database is its own.
 func cpaDSN(path string) string {
-	escaped := (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath()
 	params := url.Values{}
 	params.Set("_busy_timeout", strconv.FormatInt(cpaWindowBusyTimeout.Milliseconds(), 10))
 	params.Set("_sync", "FULL")
+	if runtime.GOOS == "windows" && (strings.HasPrefix(path, `\\`) || strings.HasPrefix(path, "//")) {
+		return path + "?" + params.Encode()
+	}
+	converted := filepath.ToSlash(path)
+	for strings.Contains(converted, "//") {
+		converted = strings.ReplaceAll(converted, "//", "/")
+	}
+	if len(converted) >= 2 && converted[0] != '/' && converted[1] == ':' {
+		converted = "/" + converted
+	}
+	escaped := (&url.URL{Path: converted}).EscapedPath()
 	return "file:" + escaped + "?" + params.Encode()
 }
 
@@ -354,51 +474,27 @@ CREATE TABLE IF NOT EXISTS cpa_hour (
 	miss TEXT NOT NULL
 );`
 
-// cpaClaim establishes that the file is ours before anything is written to it.
-// A file created by someone else is never reset, deleted, re-journaled or
-// otherwise modified: the store simply reports itself unavailable. Journal mode
-// and durability come from the file as SQLite left them, because a pragma in the
-// connection string would run while opening a database of unknown ownership.
+// cpaClaim settles ownership with reads, then takes the schema under one write
+// transaction. A file created by someone else is never reset, deleted,
+// re-journaled or otherwise modified: the store reports itself unavailable.
 func cpaClaim(ctx context.Context, db *sql.DB) error {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	// Ownership is settled with reads only: a foreign database is left without a
-	// write lock, without a transaction and without a new journal file.
-	var appID int64
-	if err := conn.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
+	appID, version, err := cpaReadIdentity(ctx, conn)
+	if err != nil {
 		return err
 	}
-	if appID != 0 && appID != cpaWindowAppID {
-		return errCPAWindowForeign
-	}
-	// A database nobody marked as ours is only taken when it holds no object of
-	// its own at all: a table, a view, an index or a trigger all mean somebody
-	// else has been here.
-	if appID == 0 {
-		var objects int64
-		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'`).Scan(&objects); err != nil {
-			return err
-		}
-		if objects > 0 {
-			return errCPAWindowForeign
-		}
-	}
 	// Reading the mode does not change it. Our store uses a rollback journal; a
-	// file in another mode was moved or reconfigured behind our back, and
-	// switching it here could disturb whoever did that.
+	// file in another mode was moved or reconfigured behind our back.
 	var mode string
 	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); err != nil {
 		return err
 	}
 	if mode != "delete" {
 		return fmt.Errorf("%w: journal mode %q", errCPAWindowJournal, mode)
-	}
-	var version int64
-	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return err
 	}
 	if version > cpaWindowSchemaVersion {
 		return fmt.Errorf("%w: version %d", errCPAWindowVersion, version)
@@ -414,19 +510,20 @@ func cpaClaim(ctx context.Context, db *sql.DB) error {
 		}
 	}()
 	// Another process may have claimed the file between the read and the lock.
-	var locked int64
-	if err := conn.QueryRowContext(ctx, "PRAGMA application_id").Scan(&locked); err != nil {
+	lockedID, lockedVersion, err := cpaReadIdentity(ctx, conn)
+	if err != nil {
 		return err
 	}
-	if locked != 0 && locked != cpaWindowAppID {
+	if lockedID != appID && lockedID != 0 {
 		return errCPAWindowForeign
 	}
-	if locked == 0 {
+	if lockedID == 0 {
 		if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", cpaWindowAppID)); err != nil {
 			return err
 		}
 	}
-	if version != cpaWindowSchemaVersion {
+	// A version is only ever raised, never lowered.
+	if lockedVersion < cpaWindowSchemaVersion {
 		if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", cpaWindowSchemaVersion)); err != nil {
 			return err
 		}
@@ -439,6 +536,34 @@ func cpaClaim(ctx context.Context, db *sql.DB) error {
 	}
 	committed = true
 	return nil
+}
+
+// cpaReadIdentity returns application_id and user_version, refusing a database
+// that holds any object of its own while carrying no marker of ours.
+func cpaReadIdentity(ctx context.Context, conn *sql.Conn) (int64, int64, error) {
+	var appID int64
+	if err := conn.QueryRowContext(ctx, "PRAGMA application_id").Scan(&appID); err != nil {
+		return 0, 0, err
+	}
+	if appID != 0 && appID != cpaWindowAppID {
+		return 0, 0, errCPAWindowForeign
+	}
+	// GLOB keeps '_' literal, so this matches only names that really start with
+	// "sqlite_" and not, for example, "sqliteX...".
+	if appID == 0 {
+		var objects int64
+		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'`).Scan(&objects); err != nil {
+			return 0, 0, err
+		}
+		if objects > 0 {
+			return 0, 0, errCPAWindowForeign
+		}
+	}
+	var version int64
+	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return 0, 0, err
+	}
+	return appID, version, nil
 }
 
 // cpaPrivateDirectory refuses to follow a link or a file where the store expects
