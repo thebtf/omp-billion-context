@@ -44,24 +44,37 @@ function planSummaries(record, messages, config, protectedMessageIds, proactive)
 		const folded = core.applyCompression({ messages, state, config, ranges, protectedMessageIds });
 		return !folded.result.errors.length && matchesSummaryPlan(state, folded.state, planned);
 	};
-	const structural = proactive ? config : { ...config, compress: { ...config.compress, minCompressRange: 0 } };
+	const minimum = config.compress.minCompressRange;
 	const retainedIds = state.blocks.reduce((n, block) => n + block.effectiveMessageIds.length, 0);
-	// The pinned core scans the history per covered item, and clones its state per probe.
+	// The pinned core scans the history per covered item and clones its state per probe.
 	let remaining = 8_000_000;
-	const selected = [];
-	let lastEnd = -1;
-	for (const segment of candidates) {
-		if (segment.start <= lastEnd) continue;
+	const probe = (segment, policy) => {
 		const work = messages.length * (segment.end - segment.start + state.blocks.length + 2) + retainedIds;
-		if (work > remaining) continue;
+		if (work > remaining) return false;
 		remaining -= work;
-		if (!fits([segment], structural)) continue;
+		return fits([segment], policy);
+	};
+	const selected = [];
+	for (const segment of candidates) {
+		if (segment.rawChars < minimum || segment.start <= (selected.at(-1)?.end ?? -1) || !probe(segment, config)) continue;
 		if (proactive) return [segment];
 		selected.push(segment);
-		lastEnd = segment.end;
 		if (selected.length === maxSummarySegments) break;
 	}
-	return selected.length && fits(selected, config) ? selected : [];
+	if (proactive || selected.length === 1) return selected;
+	if (selected.length > 1) return fits(selected, config) ? selected : selected.slice(0, 1);
+
+	const short = candidates.filter(segment => segment.rawChars < minimum);
+	if (short.reduce((n, segment) => n + segment.rawChars, 0) < minimum) return [];
+	const structural = { ...config, compress: { ...config.compress, minCompressRange: 0 } };
+	let rawChars = 0;
+	for (const segment of short) {
+		if (segment.start <= (selected.at(-1)?.end ?? -1) || !probe(segment, structural)) continue;
+		selected.push(segment);
+		rawChars += segment.rawChars;
+		if (rawChars >= minimum || selected.length === maxSummarySegments) break;
+	}
+	return rawChars >= minimum && fits(selected, config) ? selected : [];
 }
 
 function acceptProof(record, proof) {
@@ -88,6 +101,33 @@ function decodeResponses(body) {
 	return { ...view, layout };
 }
 
+function originalClaudeToolResults(body, messages) {
+	const results = new Map();
+	const decoded = messages.filter(message => message.contentType === 'tool-result');
+	let index = 0;
+	for (const message of body.messages) {
+		if (!Array.isArray(message.content)) continue;
+		for (const block of message.content) {
+			if (block.type !== 'tool_result') continue;
+			const original = decoded[index++];
+			if (!original || original.toolCallId !== block.tool_use_id) return null;
+			results.set(original.id, { block, original });
+		}
+	}
+	return index === decoded.length && results.size === index ? results : null;
+}
+
+function encodeClaudeMessages(messages, decoded) {
+	return coreToAnthropic(messages.map(message => {
+		const entry = decoded.toolResults.get(message.id);
+		if (!entry) return message;
+		const { block, original } = entry;
+		const sameResult = message.role === original.role && message.contentType === original.contentType
+			&& message.toolCallId === original.toolCallId && message.text === original.text;
+		return { ...message, rawAnthropicBlock: sameResult ? block : undefined };
+	}), decoded.cacheControls);
+}
+
 function encode(format, original, decoded, messages, feedback, tools) {
 	const body = { ...original, tools: [...(original.tools ?? []), ...tools] };
 	const reminder = feedback ? [{ role: 'user', content: 'Context tool result:\n' + feedback }] : [];
@@ -98,7 +138,7 @@ function encode(format, original, decoded, messages, feedback, tools) {
 	} else if (format === 'claude') {
 		const system = Array.isArray(original.system) ? original.system : original.system ? [{ type: 'text', text: original.system }] : [];
 		body.system = [...system, { type: 'text', text: guidance }];
-		body.messages = [...coreToAnthropic(messages, decoded.cacheControls), ...reminder];
+		body.messages = [...encodeClaudeMessages(messages, decoded), ...reminder];
 	} else {
 		body.instructions = [original.instructions, guidance].filter(Boolean).join('\n\n');
 		const input = patchResponsesInput(decoded, messages);
@@ -109,7 +149,7 @@ function encode(format, original, decoded, messages, feedback, tools) {
 
 function dedicatedBody(format, original, decoded, projected) {
 	if (format === 'openai-response') return { ...original, input: patchResponsesInput(decoded, projected) };
-	if (format === 'claude') return { ...original, messages: coreToAnthropic(projected, decoded.cacheControls) };
+	if (format === 'claude') return { ...original, messages: encodeClaudeMessages(projected, decoded) };
 	const first = original.messages.findIndex(m => m.role !== 'system' && m.role !== 'developer');
 	const prefix = first < 0 ? original.messages : original.messages.slice(0, first);
 	return { ...original, messages: [...prefix, ...coreToOpenai(projected)] };
@@ -180,6 +220,10 @@ export function createHost(directory) {
 			return { segments: segments.map(({ startId, endId, content }) => ({ startId, endId, content })), titleSegment: dedicated && wantsModelTitle(record) ? taskSegment(messages, segments) : '' };
 		}
 		if (request.op === 'prepare') {
+			if (request.format === 'claude') {
+				decoded.toolResults = originalClaudeToolResults(request.body, messages);
+				if (!decoded.toolResults) return { body: request.body, untrackedReplay: true };
+			}
 			async function untracked(result) {
 				if (record.handoff && !record.handoff.stale) {
 					prepareHandoff(record, [], null);

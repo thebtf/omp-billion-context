@@ -898,7 +898,12 @@ test('an accepted range is not hidden behind eight rejected candidates', async t
 	const api = createHost(dir), session = '8a'.repeat(32);
 	const messages = [{ role: 'user', content: 'Keep the earlier tool reports.' }];
 	for (let i = 1; i <= 8; i++) {
-		const id = `toolu_fixture_${i}`;
+		const id = `toolu_fixture_${i <= 2 ? 1 : i}`;
+		const payload = 'large output '.repeat(10000);
+		const reports = [
+			{ cache_control: { type: 'ephemeral' }, is_error: false, content: [{ type: 'text', text: 'first\nsecond', cache_control: { type: 'ephemeral' } }, { type: 'text', text: payload }] },
+			{ content: [{ type: 'text', text: 'first' }, { type: 'text', text: 'second\n' + payload }] },
+		];
 		messages.push(
 			{
 				role: 'assistant', content: [
@@ -907,10 +912,14 @@ test('an accepted range is not hidden behind eight rejected candidates', async t
 					{ type: 'tool_use', id, name: 'lookup', input: { key: i } },
 				]
 			},
-			{ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `Report ${i} ` + 'large output '.repeat(10000) }] },
+			{ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, ...(reports[i - 1] ?? { content: `Report ${i} ` + payload }) }] },
 		);
 	}
-	messages.push({ role: 'assistant', content: 'Ninth safe note: ' + 'standalone decision '.repeat(2500) });
+	messages.push(
+		{ role: 'assistant', content: 'Ninth safe note: ' + 'standalone decision '.repeat(2500) },
+		{ role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_folded', name: 'lookup', input: { key: 'finished' } }] },
+		{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_folded', content: [{ type: 'text', text: 'Completed evidence '.repeat(600) }] }] },
+	);
 	messages.push(...Array.from({ length: 10 }, (_, i) => ({ role: 'user', content: `Preserve turn ${i}` })));
 	messages.push({ role: 'user', content: auxAsk });
 	const req = { session, format: 'claude', body: { model: 'main', messages } };
@@ -919,6 +928,7 @@ test('an accepted range is not hidden behind eight rejected candidates', async t
 	const { segments } = await api({ ...req, op: 'overflow', proactive: true });
 	assert.equal(segments.length, 1);
 	assert.match(segments[0].content, /Ninth safe note:/);
+	assert.match(segments[0].content, /Completed evidence /, 'A foldable text-only result remains eligible');
 	assert.doesNotMatch(segments[0].content, /Not foldable|Private chain|large output/);
 	const [{ startId, endId }] = segments;
 	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: [{ startId, endId, summary: auxSummary }] } });
@@ -927,9 +937,37 @@ test('an accepted range is not hidden behind eight rejected candidates', async t
 	const results = prepared.flatMap(message => message.content).filter(block => block?.type === 'tool_result');
 	assert.deepEqual(results, messages.slice(1, 17).flatMap(message => message.content).filter(block => block?.type === 'tool_result'));
 	assert.match(JSON.stringify(prepared), /The earlier notes settled/);
+	assert.doesNotMatch(JSON.stringify(prepared), /toolu_folded|Completed evidence /);
 });
 
-test('structural filtering leaves a qualifying batch even when its parts cannot fold alone', async t => {
+test('a short high-span candidate cannot exhaust the only useful preview budget', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-priority-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '9a'.repeat(32);
+	const req = {
+		session, format: 'openai', body: {
+			model: 'main', messages: [
+				{ role: 'user', content: 'Keep separate reports.' },
+				...Array.from({ length: 2665 }, () => ({ role: 'assistant', content: 'a' })),
+				{ role: 'assistant', content: 'x'.repeat(129000) },
+				{ role: 'assistant', content: 'Safe independent note '.repeat(1000) },
+				...Array.from({ length: 331 }, (_, i) => ({ role: 'user', content: `Keep prompt ${i}` })),
+				{ role: 'user', content: 'Keep the active turn '.repeat(4000) },
+			]
+		}
+	};
+	await api({ op: 'configure', summaryModel: 'small' });
+	await api({ ...req, op: 'prepare' });
+	const detail = () => api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
+	const before = await detail();
+	const plan = () => api({ ...req, op: 'overflow', proactive: false });
+	const { segments } = await plan();
+	assert.equal(segments.length, 1);
+	assert.match(segments[0].content, /Safe independent note/);
+	assert.deepEqual((await plan()).segments, segments);
+	assert.deepEqual(await detail(), before);
+});
+
+for (const standalone of [true, false]) test(standalone ? 'required recovery does not delegate a short range when a strong standalone range exists' : 'structural filtering leaves a qualifying batch even when its parts cannot fold alone', async t => {
 	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-aggregate-range-')); t.after(() => rm(dir, { recursive: true, force: true }));
 	const api = createHost(dir), session = '8b'.repeat(32);
 	const req = {
@@ -940,7 +978,7 @@ test('structural filtering leaves a qualifying batch even when its parts cannot 
 				{ role: 'assistant', content: 'b'.repeat(129000) },
 				{ role: 'assistant', content: 'A'.repeat(4990) },
 				{ role: 'assistant', content: 'c'.repeat(129000) },
-				{ role: 'assistant', content: 'B'.repeat(4990) },
+				{ role: 'assistant', content: 'B'.repeat(standalone ? 20000 : 4990) },
 				...Array.from({ length: 9 }, (_, i) => ({ role: 'user', content: `Preserve ${i}` })),
 				{ role: 'user', content: auxAsk },
 			]
@@ -948,16 +986,21 @@ test('structural filtering leaves a qualifying batch even when its parts cannot 
 	};
 	await api({ op: 'configure', summaryModel: 'small' });
 	await api({ ...req, op: 'prepare' });
-	assert.deepEqual((await api({ ...req, op: 'overflow', proactive: true })).segments, []);
 	const { segments } = await api({ ...req, op: 'overflow', proactive: false });
-	assert.equal(segments.length, 2);
-	assert.match(segments[0].content, /A{4990}/);
-	assert.match(segments[1].content, /B{4990}/);
+	if (standalone) {
+		assert.equal(segments.length, 1);
+		assert.match(segments[0].content, /B{20000}/);
+	} else {
+		assert.deepEqual((await api({ ...req, op: 'overflow', proactive: true })).segments, []);
+		assert.equal(segments.length, 2);
+		assert.match(segments[0].content, /A{4990}/);
+		assert.match(segments[1].content, /B{4990}/);
+	}
 	const ranges = segments.map(({ startId, endId }) => ({ startId, endId, summary: auxSummary }));
 	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: ranges } });
 	assert.equal(fold.ok, true, fold.feedback);
 	const detail = await api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
-	assert.equal(detail.blocks.length, 2);
+	assert.equal(detail.blocks.length, standalone ? 1 : 2);
 });
 
 test('a fluent summary that loses a concrete error reference leaves the original messages available', async t => {

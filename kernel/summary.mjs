@@ -84,8 +84,11 @@ export function summarySegments(record, messages, config) {
 			const size = Buffer.byteLength(line);
 			if (size > segmentBytes) { flush(); continue; }
 			if (bytes + size > segmentBytes) flush();
-			if (!current) current = { startId: refs[m.id], start: from, content: '', ids: new Set() };
-			for (const item of group) current.ids.add(item.id);
+			if (!current) current = { startId: refs[m.id], start: from, content: '', rawChars: 0, ids: new Set() };
+			for (const item of group) {
+				current.ids.add(item.id);
+				current.rawChars += item.text.length;
+			}
 			current.endId = refs[messages[to].id]; current.end = to; current.content += line; bytes += size;
 		}
 		flush();
