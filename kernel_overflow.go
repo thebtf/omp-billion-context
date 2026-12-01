@@ -250,6 +250,10 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleRespon
 	}
 	fields := t.overflowFields()
 	fields["proactive"] = !required
+	fields["singleResponse"] = singleResponse
+	if required {
+		fields["recoveryFeedback"] = recoveryFeedback
+	}
 	if err := t.p.kernelCall(ctx, "overflow", fields, &plan); err != nil {
 		return foldUndecided, engineFailure(err)
 	}
@@ -288,21 +292,28 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleRespon
 				fields["sessionTitle"] = title
 			}
 		}
+		rejection := ""
+		if failure != nil && failure.Code == "compression_refused" {
+			rejection, failure = "no_visible_text", nil
+		} else if failure == nil && exceedsSummaryLength(text, plan.MaxSummaryLength) {
+			rejection = "over_limit"
+		}
 		if failure == nil {
-			overLimit := exceedsSummaryLength(text, plan.MaxSummaryLength)
-			if overLimit || i+1 < len(plan.Segments) {
+			pendingParts := len(plan.Segments) - i - 1
+			if rejection != "" || pendingParts > 0 {
 				var validation struct {
 					OK         bool
 					Feedback   string
 					UsedTokens int
 				}
 				part := map[string]any{"session": t.session, "revision": t.revision}
-				if overLimit {
-					part["overLimit"] = true
+				if rejection != "" {
+					part["rejection"] = rejection
 				} else {
 					part["summary"] = text
 					part["requiredRefs"] = plan.RequiredRefs[s.StartID]
 					part["remainingTokens"] = plan.SourceTokens
+					part["pendingParts"] = pendingParts
 				}
 				if err := t.p.kernelCall(ctx, "validateSummaryPart", part, &validation); err != nil {
 					return foldUndecided, engineFailure(err)
@@ -321,10 +332,6 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleRespon
 	}
 	fields["name"] = "compress"
 	fields["auxiliarySummary"] = true
-	fields["singleResponse"] = singleResponse
-	if required {
-		fields["recoveryFeedback"] = recoveryFeedback
-	}
 	fields["args"] = map[string]any{"content": ranges}
 	var result struct {
 		OK       bool

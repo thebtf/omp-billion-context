@@ -68,11 +68,18 @@ func planTurn(t *testing.T, host *hostTrace, ops map[string]int, summaries *[]ma
 				_ = json.Unmarshal(request["proactive"], &proactive)
 				return map[string]any{"segments": plan(proactive), "titleSegment": host.titleSegment, "maxSummaryLength": 20_000, "requiredRefs": host.requiredRefs, "sourceTokens": 50_000}, ""
 			case "validateSummaryPart":
-				if string(request["overLimit"]) == "true" {
+				if request["rejection"] != nil {
 					if _, present := request["summary"]; present {
-						t.Error("an oversized answer must not be copied to the worker")
+						t.Error("a rejected answer must not be copied to the worker")
 					}
-					return map[string]any{"ok": false, "feedback": "Summary too long"}, ""
+					switch string(request["rejection"]) {
+					case `"over_limit"`:
+						return map[string]any{"ok": false, "feedback": "Summary too long"}, ""
+					case `"no_visible_text"`:
+						return map[string]any{"ok": false, "feedback": "No visible summary was returned"}, ""
+					default:
+						return nil, "unexpected reason"
+					}
 				}
 				var text string
 				var refs []string
@@ -268,7 +275,7 @@ func TestTitleAloneCannotCommitADedicatedFold(t *testing.T) {
 	ops, summaries := map[string]int{}, []map[string]any{}
 	turn := summaryTurn(t, host, ops, &summaries, map[string]any{"body": json.RawMessage(`{"model":"conversation-model","messages":[{"role":"user","content":"hello"}]}`), "foldRecommended": true, "summaryModel": "summary-alias"}, []overflowSection{{"m00001", "m00002", "older discussion"}})
 	payload, failure := turn.run(context.Background(), nil)
-	if failure != nil || ops["tool"] != 0 || !bytes.Contains(payload, []byte("ordinary answer")) || strings.Join(host.models(), ",") != "summary-alias,conversation-model" {
+	if failure != nil || ops["tool"] != 0 || ops["validateSummaryPart"] != 1 || !bytes.Contains(payload, []byte("ordinary answer")) || strings.Join(host.models(), ",") != "summary-alias,conversation-model" {
 		t.Fatalf("title-only reply changed or blocked the turn: %v %v %s %v", failure, ops, payload, host.models())
 	}
 	if len(summaries) != 1 || summaries[0]["outcome"] != "failed" {

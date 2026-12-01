@@ -38,7 +38,7 @@ let requestedFold = false;
 let repair;
 let streamTail;
 let preambleProbe = false;
-let dedicatedOverflow = false, declineSummary = false, shortSummaryPart = false;
+let dedicatedOverflow = false, declineSummary = false, batchSummaryMode = '';
 const summaryAlias = 'synthetic-summary-alias', summaryTarget = 'synthetic-fast-target';
 const decision = 'Release on Friday only after both required checks pass.';
 const summaryReceipt = 'SUMMARY_FROM_B: ' + decision + ' The later task is still open.';
@@ -50,7 +50,7 @@ const summaryProvider = createServer(async (req, res) => {
 	const chunks = []; for await (const chunk of req) chunks.push(chunk);
 	const body = JSON.parse(Buffer.concat(chunks)); auxiliary.push(body);
 	const titleLine = body.messages?.[0]?.content?.includes('Session title:') ? `Session title: ${modelTitle}\n` : '';
-	const text = shortSummaryPart ? 'x'.repeat(49) : JSON.stringify(body.messages).includes(decision) ? summaryReceipt : 'The older synthetic work is complete. The latest user request must still be checked separately.';
+	const text = batchSummaryMode === 'too-short' ? 'x'.repeat(49) : batchSummaryMode === 'no-room' ? '決'.repeat(2495) : JSON.stringify(body.messages).includes(decision) ? summaryReceipt : 'The older synthetic work is complete. The latest user request must still be checked separately.';
 	res.writeHead(declineSummary ? 429 : 200, { 'content-type': 'application/json' });
 	return res.end(JSON.stringify(declineSummary ? { error: { code: 'rate_limit_error', message: 'Synthetic refusal' } } : {
 		id: 'synthetic-summary', object: 'chat.completion', model: body.model,
@@ -692,9 +692,11 @@ try {
 
 	summaryMode = 'nonpositive';
 	try {
-		for (const [mode, store, exceeds] of [['explicit', true, false], ['default', undefined, false], ['real-overflow', true, true]]) {
+		for (const [mode, store, exceeds] of [['explicit', true, false], ['default', undefined, false], ['real-overflow', true, true], ['no-visible-text', true, false]]) {
+			const emptyTitle = 'Verify the refusal-only summary diagnostic.';
+			summaryMode = mode === 'no-visible-text' ? 'empty' : 'nonpositive';
 			const input = [
-				{ role: 'user', content: 'Keep my work as written.' },
+				{ role: 'user', content: mode === 'no-visible-text' ? emptyTitle : 'Keep my work as written.' },
 				{ role: 'assistant', content: 'A'.repeat(5000) },
 				{ role: 'user', content: 'Keep this decision too.' },
 				{ role: 'assistant', content: 'B'.repeat(129000) },
@@ -728,6 +730,13 @@ try {
 				assert.equal(baseline.status, 200, await baseline.text());
 				assert.equal(requests.length, baselineStart + 1);
 				assert.deepEqual(main, requests.at(-1).body, 'The same CPA route must translate an unchanged prepared request like the bypass route');
+			}
+			if (mode === 'no-visible-text') {
+				const list = await (await readWebUI('/__bili/sessions?q=' + encodeURIComponent(emptyTitle))).json();
+				assert.equal(list.sessions.length, 1);
+				const detail = await (await readWebUI(`/__bili/sessions/${list.sessions[0].id}/detail`)).json();
+				assert.equal(detail.blocks.length, 0);
+				assert.equal(detail.events.filter(e => e.kind === 'rejected' && e.message.includes('No visible summary')).length, 1);
 			}
 		}
 		console.log('CPA stored Responses: a rejected advisory fold leaves the main request intact and never costs a second auxiliary call');
@@ -1340,15 +1349,15 @@ try {
 		...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `User instruction ${i}` })),
 		{ role: 'user', content: 'Keep the active turn '.repeat(4000) },
 	];
-	for (const short of [true, false]) {
+	for (const mode of ['too-short', 'no-room', 'confirmed']) {
 		const mainStart = requests.length, auxStart = auxiliary.length;
-		shortSummaryPart = short;
-		const result = await call('chat/completions', { model, messages: splitHistory }, { 'x-acp-session': short ? 'dedicated-batch-too-short' : 'dedicated-batch-confirmed' });
+		batchSummaryMode = mode;
+		const result = await call('chat/completions', { model, messages: splitHistory }, { 'x-acp-session': 'dedicated-batch-' + mode });
 		const text = await result.text();
-		if (short) {
+		if (mode !== 'confirmed') {
 			assert.equal(result.status, 413, text);
 			assert.equal(requests.length, mainStart + 1, 'No main retry after a refused part');
-			assert.equal(auxiliary.length, auxStart + 1, 'No second paid summary after a short first part');
+			assert.equal(auxiliary.length, auxStart + 1, 'No second paid summary after an unfit first part');
 		} else {
 			assert.equal(result.status, 200, text);
 			assert.equal(requests.length, mainStart + 2, 'Main retry follows the saved two-part fold');
@@ -1357,8 +1366,8 @@ try {
 			assert(projected.includes(summaryReceipt) && projected.includes('Keep the later decision too.') && !/A{4000}|B{4000}/.test(projected));
 		}
 	}
-	dedicatedOverflow = false; shortSummaryPart = false;
-	console.log('CPA two-part recovery refused the first short summary before a second model call and accepted an independently valid batch');
+	dedicatedOverflow = false; batchSummaryMode = '';
+	console.log('CPA two-part recovery stopped after an unusable or over-budget rendered first summary and accepted an independently valid batch');
 
 	for (const mode of ['proactive', 'overflow', 'refused']) {
 		const old = Array.from({ length: mode === 'proactive' ? 37 : 21 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${decision} Trace ${i}. ` + (`archive_${i}_ `).repeat(mode === 'proactive' ? 2700 : 260) }));

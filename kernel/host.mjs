@@ -167,18 +167,27 @@ function summaryPartError(text, refs, { minSummaryLength, maxSummaryLength }) {
 }
 
 function sourceTokens(messages, segments) {
-	const covered = new Set(segments.flatMap(segment => [...segment.ids]));
+	const covered = new Set();
+	for (const segment of segments) for (const id of segment.ids) covered.add(id);
 	let tokens = 0;
 	for (const message of messages) if (covered.has(message.id)) tokens += countMessageTokens(message);
 	return tokens;
 }
 
-function reducesRenderedContext(state, additions, feedback) {
-	const summaries = prune([], { ...state, blocks: additions });
-	if (summaries.length !== additions.length) return false;
+function renderedSummaryTokens(blocks) {
+	const summaries = prune([], { blocks });
+	return summaries.length === blocks.length ? summaries.reduce((n, message) => n + countMessageTokens(message), 0) : Infinity;
+}
+
+// A fresh auxiliary note has no topic or absorbed blocks. Only its rendered
+// text matters here; an anchor is required by the kernel but never persisted.
+const previewSummaryTokens = summary => renderedSummaryTokens([{ active: true, blockId: 'preview', effectiveMessageIds: ['preview-anchor'], summary }]);
+// All-ASCII text is the least expensive possible string of this JS length.
+const minRenderedSummaryTokens = previewSummaryTokens('x'.repeat(baseConfig.compress.minSummaryLength));
+
+function reducesRenderedContext(additions, feedbackTokens) {
 	const removed = additions.reduce((n, block) => n + block.compressedTokens, 0);
-	const shown = summaries.reduce((n, message) => n + countMessageTokens(message), feedback ? defaultCountTokens(feedbackText(feedback)) : 0);
-	return Number.isFinite(removed) && removed > shown;
+	return Number.isFinite(removed) && removed > renderedSummaryTokens(additions) + feedbackTokens;
 }
 
 function acceptProof(record, proof) {
@@ -265,6 +274,8 @@ function chatPrefix(messages) {
 }
 
 const feedbackText = feedback => 'Context tool result:\n' + feedback;
+const replayFeedbackTokens = (request, dedicated) => !dedicated && !request.singleResponse && request.recoveryFeedback
+	? defaultCountTokens(feedbackText(request.recoveryFeedback)) : 0;
 
 function encode(format, original, decoded, messages, feedback, tools) {
 	const body = { ...original, tools: [...(original.tools ?? []), ...tools] };
@@ -315,14 +326,15 @@ export function createHost(directory) {
 		if (request.op === 'validateSummaryPart') {
 			const record = await store.get(request.session);
 			if (!ownsReplay(record, request.revision)) throw new Error('The request no longer owns this replay revision');
-			if (request.overLimit === true) return rejectFold(record, 'The generated summary exceeds the compression worker’s length limit.');
-			const { summary, remainingTokens } = request;
+			if (request.rejection === 'over_limit') return rejectFold(record, 'The generated summary exceeds the compression worker’s length limit.');
+			if (request.rejection === 'no_visible_text') return rejectFold(record, 'No visible summary was returned. No fold was saved.');
+			const { summary, remainingTokens, pendingParts } = request;
 			const refs = request.requiredRefs ?? [];
-			if (typeof summary !== 'string' || !Number.isSafeInteger(remainingTokens) || remainingTokens <= 0 || !Array.isArray(refs) || refs.length > 12 || refs.some(ref => typeof ref !== 'string' || !/^[A-Z][A-Z0-9_-]{3,47}$/.test(ref))) throw new Error('Invalid summary validation input');
+			if (typeof summary !== 'string' || !Number.isSafeInteger(remainingTokens) || remainingTokens <= 0 || !Number.isInteger(pendingParts) || pendingParts < 1 || pendingParts >= maxSummarySegments || !Array.isArray(refs) || refs.length > 12 || refs.some(ref => typeof ref !== 'string' || !/^[A-Z][A-Z0-9_-]{3,47}$/.test(ref))) throw new Error('Invalid summary validation input');
 			const feedback = summaryPartError(summary, refs, baseConfig.compress);
 			if (feedback) return rejectFold(record, feedback);
-			const usedTokens = defaultCountTokens(summary.trim());
-			if (usedTokens >= remainingTokens) return rejectFold(record, 'The summaries already use at least as much context as the selected ranges. No fold was saved.');
+			const usedTokens = previewSummaryTokens(summary);
+			if (usedTokens + minRenderedSummaryTokens * pendingParts >= remainingTokens) return rejectFold(record, 'The rendered summaries cannot reduce context in these ranges. No fold was saved.');
 			return { ok: true, usedTokens };
 		}
 		if (request.op === 'handoffReply') {
@@ -400,7 +412,7 @@ export function createHost(directory) {
 				maxSummaryLength: config.compress.maxSummaryLength,
 				titleSegment: dedicated && wantsModelTitle(record) ? taskSegment(messages, segments) : '',
 				requiredRefs: segments.length > 1 ? Object.fromEntries(segments.slice(0, -1).map(s => [s.startId, [...evidenceRefs(messages, s.ids)]])) : undefined,
-				sourceTokens: segments.length > 1 ? sourceTokens(messages, segments) : undefined,
+				sourceTokens: segments.length > 1 ? sourceTokens(messages, segments) - replayFeedbackTokens(request, dedicated) : undefined,
 			};
 		}
 		const tokens = messages.reduce((n, m) => n + defaultCountTokens(m.text ?? ''), 0);
@@ -505,8 +517,7 @@ export function createHost(directory) {
 		const before = foldSavings(record.state.blocks), after = foldSavings(folded.state.blocks);
 		const delta = before.complete && after.complete ? after.coverage.knownTokens - before.coverage.knownTokens : null;
 		if (dedicated || auxiliary) {
-			const feedback = !dedicated && !request.singleResponse && typeof request.recoveryFeedback === 'string' ? request.recoveryFeedback : '';
-			if (delta === null || delta <= 0 || !reducesRenderedContext(folded.state, additions, feedback)) return reject('The proposed summary did not reduce the measured context. No fold was saved.');
+			if (delta === null || delta <= 0 || !reducesRenderedContext(additions, replayFeedbackTokens(request, dedicated))) return reject('The proposed summary did not reduce the measured context. No fold was saved.');
 		}
 		const proposedTitle = dedicated && wantsModelTitle(record) ? cleanTitle(request.sessionTitle) : '';
 		if (proposedTitle) { record.title = proposedTitle; record.titleSource = 'model'; }
