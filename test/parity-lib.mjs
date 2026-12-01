@@ -98,17 +98,18 @@ export async function loadAssets(root = process.env.BILI_PARITY_ASSETS) {
 	if (plugin.id !== PINNED.pluginID) throw new SetupError(`Pinned plugin id is ${PINNED.pluginID}, manifest says ${JSON.stringify(plugin.id)}`);
 	if (plugin.version !== PINNED.plugin) throw new SetupError(`Pinned plugin version is ${PINNED.plugin}, manifest says ${JSON.stringify(plugin.version)}`);
 
-	const entry = at(standalone.entry ?? '');
-	const tarball = at(standalone.tarball ?? '');
-	const cpaExecutable = at(cpa.executable ?? '');
-	const pluginLibrary = at(plugin.library ?? '');
-	for (const [label, path] of [['standalone.entry', entry], ['standalone.tarball', tarball], ['cpa.executable', cpaExecutable], ['plugin.library', pluginLibrary]]) {
-		try {
-			await stat(path);
-		} catch {
-			throw new SetupError(`Manifest names a missing artifact for ${label}: ${path}`);
-		}
+	async function file(label, value) {
+		if (typeof value !== 'string' || !value.trim()) throw new SetupError(`Missing artifact path for ${label}`);
+		const path = at(value);
+		let info;
+		try { info = await stat(path); } catch { throw new SetupError(`Manifest names a missing artifact for ${label}: ${path}`); }
+		if (!info.isFile()) throw new SetupError(`Expected a file for ${label}: ${path}`);
+		return path;
 	}
+	const entry = await file('standalone.entry', standalone.entry);
+	const tarball = await file('standalone.tarball', standalone.tarball);
+	const cpaExecutable = await file('cpa.executable', cpa.executable);
+	const pluginLibrary = await file('plugin.library', plugin.library);
 
 	const sri = await sriOfFile(tarball);
 	if (sri !== PINNED.standaloneSRI) throw new SetupError(`standalone tarball integrity mismatch: manifest declares ${PINNED.standaloneSRI}, the file hashes to ${sri}`);
@@ -192,6 +193,23 @@ export async function createReceiver({ branch, facts, scenario }) {
 		const prompt = JSON.stringify(messages);
 		const system = typeof messages[0]?.content === 'string' && messages[0].role === 'system' ? messages[0].content : '';
 		const manifestRefs = advertisedRefs(messages).map(entry => entry.ref);
+		// Which closed pairs still carry their own text, and which survive only as
+		// a ref. A fold that keeps a stale reference while dropping the text is a
+		// loss, so the two are measured apart.
+		const presentPairs = [];
+		for (let index = 1; index <= PAIR_COUNT; index++) {
+			if (prompt.includes(pairCommentaryMarker(index)) && prompt.includes(pairResultMarker(index))) presentPairs.push(index);
+		}
+		// The ref each pair's assistant message carries in THIS request, so a fold
+		// range can be resolved to the pairs it actually covers.
+		const pairRefs = {};
+		for (const { ref, index } of advertisedRefs(messages)) {
+			for (const call of messages[index].tool_calls ?? []) {
+				const pair = FIXTURE_CALL.exec(call.id ?? '');
+				if (pair) (pairRefs[pair[1]] ??= []).push(ref);
+			}
+		}
+		const appendText = FACTS.append[scenario] ?? null;
 		const entry = {
 			seq: ingress.length + 1,
 			scenario,
@@ -215,11 +233,23 @@ export async function createReceiver({ branch, facts, scenario }) {
 				savedSummary: messages.some(message => message.role !== 'system' && message.role !== 'tool' && JSON.stringify(message.content).includes(FACTS.summaryText)),
 				nudge: messages.some(m => m.role === 'user' && typeof m.content === 'string' && /efficiency nudge|context (?:limit|pressure)|compress now|compressible ranges/i.test(m.content)),
 				recipeMarkers: manifestRefs.length,
+				// The newest user content the client appended for this turn.
+				append: appendText ? messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(appendText)) : null,
+				presentPairs,
+				pairCount: presentPairs.length,
 				// An endpoint that refused a fold says so in its own words; the receipt
 				// keeps that reason so a "no fold" result is explained, not asserted.
 				rejection: (prompt.match(/Range is entirely within the protected zone|protected zone[^"]{0,120}|Total compressible content too small|Compression no-op/i) ?? [null])[0],
 			},
 			refs: [...new Set(manifestRefs)].sort(),
+			// Refs this request attached to each fixture pair, keyed by the pair
+			// number. A fold range is resolved against this map.
+			pairRefs,
+			// Identifiers the client itself sent, taken from the conversation's own
+			// tool calls in this request rather than from a later round, so each
+			// arrival is attributed to the operation that produced it. The fixture's
+			// own repeated prefix ids are separated from foreign ids downstream.
+			toolCallIds: [...new Set(messages.flatMap(message => (message.tool_calls ?? []).map(call => call.id)).filter(Boolean))],
 			receiptText: receiptEvidence(messages, facts),
 		};
 		// A scripted receiver never initiates a fold on the short scenario, and it
@@ -383,8 +413,8 @@ async function awaitEndpoint(url, record, headers) {
 		if (record.child.exitCode !== null) throw new ParityError(`Endpoint exited before readiness at ${url}:\n${record.log.slice(-4000)}`);
 		try {
 			const response = await fetch(url, { headers, signal: AbortSignal.timeout(500) });
-			await response.text();
-			return;
+			if (response.ok) return await response.text();
+			await response.body?.cancel();
 		} catch { }
 		await delay(250);
 	}
@@ -435,8 +465,7 @@ export async function startCpa({ assets, scratch, receiverOrigin, withPlugin }) 
 		env: isolatedEnv(scratch),
 	});
 	try {
-		await awaitEndpoint(`${url}/v0/management/plugins`, record, { 'x-management-key': MANAGEMENT_KEY });
-		const listing = await (await fetch(`${url}/v0/management/plugins`, { headers: { 'x-management-key': MANAGEMENT_KEY } })).json();
+		const listing = JSON.parse(await awaitEndpoint(`${url}/v0/management/plugins`, record, { 'x-management-key': MANAGEMENT_KEY }));
 		const entry = (listing.plugins ?? []).find(plugin => plugin.id === assets.plugin.id);
 		if (withPlugin) {
 			assert.equal(entry?.registered, true, `CPA did not register ${assets.plugin.id}: ${JSON.stringify(listing.plugins ?? [])}`);
@@ -512,7 +541,42 @@ export const FACTS = {
 	recentTail: 'recent pair 16 result',
 	oldPrefix: 'closed pair 1 result',
 	summaryText: 'Synthetic summary of the folded closed pairs from the parity scenario.',
+	// The literal new content each scenario appends in turn2. The final working
+	// input of turn2 must carry it, so "turn2 arrived" is not confused with
+	// "the endpoint delivered the latest conversation".
+	append: {
+		'short-append': 'Synthetic parity append: add the receipt check to that list.',
+		'long-tool-turn': 'Synthetic parity append: restate the retained decision.',
+	},
 };
+
+// The fixture transcript: PAIR_COUNT closed tool pairs, each with its own
+// commentary and result text. A fold is proven against these content markers,
+// not against a ref count, so a pair that survives only as a reference while
+// its text disappeared is reported as lost rather than as a shorter list.
+export const PAIR_COUNT = 16;
+export const pairCommentaryMarker = index => `Synthetic parity commentary for closed pair ${index}`;
+export const pairResultMarker = index => `closed pair ${index} result`;
+
+// Tool-call identifiers the fixture transcript itself repeats on every send,
+// once per closed pair. They are expected on every request in a branch, so a
+// scan that counted every repeated id as a leak would only measure the fixture.
+export const FIXTURE_CALL = /^call_pair_(\d{2})$/;
+// The single call the scripted model proposes for the endpoint's own compress
+// tool. It belongs to the fold round, not to the transcript.
+export const FOLD_CALL = /^call_parity_fold_\d+$/;
+
+export function classifyCalls(calls = []) {
+	const fixture = [];
+	const foldRound = [];
+	const foreign = [];
+	for (const { id } of calls) {
+		if (FIXTURE_CALL.test(id)) fixture.push(id);
+		else if (FOLD_CALL.test(id)) foldRound.push(id);
+		else foreign.push(id);
+	}
+	return { fixture, foldRound, foreign };
+}
 
 // One user turn, then closed pairs. Each pair is an assistant message that
 // carries BOTH commentary text and its tool call, followed by the matching tool
@@ -530,13 +594,13 @@ function closedPairs(count) {
 		const bulk = index <= count - 2 ? 40 : 2;
 		messages.push({
 			role: 'assistant',
-			content: `Synthetic parity commentary for closed pair ${index}: nominating lookup ${index} for the review. ${filler.repeat(bulk)}`,
+			content: `${pairCommentaryMarker(index)}: nominating lookup ${index} for the review. ${filler.repeat(bulk)}`,
 			tool_calls: [{ id, type: 'function', function: { name: 'lookup', arguments: JSON.stringify({ step: index }) } }],
 		});
 		messages.push({
 			role: 'tool',
 			tool_call_id: id,
-			content: `closed pair ${index} result: ` + (index === 1 ? `${FACTS.decision}. ` : index === count - 1 ? 'recent pair 15 result. ' : index === count ? 'recent pair 16 result. ' : `synthetic step ${index} recorded. `) + filler.repeat(bulk),
+			content: `${pairResultMarker(index)}: ` + (index === 1 ? `${FACTS.decision}. ` : index === count - 1 ? 'recent pair 15 result. ' : index === count ? 'recent pair 16 result. ' : `synthetic step ${index} recorded. `) + filler.repeat(bulk),
 		});
 
 	}
@@ -606,7 +670,10 @@ export const PRIVATE_TOOLS = new Set(['compress', 'decompress', 'search_context'
 function parseSse(text) {
 	const chunks = [];
 	let done = false;
-	for (const event of text.replace(/\r\n/g, '\n').split(/\n\n+/)) {
+	const events = text.replace(/\r\n?/g, '\n').split(/\n\n+/);
+	const tail = events.pop();
+	if (tail?.split('\n').some(line => line && !line.startsWith(':'))) throw new ParityError('Client stream ended in an incomplete event');
+	for (const event of events) {
 		const lines = event.split('\n');
 		if (lines.some(line => /^event:\s*error\s*$/i.test(line))) throw new ParityError('Client stream reported an error event');
 		const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart());
@@ -688,23 +755,42 @@ export async function runTurn({ endpoint, scenario, turn, session }) {
 
 // --- receipt ----------------------------------------------------------------
 
+// Every identifier the receiver can actually observe, taken from the text it
+// really received: advertised refs, the conversation's own tool-call ids, and
+// the endpoint-written receipt text. Nothing is scanned from a source the
+// receiver never sees, so an empty list means "not present in this traffic"
+// rather than "no scan was written".
 const ID_PATTERNS = {
 	messageRef: /\bm\d{5}\b/g,
 	toolCall: /\bcall_[A-Za-z0-9_]+\b/g,
 	blockRef: /\bb\d+\b/g,
-	sessionRef: /\b[a-f0-9]{16}\b/g,
 };
 
-function collectIds(ingress) {
-	const ids = { messageRef: new Set(), toolCall: new Set(), blockRef: new Set(), sessionRef: new Set() };
+export function collectIds(ingress = []) {
+	const found = { messageRef: new Set(), toolCall: new Set(), blockRef: new Set() };
 	for (const entry of ingress) {
-		const text = (entry.refs ?? []).join(' ');
+		const text = [
+			...(entry.refs ?? []),
+			...(entry.toolCallIds ?? []),
+			...(entry.receiptText ?? []).map(item => (typeof item === 'string' ? item : item?.text ?? '')),
+		].join(' ');
 		for (const [kind, pattern] of Object.entries(ID_PATTERNS)) {
-			for (const match of text.matchAll(pattern)) ids[kind].add(match[0]);
+			for (const match of text.matchAll(pattern)) found[kind].add(match[0]);
 		}
-		for (const id of entry.toolCallIds ?? []) ids.toolCall.add(id);
 	}
-	return Object.fromEntries(Object.entries(ids).map(([kind, set]) => [kind, [...set].sort()]));
+	const calls = classifyCalls([...found.toolCall].map(id => ({ id })));
+	return {
+		messageRef: [...found.messageRef].sort(),
+		blockRef: [...found.blockRef].sort(),
+		// The fixture repeats one prefix per closed pair on every send; those are
+		// expected, and only what is left is a private identifier from outside
+		// this conversation.
+		toolCall: {
+			fixture: calls.fixture.sort(),
+			foldRound: calls.foldRound.sort(),
+			foreign: calls.foreign.sort(),
+		},
+	};
 }
 
 export function summariseBranch({ branch, scenario, endpoint, turns, startedAt }) {
@@ -725,6 +811,7 @@ export function summariseBranch({ branch, scenario, endpoint, turns, startedAt }
 		},
 		startedAt,
 		turns: turns.map(entry => ({
+			clientMessages: entry.clientMessages,
 			scenario: entry.scenario,
 			turn: entry.turn,
 			status: entry.status,
@@ -800,6 +887,21 @@ export function validateReceipt(receipt, expectations = {}) {
 	return { ok: problems.length === 0, problems };
 }
 
+// Which fixture pairs the endpoint's own advertised range actually covers. The
+// range is expressed in the endpoint's refs, and this request maps each pair to
+// the ref its assistant message carried, so the answer is measured rather than
+// assumed to be the eight pairs the probe proposed.
+function foldTargets(proposal) {
+	const range = proposal.foldRange;
+	if (!Array.isArray(range) || range.length !== 2 || !proposal.pairRefs) return [];
+	const [start, end] = range;
+	const pairs = [];
+	for (const [key, refs] of Object.entries(proposal.pairRefs)) {
+		if ((refs ?? []).some(ref => ref >= start && ref <= end)) pairs.push(Number(key));
+	}
+	return pairs.sort((a, b) => a - b);
+}
+
 export function compareBranches(receipt) {
 	const groups = {};
 	for (const branch of receipt.branches) (groups[branch.scenario] ??= []).push(branch);
@@ -817,12 +919,81 @@ export function compareBranches(receipt) {
 			const turn2 = turnOf(branch, 'turn2');
 			const longForm = branch.scenario === 'long-tool-turn';
 			const all = [...turn1.ingress, ...turn2.ingress];
-			const turn2Ingress = turn2.ingress;
-			const receipts = [...new Map(all.flatMap(line => (line.receiptText ?? []).map(item => [typeof item === 'string' ? item : item.text, typeof item === 'string' ? null : item.toolCallId]))).entries()]
+			// The working input of a turn is a send that carries either the newest
+			// user content the client appended, or the endpoint's own fold receipt.
+			// An arrival with neither is an auxiliary call the endpoint makes for
+			// itself, so it is never mistaken for the send under test — and a
+			// post-fold re-send is never excused as "additional traffic".
+			const isAuxiliary = line => line.facts?.append !== true && (line.receiptText ?? []).length === 0;
+			const workingOf = turn => {
+				const main = turn.ingress.filter(line => !isAuxiliary(line));
+				return main.length ? main : turn.ingress;
+			};
+			const turn2Working = workingOf(turn2);
+			const receipts = [...new Map(all.flatMap(line => (line.receiptText ?? []).map(item => [typeof item === 'string' ? item : item?.text, typeof item === 'string' ? null : item?.toolCallId]))).entries()]
 				.map(([text, toolCallId]) => ({ text, toolCallId }));
-			// A recommendation is the endpoint telling the model to fold; a tool
-			// request is the model being offered the tool; a block fold is the
-			// endpoint's own accepted receipt; a replay is that summary returning.
+			const acceptedReceipt = text => /Compressed|block\(s\)|SUCCESS/i.test(text) && !/no-op|FAILED|rejected/i.test(text);
+			const receiptTextOf = line => (line.receiptText ?? []).map(item => (typeof item === 'string' ? item : item?.text ?? '')).join(' ');
+			// A fold round pairs the endpoint's own receipt with the request that
+			// triggered it: the proposal the receiver answered with a fold call, in
+			// the same client turn. Nothing about the proposal is assumed — the range
+			// and the pairs inside it are read from what the endpoint advertised.
+			const foldRounds = [];
+			for (const turn of [turn1, turn2]) {
+				for (const receiptLine of turn.ingress.filter(line => (line.receiptText ?? []).length > 0)) {
+					const proposal = turn.ingress.filter(line => line.foldOffered && line.seq < receiptLine.seq).at(-1) ?? null;
+					if (!acceptedReceipt(receiptTextOf(receiptLine))) continue;
+					const targets = proposal ? foldTargets(proposal) : [];
+					const present = Array.isArray(receiptLine.facts?.presentPairs) ? receiptLine.facts.presentPairs : null;
+					// The pairs the endpoint claimed to fold are gone only when this
+					// re-send still carries none of them, by their own text. Without a
+					// measured target set or a measured pair list the claim is unproven,
+					// and an unproven fold is not a healthy one.
+					const measurable = targets.length > 0 && present !== null;
+					foldRounds.push({
+						turn: turn.turn,
+						seq: receiptLine.seq,
+						proposalSeq: proposal?.seq ?? null,
+						range: proposal?.foldRange ?? null,
+						targets,
+						targetsDropped: measurable ? targets.filter(pair => !present.includes(pair)) : null,
+						targetsStillPresent: measurable ? targets.filter(pair => present.includes(pair)) : null,
+						measurable,
+						resendSeq: receiptLine.seq,
+						// Whatever the fold had to protect must still be here.
+						kept: {
+							fact: receiptLine.facts?.fixtureDecision === true,
+							recentPair15: receiptLine.facts?.recentPair15 === true,
+							recentTail: receiptLine.facts?.recentTail === true,
+							append: receiptLine.facts?.append === true ? true : receiptLine.facts?.append === null || receiptLine.facts?.append === undefined ? null : false,
+						},
+					});
+				}
+			}
+			// Every arrival that carries the endpoint's own receipt is a re-send of
+			// the conversation the endpoint rewrote. Each one must still carry the
+			// fact and both recent pairs: a re-send in turn2 is held to the same bar
+			// as the one inside turn1, and an intact first send does not excuse it.
+			const resends = all.filter(line => (line.receiptText ?? []).length > 0).map(line => ({
+				turn: line.phase,
+				seq: line.seq,
+				pairs: line.facts?.pairCount ?? null,
+				kept: {
+					fact: line.facts?.fixtureDecision === true,
+					recentPair15: line.facts?.recentPair15 === true,
+					recentTail: line.facts?.recentTail === true,
+					append: line.facts?.append === true ? true : null,
+				},
+			}));
+			const resendLosses = resends.filter(item => item.kept.fact !== true || item.kept.recentPair15 !== true || item.kept.recentTail !== true);
+			// The one healthy re-send, if any: every pair the endpoint said it folded
+			// is gone by its own content, and everything the fold had to keep stayed.
+			const measurableRounds = foldRounds.filter(round => round.measurable);
+			const resend = measurableRounds.find(round =>
+				round.targetsDropped.length === round.targets.length
+				&& round.kept.fact
+				&& round.kept.recentPair15
+				&& round.kept.recentTail) ?? null;
 			return {
 				branch: key,
 				offered: branch.counts.offers > 0,
@@ -830,11 +1001,16 @@ export function compareBranches(receipt) {
 				nudgeRecommended: all.some(line => line.facts.nudge),
 				foldProposed: branch.counts.foldsProposed,
 				foldReceipts: receipts.map(item => item.text),
-				foldAccepted: receipts.some(item => /Compressed|block\(s\)|SUCCESS/i.test(item.text) && !/no-op|FAILED|rejected/i.test(item.text)),
-				foldRejected: receipts.some(item => /no-op|FAILED|rejected|too small/i.test(item.text)),
+				foldAccepted: foldRounds.length > 0,
+				foldRejected: receipts.some(item => /no-op|FAILED|rejected|too small/i.test(item?.text ?? '')),
 				// The endpoint's own refusal text, so a branch that refused a fold is
 				// reported with its reason instead of only as "no fold".
 				rejections: [...new Set(all.map(line => line.facts.rejection).filter(Boolean))],
+				foldRounds,
+				// What the endpoint actually covered, read from its own advertised
+				// range, so a probe cannot claim more than it was given.
+				foldRange: foldRounds[0]?.range ?? null,
+				foldTargets: foldRounds[0]?.targets ?? [],
 				turn1Received: turn1.ingress.length,
 				turn2Received: turn2.ingress.length,
 				// What the client itself sent, versus what arrived: any extra
@@ -855,12 +1031,24 @@ export function compareBranches(receipt) {
 				privateOps: all.filter(line => line.foldOffered).length
 					+ Math.max(0, (turn1.ingress.length + turn2.ingress.length) - (turn1.rounds + turn2.rounds))
 					+ all.filter(line => (line.receiptText ?? []).length > 0).length,
-				// Both recent pairs must arrive on turn2, each still telling them apart.
-				recentPairsDistinct: turn2Ingress.some(line => line.facts.recentPair15) && turn2Ingress.some(line => line.facts.recentTail),
-				factOnTurn2: turn2Ingress.some(line => line.facts.fixtureDecision),
-				recentTailOnTurn2: turn2Ingress.some(line => line.facts.recentTail),
-				summaryCarried: turn2Ingress.some(line => line.facts.savedSummary),
-				oldPrefixOnTurn2: turn2Ingress.some(line => line.facts.oldPrefix),
+				// The verifiable fact and BOTH recent pairs must be on the same
+				// working send, and on every one of them: the client's own send
+				// carries them by construction, and a post-fold re-send that loses
+				// them is a fold that damaged the conversation, even when the first
+				// send of that turn was intact.
+				turn2Working: turn2Working.map(line => ({
+					seq: line.seq,
+					fact: line.facts?.fixtureDecision === true,
+					recentPair15: line.facts?.recentPair15 === true,
+					recentTail: line.facts?.recentTail === true,
+					append: line.facts?.append === true,
+					pairs: line.facts?.pairCount ?? null,
+				})),
+				factOnTurn2: turn2Working.length > 0 && turn2Working.every(line => line.facts?.fixtureDecision === true),
+				recentTailOnTurn2: turn2Working.length > 0 && turn2Working.every(line => line.facts?.recentTail === true),
+				recentPairsDistinct: turn2Working.length > 0 && turn2Working.every(line => line.facts?.recentPair15 === true && line.facts?.recentTail === true),
+				summaryCarried: turn2Working.some(line => line.facts.savedSummary),
+				oldPrefixOnTurn2: turn2Working.some(line => line.facts.oldPrefix),
 				aliasOk: all.every(line => line.model === branch.endpoint.model.target),
 				clientFinals: [turn1.finalStatus, turn2.finalStatus],
 				clientAnswers: [turn1.finalContent, turn2.finalContent],
@@ -868,24 +1056,15 @@ export function compareBranches(receipt) {
 				expectsFact: longForm,
 				// ACP recipe markers are endpoint-written; the stand adds none.
 				recipePresent: all.some(line => (line.facts.recipeMarkers ?? 0) > 0),
-				// The endpoint executes the fold, then re-sends the conversation to the
-				// provider in the same client turn. That resend is the arrival that
-				// carries the endpoint's own fold receipt, so it is compared with this
-				// turn's first arrival — the endpoint's rendering of the client prefix.
-				// A replay must show the folded region gone: fewer addressable refs, or
-				// the old fact missing while the recent tail and the next append stay.
-				resend: (() => {
-					for (const turn of [turn1, turn2]) {
-						const baseline = turn.ingress[0];
-						if (!baseline) continue;
-						for (const line of turn.ingress.slice(1)) {
-							if (!(line.receiptText ?? []).length) continue;
-							if (line.refs.length < baseline.refs.length) return { turn: turn.turn, before: baseline.refs.length, after: line.refs.length };
-							if (baseline.facts.oldPrefix && !line.facts.oldPrefix) return { turn: turn.turn, droppedOldPrefix: true, before: baseline.refs.length };
-						}
-					}
-					return null;
-				})(),
+				// A replay must show the folded pairs gone by their own content, not by
+				// a shorter ref list: a ref that outlived its message proves nothing on
+				// its own, and losing one unrelated ref proves nothing either.
+				resend,
+				resendCoverage: resend
+					? { range: resend.range, targets: resend.targets, dropped: resend.targetsDropped, stillPresent: resend.targetsStillPresent, retained: resend.kept }
+					: null,
+				resends,
+				resendLosses,
 			};
 		};
 		const views = Object.fromEntries(keys.map(key => [key, read(key)]));
@@ -896,13 +1075,33 @@ export function compareBranches(receipt) {
 			if (view.clientFinals.some(status => status !== 200)) record('client-final', 'fail', `${key}: a client turn did not finish with 200`, view.clientFinals);
 			if (view.foldAccepted) record('replay-next', 'measured', `${key}: next turn contains summary=${view.summaryCarried}, old result=${view.oldPrefixOnTurn2}, retained fact=${view.factOnTurn2}`, { summaryCarried: view.summaryCarried, oldPrefix: view.oldPrefixOnTurn2 });
 			if (view.leaked) record('leak', 'fail', `${key}: a private operation reached the client, which owns no such tool`, view.leakedCalls);
-			if (view.expectsFact && !view.factOnTurn2) record('fact', 'fail', `${key}: the verifiable fact never reached the receiver on turn2`, null);
-			if (view.expectsFact && !view.recentTailOnTurn2) record('pressure', 'fail', `${key}: the two recent pairs did not reach the receiver on turn2`, null);
-			if (view.expectsFact && !view.recentPairsDistinct) record('pressure', 'fail', `${key}: the last two pairs are not both present and distinguishable on turn2`, null);
+			// The fact and both recent pairs must survive on every working send of
+			// turn2. A first send that was intact does not excuse a post-fold
+			// re-send that dropped all three.
+			if (view.expectsFact && !view.factOnTurn2) record('fact', 'fail', `${key}: the verifiable fact is missing from a working send of turn2`, view.turn2Working);
+			if (view.expectsFact && !view.recentTailOnTurn2) record('pressure', 'fail', `${key}: the newest recent pair is missing from a working send of turn2`, view.turn2Working);
+			if (view.expectsFact && !view.recentPairsDistinct) record('pressure', 'fail', `${key}: the last two pairs are not both present on the same working send of turn2`, view.turn2Working);
 			if (!view.expectsFact) {
 				// The short control: one main send per turn and no private operation.
 				if (view.received !== view.clientRounds) record('rounds', 'fail', `${key}: the short control sent ${view.clientRounds} request(s) but the receiver recorded ${view.received}`, { rounds: view.clientRounds, received: view.received });
 				if (view.privateOps) record('private-op', 'fail', `${key}: the short control produced ${view.privateOps} private operation(s) where none may happen`, view.operations);
+			}
+			// A fold that committed must be provable twice over: its receipt exists,
+			// and the pairs it claimed are gone by their own content. A receipt with
+			// no measured target set proves nothing, and every re-send the endpoint
+			// wrote must keep the fact and both recent pairs.
+			for (const round of view.foldRounds) {
+				if (!round.measurable) {
+					record('fold-range', 'fail', `${key}: the endpoint reported folding a range this branch never measured (range ${JSON.stringify(round.range)}, targets ${round.targets.length})`, round);
+					continue;
+				}
+				const kept = round.targetsStillPresent ?? [];
+				if (kept.length) {
+					record('fold-range', 'fail', `${key}: the endpoint reported folding ${round.range?.join('-')} but pairs ${kept.join(', ')} still carry their content afterwards`, round);
+				}
+			}
+			for (const item of view.resendLosses) {
+				record('fold-retain', 'fail', `${key}: the post-fold send ${item.turn}#${item.seq} lost retained content (fact=${item.kept.fact}, recent pair 15=${item.kept.recentPair15}, recent pair 16=${item.kept.recentTail})`, item);
 			}
 		}
 		if (views.standalone.nudgeRecommended !== views.plugin.nudgeRecommended) {
@@ -928,9 +1127,16 @@ export function compareBranches(receipt) {
 		if (Boolean(views.standalone.resend) !== Boolean(views.plugin.resend)) {
 			record('replay', 'measured', `the endpoint re-sent a folded history in standalone: ${Boolean(views.standalone.resend)}; in the plugin branch: ${Boolean(views.plugin.resend)}`, { standalone: views.standalone.resend, plugin: views.plugin.resend });
 		}
-		if (views.standalone.foldAccepted && !views.standalone.resend) record('replay', 'fail', 'standalone accepted a fold but never sent the folded history onwards', null);
-		if (views.plugin.foldAccepted && !views.plugin.resend) record('replay', 'fail', 'the plugin branch accepted a fold but never sent the folded history onwards', null);
+		// An accepted fold without a measured, healthy re-send is unproven: the
+		// receipt alone says the endpoint believes it folded something.
+		if (views.standalone.foldAccepted && !views.standalone.resend) record('replay', 'fail', 'standalone accepted a fold but no re-send showed the folded pairs gone by their own content', views.standalone.foldRounds);
+		if (views.plugin.foldAccepted && !views.plugin.resend) record('replay', 'fail', 'the plugin branch accepted a fold but no re-send showed the folded pairs gone by their own content', views.plugin.foldRounds);
 		if (views.standalone.resend && !views.standalone.foldAccepted) record('replay', 'fail', 'standalone replayed a fold it never accepted', null);
+		// The fold's own coverage must match between the two endpoints that fold.
+		if (views.standalone.foldAccepted && views.plugin.foldAccepted
+			&& JSON.stringify(views.standalone.foldTargets) !== JSON.stringify(views.plugin.foldTargets)) {
+			record('fold-scope', 'measured', `standalone folded pairs ${views.standalone.foldTargets.join(', ')}; the plugin branch folded ${views.plugin.foldTargets.join(', ')}`, { standalone: views.standalone.foldTargets, plugin: views.plugin.foldTargets });
+		}
 		if (views.standalone.expectsFact && !views.cpa.recipePresent && !views.cpa.offered) record('cpa-transparent', 'ok', 'the clean CPA forwarded the same conversation without an ACP tool surface', null);
 		const failing = discrepancies.filter(entry => entry.scenario === scenario && entry.status === 'fail');
 		if (failing.length) continue;
@@ -940,8 +1146,10 @@ export function compareBranches(receipt) {
 }
 
 // Secrets and cross-run leakage, checked on every branch: a receipt long-lived
-// outside the run must not carry keys, and one run's ids must not appear in
-// another's traffic.
+// outside the run must not carry keys, and a private identifier from outside
+// this conversation must not appear in another turn's traffic. The fixture's
+// own closed pairs repeat once per send by construction, so they are separated
+// from foreign ids instead of being counted as leakage.
 const SECRETS = [CLIENT_KEY, MANAGEMENT_KEY, LOCAL_PASSWORD, UPSTREAM_KEY];
 
 export function auditHygiene(receipt) {
@@ -954,17 +1162,23 @@ export function auditHygiene(receipt) {
 		const seen = new Map();
 		for (const turn of branch.turns) {
 			for (const line of turn.ingress) {
-				for (const id of line.toolCallIds ?? []) {
-					if (seen.has(id) && seen.get(id) !== turn.turn) problems.push(`tool call id ${id} crosses turns in ${branch.branch}`);
+				for (const id of classifyCalls((line.toolCallIds ?? []).map(id => ({ id }))).foreign) {
+					if (seen.has(id) && seen.get(id) !== turn.turn) problems.push(`private tool call id ${id} crosses turns in ${branch.branch}`);
 					seen.set(id, turn.turn);
 				}
 			}
+		}
+		// An identifier the fixture never emits and this conversation never
+		// produced would mean the endpoint fabricated or imported an operation.
+		const ids = branch.ids?.toolCall;
+		if (ids && Array.isArray(ids.foreign) && ids.foreign.length) {
+			problems.push(`${branch.branch}: received private tool call id(s) the client never sent: ${ids.foreign.join(', ')}`);
 		}
 	}
 	return problems;
 }
 
-export function buildReceipt({ case: caseName, assets, branches, startedAt, finishedAt, plans }) {
+export function buildReceipt({ case: caseName, assets, branches, startedAt, finishedAt }) {
 	const receipt = {
 		schema: SCHEMA,
 		case: caseName,
@@ -979,9 +1193,7 @@ export function buildReceipt({ case: caseName, assets, branches, startedAt, fini
 			node: { version: assets.node.version, sha256: assets.node.sha256 },
 		},
 		branches,
-		// The exact prefixes the generic client sent, so a replay is compared with
-		// what went out rather than with the endpoint's own fold request.
-		plans: Object.fromEntries(Object.entries(plans ?? {}).map(([name, plan]) => [name, plan])),
+
 	};
 	receipt.window = [...new Set(branches.map(branch => branch.endpoint.windowTokens).filter(Boolean))]
 		.map(tokens => ({

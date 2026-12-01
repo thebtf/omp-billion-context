@@ -9,6 +9,8 @@ import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import './parity-cli-negative.mjs';
+import './parity-evidence-negative.mjs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 
@@ -76,14 +78,24 @@ test('a directory without the pinned binary is a setup error', async () => {
 
 test('a substituted reference is rejected by the tarball proof', async () => {
 	const { dir } = await cloneManifest(manifest => {
-		manifest.standalone = { ...manifest.standalone, sri: 'sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==' };
+		manifest.standalone = { ...manifest.standalone, entry };
 	});
 	try {
 		const { status, stderr } = run(['--case', 'reference'], { BILI_PARITY_ASSETS: dir });
 		assert.equal(status, 2, 'a kernel-only or substituted reference must be reported as setup');
-		assert.match(stderr, /integrity mismatch|disagrees/);
+		assert.match(stderr, /Executed standalone entry is not the pinned tarball member/);
 	} finally {
 		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+test('missing and directory-valued artifact paths fail setup before reading a tarball', async () => {
+	for (const [value, expected] of [[undefined, /Missing artifact path/], [assetsRoot, /Expected a file/]]) {
+		const { dir } = await cloneManifest(m => { m.standalone.tarball = value; });
+		try {
+			const { status, stderr } = run(['--case', 'reference'], { BILI_PARITY_ASSETS: dir });
+			assert.equal(status, 2); assert.match(stderr, expected);
+		} finally { await rm(dir, { recursive: true, force: true }); }
 	}
 });
 
@@ -207,6 +219,7 @@ test('a Chat turn requires the actual answer and a completed event stream, not j
 	try {
 		for (const [body, reason] of [
 			[frame({ error: { message: 'failure' } }), /error payload/], [answer + 'event: error\ndata: {}\n\n', /error event/],
+			[answer + stop + 'data: [DONE]', /incomplete event/], [answer + stop + 'data: [DONE]\n', /incomplete event/],
 			[answer + stop, /without \[DONE\]/], [answer + done, /did not finish/], [stop + done, /did not reach/],
 			[answer + stop + done + done, /after \[DONE\]/], ['data: broken\n\n' + done, /malformed/],
 		]) { stream = body; await assert.rejects(request, reason); }
