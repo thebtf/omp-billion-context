@@ -1173,6 +1173,93 @@ for (const standalone of [true, false]) test(standalone ? 'required recovery doe
 	assert.equal(detail.blocks.length, standalone ? 1 : 2);
 });
 
+test('required recovery spends the remaining budget on the largest affordable subset', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-affordable-subset-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '8c'.repeat(32);
+	const messages = [{ role: 'user', content: 'Keep every report and all user turns.' }];
+	for (const [i, char] of ['A', 'B', 'C'].entries()) {
+		messages.push(...Array.from({ length: 500 }, () => ({ role: 'assistant', content: char.repeat(24) })));
+		messages.push({ role: 'assistant', content: String(i).repeat(129000) });
+	}
+	messages.push(...Array.from({ length: 1200 }, (_, i) => ({ role: 'user', content: `Keep recent ${i}` })));
+	messages.push({ role: 'user', content: 'Keep the active turn '.repeat(4000) });
+	const req = { session, format: 'claude', body: { model: 'main', messages } };
+	await api({ op: 'configure', summaryModel: 'small' });
+	await api({ ...req, op: 'prepare' });
+	const detail = () => api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
+	const before = await detail();
+	const plan = () => api({ ...req, op: 'overflow', proactive: false });
+	const { segments } = await plan();
+	// Three standalone ranges pass alone; only two fit the remaining budget.
+	assert.equal(segments.length, 2);
+	assert.match(segments[0].content, /A{24}/);
+	assert.match(segments[1].content, /B{24}/);
+	assert.doesNotMatch(segments[0].content, /C{24}|0{100}/);
+	assert.deepEqual((await plan()).segments, segments, 'The plan is stable across repeated calls');
+	assert.deepEqual(await detail(), before, 'Planning never writes a fold');
+	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: segments.map(({ startId, endId }) => ({ startId, endId, summary: auxSummary })) } });
+	assert.equal(fold.ok, true, fold.feedback);
+	assert.equal((await detail()).blocks.length, 2);
+});
+
+test('a short fallback range split by a large message still joins the batch', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-short-pair-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '8d'.repeat(32);
+	const messages = [
+		{ role: 'user', content: 'Keep both reports.' },
+		{ role: 'assistant', content: 'A'.repeat(3000) },
+		{ role: 'assistant', content: 'x'.repeat(129000) },
+		{ role: 'assistant', content: 'B'.repeat(3000) },
+		...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `Keep prompt ${i}` })),
+		{ role: 'user', content: 'Keep the active turn '.repeat(4000) },
+	];
+	const req = { session, format: 'claude', body: { model: 'main', messages } };
+	await api({ op: 'configure', summaryModel: 'small' });
+	await api({ ...req, op: 'prepare' });
+	const { segments } = await api({ ...req, op: 'overflow', proactive: false });
+	assert.equal(segments.length, 2, 'Two ranges of 3000 chars reach the threshold together');
+	assert.match(segments[0].content, /A{3000}/);
+	assert.match(segments[1].content, /B{3000}/);
+	assert.equal((await api({ ...req, op: 'overflow', proactive: true })).segments.length, 0, 'Neither range folds alone');
+	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: segments.map(({ startId, endId }) => ({ startId, endId, summary: auxSummary })) } });
+	assert.equal(fold.ok, true, fold.feedback);
+	const projected = (await api({ ...req, op: 'prepare' })).body.messages;
+	assert.doesNotMatch(JSON.stringify(projected), /A{3000}|B{3000}/);
+	assert.match(JSON.stringify(projected), /Keep prompt 0/);
+});
+
+test('raw Chat handoff keeps historical refusals in source order without private data', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-refusal-history-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '9b'.repeat(32);
+	const messages = [
+		{ role: 'user', content: 'First request.' },
+		{ role: 'assistant', content: null, refusal: 'First refusal.' },
+		{ role: 'assistant', content: 'Second reply.', refusal: 'Second refusal.', reasoning_content: 'Hidden deliberation.' },
+		{ role: 'assistant', content: '<think>\nHidden draft.\n</think>\n\nThird reply.' },
+		{ role: 'assistant', content: null, tool_calls: [{ type: 'function', id: 'tool_private', function: { name: 'lookup', arguments: '{"argument":"private"}' } }] },
+		{ role: 'tool', tool_call_id: 'tool_private', content: 'Private tool payload.' },
+		{ role: 'user', content: 'Continue the work.' },
+	];
+	const req = { session, format: 'openai', body: { model: 'main', messages } };
+	const target = `/__bili/sessions/${session}/handoff`;
+	await api({ op: 'configure', handoffHistory: true });
+	const prepared = await api({ ...req, op: 'prepare' });
+	assert.equal(prepared.untrackedReplay, true);
+	assert.deepEqual(prepared.body, req.body);
+	const note = await createHost(dir)({ op: 'dashboard', target });
+	let previous = -1;
+	for (const text of ['First request.', 'First refusal.', 'Second reply.', 'Second refusal.', 'Third reply.', 'Continue the work.']) {
+		const at = note.markdown.indexOf(text);
+		assert(at > previous, `Missing or misplaced visible text: ${text}`);
+		previous = at;
+	}
+	assert.doesNotMatch(note.markdown, /Hidden deliberation|Hidden draft|Private tool payload|tool_private/);
+	await api({ op: 'configure', handoffHistory: false });
+	const later = { ...req, body: { ...req.body, messages: [...messages, { role: 'assistant', refusal: 'Not recorded.' }] } };
+	assert.equal((await api({ ...later, op: 'prepare' })).handoffTurn, undefined);
+	assert.doesNotMatch((await createHost(dir)({ op: 'dashboard', target })).markdown, /Not recorded/);
+});
+
 test('Chat replays caller names and refusals without spending a compression request', async t => {
 	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-chat-wire-')); t.after(() => rm(dir, { recursive: true, force: true }));
 	const api = createHost(dir), session = '9c'.repeat(32);

@@ -60,14 +60,25 @@ export function summarySegments(record, messages, config) {
 		if (previous && previous.end + 1 === start) previous.end = end;
 		else intervals.push({ start, end });
 	}
-	const segments = [];
+	// Keep standalones and fill spare slots with the largest short fragments.
+	// The planner's bitmask can address at most 32 candidates in total.
+	const standalone = [], short = [];
+	const keep = segment => {
+		if (segment.rawChars >= config.compress.minCompressRange) {
+			standalone.push(segment);
+		} else {
+			const i = short.findIndex(s => s.rawChars < segment.rawChars);
+			short.splice(i < 0 ? short.length : i, 0, segment);
+		}
+		short.length = Math.min(short.length, maxCandidates - standalone.length);
+	};
 	for (const { start, end } of intervals) {
 		let current, bytes = 0;
 		const flush = () => {
-			if (current && current.content.length >= config.compress.minCompressRange && segments.length < maxCandidates) segments.push(current);
+			if (current && standalone.length < maxCandidates) keep(current);
 			current = null; bytes = 0;
 		};
-		for (let i = start; i <= end && segments.length < maxCandidates; i++) {
+		for (let i = start; i <= end && standalone.length < maxCandidates; i++) {
 			const m = messages[i];
 			// User messages remain in place between selected assistant/tool entries.
 			if (m.role === 'user' && m.contentType !== 'tool-result') continue;
@@ -92,7 +103,7 @@ export function summarySegments(record, messages, config) {
 			current.endId = refs[messages[to].id]; current.end = to; current.content += line; bytes += size;
 		}
 		flush();
-		if (segments.length === maxCandidates) break;
+		if (standalone.length === maxCandidates) break;
 	}
-	return segments;
+	return [...standalone, ...short].sort((a, b) => a.start - b.start);
 }

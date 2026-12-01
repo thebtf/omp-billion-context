@@ -156,8 +156,17 @@ function planSummaries(record, messages, config, protectedMessageIds, proactive)
 		verifyFallback(Infinity);
 		return fallback;
 	}
-	strong.sort(byStart);
-	return strong.length === 1 || fits(strong, config) ? strong : strong.slice(0, 1);
+	if (strong.length === 1) return strong;
+	// Each singleton already passed. Check the largest affordable batch in wire order.
+	let available = remaining;
+	const affordable = [];
+	for (const segment of strong) {
+		if (segment.work > available) break;
+		affordable.push(segment);
+		available -= segment.work;
+	}
+	if (affordable.length > 1 && fits(affordable.sort(byStart), config)) return affordable;
+	return [strong.sort(byStart)[0]];
 }
 
 function summaryPartError(text, refs, { minSummaryLength, maxSummaryLength }) {
@@ -256,6 +265,23 @@ function decodeChat(body) {
 		if (Array.isArray(source?.content)) userContents.set(message.id, source.content);
 	}
 	return { ...decoded, userContents };
+}
+
+function chatHandoffHistory(source, messages) {
+	const hasRefusal = m => m.role === 'assistant' && typeof m.refusal === 'string' && m.refusal.trim();
+	if (!source.some(hasRefusal)) return messages;
+	const visible = messages.filter(m => (m.role === 'user' || m.role === 'assistant') && m.contentType === 'text');
+	const history = [];
+	let index = 0;
+	for (const m of source) {
+		if (m.role === 'user') history.push(visible[index++]);
+		if (m.role !== 'assistant') continue;
+		// Use the codec to distinguish visible text from demoted thinking, but keep
+		// the original occurrence ID so an already-folded message stays covered.
+		if (m.content && openaiToCore({ messages: [{ role: m.role, content: m.content, reasoning_content: m.reasoning_content }] }).msgs.some(part => part.contentType === 'text')) history.push(visible[index++]);
+		if (hasRefusal(m)) history.push({ id: 'refusal-' + history.length, role: 'assistant', contentType: 'text', text: m.refusal });
+	}
+	return history;
 }
 
 function encodeChatMessages(messages, { userContents }) {
@@ -397,7 +423,8 @@ export function createHost(directory) {
 			} catch { }
 			if (!compatible) {
 				const wasCurrent = record.handoff && !record.handoff.stale;
-				const handoffTurn = prepareHandoff(record, decoded?.msgs ?? [], decoded ? store.handoffConsent : null);
+				const consent = decoded ? store.handoffConsent : null;
+				const handoffTurn = prepareHandoff(record, consent ? chatHandoffHistory(request.body.messages, decoded.msgs) : [], consent);
 				if (handoffTurn) {
 					record.updatedAt = new Date().toISOString();
 					applyRequestTitle(record, decoded.msgs);

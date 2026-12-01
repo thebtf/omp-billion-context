@@ -1251,8 +1251,21 @@ try {
 	const continued = await call('chat/completions', { model, messages: [{ role: 'user', content: document.markdown }] }, { 'x-acp-session': 'fresh-handoff-chat' });
 	assert.equal(continued.status, 200, await continued.text());
 	assert(requests.at(-1).body.messages.some(m => m.role === 'user' && typeof m.content === 'string' && m.content.includes(foldSummary) && m.content.includes('Next turn after folding')));
+	const refusalSubject = 'Verify historical refusal export';
+	const refusedText = 'This operation was declined in the earlier turn.';
+	const refusalHistory = [{ role: 'user', content: refusalSubject }, { role: 'assistant', content: null, refusal: refusedText }, { role: 'user', content: 'Keep that decision and continue.' }];
+	const refusalStart = requests.length;
+	const refusalReply = await call('chat/completions', { model, messages: refusalHistory }, { 'x-acp-session': 'historical-refusal-export' });
+	assert.equal(refusalReply.status, 200, await refusalReply.text());
+	const refusalRows = (await (await readWebUI('/__bili/sessions?q=' + encodeURIComponent(refusalSubject))).json()).sessions;
+	assert.equal(refusalRows.length, 1);
+	const refusalNote = await (await readWebUI(`/__bili/sessions/${refusalRows[0].id}/handoff`)).json();
+	assert.equal(refusalNote.pending, false);
+	assert(refusalNote.markdown.indexOf(refusedText) > refusalNote.markdown.indexOf(refusalSubject));
+	assert(refusalNote.markdown.indexOf(refusalHistory[2].content) > refusalNote.markdown.indexOf(refusedText));
+	assert.equal(requests.length, refusalStart + 1, 'Export preserves the refusal without another model call');
 	assert.equal((await setHandoffHistory(false)).status, 200);
-	console.log('A fresh CPA chat received the restored handoff; archive export is read-only and neither export called the model');
+	console.log('A fresh CPA chat received the restored handoff; exports preserve prior refusals without model calls');
 	await assertStoredFold();
 	await assert.rejects(stat(join(platformDir, 'omp-billion-context')), { code: 'ENOENT' });
 	assert.equal(await savedMarkers(), false);
@@ -1339,20 +1352,21 @@ try {
 	console.log('CPA replay: the saved fold avoids a second advisory call, and a named or refused Chat history stays native');
 
 	dedicatedOverflow = true;
-	const splitHistory = [
+	const splitHistory = width => [
 		{ role: 'user', content: 'Keep both reports.' },
-		{ role: 'assistant', content: decision.padEnd(4990, 'A') },
+		{ role: 'assistant', content: decision.padEnd(width, 'A') },
 		{ role: 'user', content: 'Keep the earlier decision.' },
 		{ role: 'assistant', content: 'x'.repeat(129000) },
 		{ role: 'user', content: 'Keep the later decision too.' },
-		{ role: 'assistant', content: decision.padEnd(4990, 'B') },
+		{ role: 'assistant', content: decision.padEnd(width, 'B') },
 		...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `User instruction ${i}` })),
 		{ role: 'user', content: 'Keep the active turn '.repeat(4000) },
 	];
 	for (const mode of ['too-short', 'no-room', 'confirmed']) {
 		const mainStart = requests.length, auxStart = auxiliary.length;
 		batchSummaryMode = mode;
-		const result = await call('chat/completions', { model, messages: splitHistory }, { 'x-acp-session': 'dedicated-batch-' + mode });
+		const messages = splitHistory(mode === 'confirmed' ? 3000 : 4990);
+		const result = await call('chat/completions', { model, messages }, { 'x-acp-session': 'dedicated-batch-' + mode });
 		const text = await result.text();
 		if (mode !== 'confirmed') {
 			assert.equal(result.status, 413, text);
@@ -1363,7 +1377,7 @@ try {
 			assert.equal(requests.length, mainStart + 2, 'Main retry follows the saved two-part fold');
 			assert.equal(auxiliary.length, auxStart + 2);
 			const projected = JSON.stringify(requests.at(-1).body.messages);
-			assert(projected.includes(summaryReceipt) && projected.includes('Keep the later decision too.') && !/A{4000}|B{4000}/.test(projected));
+			assert(projected.includes(summaryReceipt) && projected.includes('Keep the later decision too.') && !projected.includes(messages[1].content) && !projected.includes(messages[5].content));
 		}
 	}
 	dedicatedOverflow = false; batchSummaryMode = '';
