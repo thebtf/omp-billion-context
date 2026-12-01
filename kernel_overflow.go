@@ -98,8 +98,6 @@ func (t *kernelTurn) reportSummary(ctx context.Context, outcome string, rejectio
 	if t.p == nil || t.session == "" {
 		return
 	}
-	// A receipt is reported even when the conversation's own model wrote the
-	// summary: the operator asked who paid for the fold, not who was configured.
 	receipt := op.receipt()
 	if t.summaryModel == "" && rejection == "" && receipt == nil {
 		return
@@ -110,14 +108,9 @@ func (t *kernelTurn) reportSummary(ctx context.Context, outcome string, rejectio
 	}
 	if t.summaryModel != "" {
 		fields["model"], fields["outcome"] = t.summaryModel, outcome
-	} else if receipt != nil {
-		fields["model"], fields["outcome"] = t.req.Model, outcome
 	}
 	if rejection != "" {
 		fields["rejection"] = rejection
-	}
-	if receipt != nil {
-		fields["foldReceipt"] = receipt
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), handoffReportTimeout)
 	defer cancel()

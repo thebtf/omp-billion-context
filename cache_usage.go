@@ -598,13 +598,14 @@ func (p *plugin) cacheObserved(ctx context.Context, session string, format proto
 	var mu sync.Mutex
 	usage := wireUsage{fold: op != nil}
 	slot := -1
+	var terminalReceipt bool
 	var once sync.Once
 	commit := func(completed bool) {
 		once.Do(func() {
 			mu.Lock()
 			usage.finish()
 			sample := usage.sample(format)
-			if slot >= 0 && completed {
+			if slot >= 0 && (completed || terminalReceipt) {
 				op.set(slot, usage.receiptCall(format))
 			}
 			mu.Unlock()
@@ -627,6 +628,7 @@ func (p *plugin) cacheObserved(ctx context.Context, session string, format proto
 			if response, ok := into.(*hostModelResponse); ok && response != nil && failure == nil {
 				mu.Lock()
 				usage.packet(response.Body)
+				terminalReceipt = response.StatusCode != 0
 				mu.Unlock()
 			}
 		case hostModelExecuteStream:
@@ -635,6 +637,7 @@ func (p *plugin) cacheObserved(ctx context.Context, session string, format proto
 				if ok && response != nil {
 					mu.Lock()
 					usage.packet(response.Body)
+					terminalReceipt = failure == nil && response.StatusCode != 0 && response.StreamID == ""
 					mu.Unlock()
 				}
 				commit(false)

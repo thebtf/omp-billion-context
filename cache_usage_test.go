@@ -80,7 +80,7 @@ func TestRejectedStreamOpenRecordsOneCacheObservation(t *testing.T) {
 			}), nil
 		}
 		t.Cleanup(p.shutdown)
-		observe, _ := p.cacheObserved(context.Background(), strings.Repeat("a", 64), chat, "turn", "base", nil, func(method string, _ any, into any) *rpcError {
+		observe, _ := p.cacheObserved(context.Background(), strings.Repeat("a", 64), chat, "turn", "base", nil, nil, func(method string, _ any, into any) *rpcError {
 			if method == hostModelExecuteStream {
 				*into.(*hostModelResponse) = hostModelResponse{StatusCode: tc.status, StreamID: tc.id, Body: []byte(tc.body)}
 			}
@@ -426,7 +426,7 @@ func TestSessionlessObservationDoesNotStartAnEngine(t *testing.T) {
 		return engine{}, nil
 	}
 	t.Cleanup(p.shutdown)
-	observe, settle := p.cacheObserved(context.Background(), "", chat, "passthrough", "", nil, func(method string, _ any, into any) *rpcError {
+	observe, settle := p.cacheObserved(context.Background(), "", chat, "passthrough", "", nil, nil, func(method string, _ any, into any) *rpcError {
 		if method == hostModelExecute {
 			*into.(*hostModelResponse) = hostModelResponse{StatusCode: 200, Body: []byte(`{"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":80}}}`)}
 		}

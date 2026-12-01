@@ -240,7 +240,15 @@ export function createStore(root) {
 		// proved it, so a crash cannot leave the receipt ahead of its evidence.
 		syncFoldUses(record);
 		const meta = row(record);
-		await save(join(dir, record.id + '.session'), JSON.stringify({ ...meta, cacheStats: record.cacheStats, boundary: record.replay?.version === 1 ? { count: record.blocks ? record.replay.count : 0, revision: record.replay.revision } : undefined }) + '\n' + JSON.stringify(record));
+		const header = JSON.stringify({ ...meta, cacheStats: record.cacheStats, boundary: record.replay?.version === 1 ? { count: record.blocks ? record.replay.count : 0, revision: record.replay.revision } : undefined }) + '\n';
+		let data = header + JSON.stringify(record);
+		if (record.foldReceipts?.length && data.length > maximumBytes / 3 && Buffer.byteLength(data) > maximumBytes) {
+			// Optional diagnostics must not make an otherwise writable conversation exceed the storage limit.
+			delete record.foldReceipts;
+			if (record.payback) delete record.payback.receiptId;
+			data = header + JSON.stringify(record);
+		}
+		await save(join(dir, record.id + '.session'), data);
 		rows.set(record.id, meta);
 		if (record.cacheStats) caches.set(record.id, record.cacheStats);
 	}

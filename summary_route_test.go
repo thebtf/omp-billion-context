@@ -526,6 +526,11 @@ func TestResponsesDiagnosticWriteFailureDoesNotBlockThePreparedTurn(t *testing.T
 							if fields["model"] != nil || fields["summary"] != nil {
 								t.Error("caller-model diagnostics must not ship a model alias or text")
 							}
+							// Additive: the operation's own receipt still names what
+							// this failed attempt actually sent.
+							if fields["foldReceipt"] == nil {
+								t.Error("a failed caller-model summary reported no receipt")
+							}
 							return nil, "cannot persist the diagnostic"
 						}
 					case "tool":

@@ -1651,7 +1651,7 @@ assert.doesNotMatch(flatten(savedReceipt.item('receipt-0')), /request ID|trace/i
 const calls = savedReceipt.item('receipt-0-calls');
 assert.equal(calls.tag, 'details', 'Per-call usage uses a native disclosure');
 assert.equal(calls.attrs.open, undefined, 'It starts closed');
-assert.equal(calls.childNodes[0].textContent, 'Calls reported (3)', 'The disclosure names how many calls reported usage');
+assert.equal(calls.childNodes[0].textContent, 'Summary calls (3)', 'The disclosure counts all calls, including those without usage');
 
 // A lower bound is stated as one: a call that reported only raw noncached
 // input proves the minimum, and the missing parts are never zeros.
@@ -1692,7 +1692,7 @@ const spentReceipt = await receiptDetail({
 	}],
 }, 'a');
 assert.equal(spentReceipt.item('receipt-0-outcome').textContent, 'Not saved');
-assert.match(spentReceipt.item('receipt-0-spent').textContent, /only spent tokens/i, 'A batch that saved nothing is described as spent calls');
+assert.match(spentReceipt.item('receipt-0-spent').textContent, /did not produce a saved block/i, 'A failed operation does not imply a known token charge');
 assert.equal(spentReceipt.item('receipt-0-estimated').textContent, 'Not reported', 'An absent estimate is not reported as zero savings');
 assert.equal(spentReceipt.item('receipt-0-uses').textContent, '0', 'A reported zero stays a reported zero');
 assert.equal(spentReceipt.item('receipt-0-blocks'), undefined, 'A batch with no saved block claims no block count');
