@@ -50,7 +50,7 @@ function parseMatrix(text) {
 		if (line.startsWith('## ')) section = line.slice(3).trim();
 		if (!line.startsWith('|')) continue;
 		const parts = cells(line);
-		if (parts.length < 4) continue;
+		if (section !== 'Routes') continue;
 		if (parts.every(part => /^:?-{2,}:?$/.test(part))) continue;
 		if (parts[0] === '#') continue;
 		rows.push({ section, parts, raw: line });
@@ -59,11 +59,11 @@ function parseMatrix(text) {
 	for (const row of rows) {
 		if (row.section !== 'Routes') continue;
 		const [index, mode, family, wire, upstream, plugin, cpa, status, owner, evidence] = row.parts;
-		if (!index || !mode || !family || !status) continue;
+
 		routes.push({
 			index,
 			mode,
-			families: [...family.matchAll(/`([^`]+)`/g)].map(match => match[1]),
+			families: [...(family ?? '').matchAll(/`([^`]+)`/g)].map(match => match[1]),
 			wire,
 			upstream,
 			plugin,
@@ -80,11 +80,10 @@ function parseMatrix(text) {
 const LOCATOR = /^((?:upstream|cpa-814|cpa-8111)\/)?([\w./-]+\.(?:ts|go)):(\d+)$/;
 
 function locatorsOf(cell) {
-	if (!cell || cell.includes('n/a')) return [];
+	if (!cell || /^n\/a(?:\s|$)/.test(cell)) return [];
 	return [...cell.matchAll(/`([^`]+)`/g)]
 		.flatMap(match => match[1].split(','))
-		.map(part => part.trim())
-		.filter(part => LOCATOR.test(part));
+		.map(part => part.trim());
 }
 
 function checkMatrix(text, inventory) {
@@ -100,6 +99,7 @@ function checkMatrix(text, inventory) {
 		let key = entry.source === 'upstream' ? `upstream/${entry.locator}` : entry.locator;
 		const cpa = entry.source.match(/^cpa-(?:route|abi)-(cpa-\d+)$/);
 		if (cpa) key = `${cpa[1]}/${entry.locator}`;
+		if (entry.source === 'upstream-mode' || entry.source === 'upstream-export') continue;
 		if (!declaredLocators.has(key)) declaredLocators.set(key, new Set());
 		declaredLocators.get(key).add(entry.family);
 	}
@@ -108,6 +108,12 @@ function checkMatrix(text, inventory) {
 
 	const covered = new Set();
 	for (const route of routes) {
+		if (!route.mode || !route.wire || !route.owner || !route.evidence) problems.push(`row ${route.index}: incomplete route row`);
+		for (const [column, cell, domain] of [['Standalone', route.upstream, /^upstream\//], ['Plugin', route.plugin, /^(?!upstream\/|cpa-)/], ['CPA', route.cpa, /^cpa-(814|8111)\//]]) {
+			if (/^n\/a(?:\s|$)/.test(cell ?? '')) continue;
+			const locators = locatorsOf(cell);
+			if (!locators.length || locators.some(key => !LOCATOR.test(key) || !domain.test(key))) problems.push(`row ${route.index}: missing or incorrect ${column} locator`);
+		}
 		if (!STATUSES.has(route.status)) problems.push(`row ${route.index} "${route.mode}": unknown status ${route.status}`);
 		if (route.families.length === 0) problems.push(`row ${route.index} "${route.mode}": names no family`);
 
@@ -135,14 +141,7 @@ function checkMatrix(text, inventory) {
 			}
 		}
 
-		if (route.status === 'matched') {
-			if (!/receiver-receipt\s*:\s*\[[^\]]+\]\((?:https:\/\/|[.\/])[\S]+\)/.test(route.evidence)) problems.push(`row ${route.index} "${route.mode}": matched without a receiver-receipt`);
-			if (locatorsOf(route.plugin).length === 0) problems.push(`row ${route.index} "${route.mode}": matched without a plugin locator`);
-			const other = route.upstream.includes('n/a') ? route.cpa : route.upstream;
-			if (!other || other.includes('n/a') || locatorsOf(other).length === 0) {
-				problems.push(`row ${route.index} "${route.mode}": matched without a second-side locator`);
-			}
-		}
+		if (route.status === 'matched') problems.push(`row ${route.index}: matched without a receiver-receipt proving this entire route on the pinned versions`);
 		if (OPEN_STATUSES.has(route.status) && !/^BILI-\d+$/.test(route.owner)) {
 			problems.push(`row ${route.index} "${route.mode}": ${route.status} without an owning card`);
 		}
@@ -200,9 +199,8 @@ function checkAbi(text, inventory) {
 				}
 				const in814 = perVersion['cpa-814'].has(name);
 				const in8111 = perVersion['cpa-8111'].has(name);
-				if (declaredCell.includes('v8.1.11 only') && in814) problems.push(`ABI row ${name} is marked v8.1.11 only but v8.1.4 declares it`);
-				if (declaredCell.includes('v8.1.4 only') && in8111) problems.push(`ABI row ${name} is marked v8.1.4 only but v8.1.11 declares it`);
-				if (declaredCell.includes('+') && !(in814 && in8111)) problems.push(`ABI row ${name} claims both versions but one does not declare it`);
+				const expected = in814 && in8111 ? 'v8.1.4 + v8.1.11' : in814 ? 'v8.1.4 only' : 'v8.1.11 only';
+				if (declaredCell !== expected) problems.push(`ABI row ${name}: expected ${expected}; found ${declaredCell}`);
 
 			}
 		}
@@ -220,7 +218,7 @@ function checkAbi(text, inventory) {
 const inventory = JSON.parse(await readFile(fixturePath, 'utf8'));
 const matrix = await readFile(matrixPath, 'utf8');
 
-test('inventory fixture is pinned, hashed and non-empty', () => {
+function validateSnapshot(inventory) {
 	assert.ok(inventory.declarations.length > 100, 'inventory looks truncated');
 	assert.match(inventory.pin.upstream.ref, /^[0-9a-f]{40}$/);
 	assert.match(inventory.pin.plugin.ref, /^[0-9a-f]{40}$/);
@@ -233,16 +231,20 @@ test('inventory fixture is pinned, hashed and non-empty', () => {
 		for (const digest of digests) assert.match(digest, /^[0-9a-f]{64}$/);
 	}
 	for (const label of Object.keys(inventory.pin.cpa.refs)) {
-		for (const digest of Object.values(inventory.digest.cpa[label])) assert.match(digest, /^[0-9a-f]{64}$/);
+		const digests = Object.values(inventory.digest.cpa[label]);
+		assert.ok(digests.length, `no ${label} digests`);
+		for (const digest of digests) assert.match(digest, /^[0-9a-f]{64}$/);
 	}
-});
+}
+
+test('inventory snapshot has its source hashes', () => validateSnapshot(inventory));
 
 test('the fixture is not hand-edited: its digest matches its declarations', async () => {
 	const { digestOf, PIN } = await import('../scripts/capabilities-inventory.mjs');
 	assert.equal(inventory.declarationsDigest, digestOf(inventory.declarations));
 	assert.equal(inventory.pin.upstream.version, '0.1.218');
 	assert.equal(inventory.pin.plugin.version, '0.6.4');
-	assert.equal(PIN.upstream.ref, inventory.pin.upstream.ref);
+	assert.deepEqual(inventory.pin, PIN);
 });
 
 test('the fixture still matches the pinned sources, when they are on disk', async t => {
@@ -390,19 +392,36 @@ test('negative: dropping an ABI method is rejected', () => {
 test('negative: attributing an 8.1.11-only method to 8.1.4 is rejected', () => {
 	const damaged = matrix.replace('`host.context.wait`, `host.context.done` | v8.1.11 only |', '`host.context.wait`, `host.context.done` | v8.1.4 + v8.1.11 |');
 	assert.notEqual(damaged, matrix, 'mutation did not apply');
-	assert.ok(checkAbi(damaged, inventory).some(problem => problem.includes('claims both versions')));
+	assert.ok(checkAbi(damaged, inventory).some(problem => problem.includes('expected v8.1.11 only')));
 });
 
 test('negative: attributing a shared method to 8.1.11 only is rejected', () => {
 	const damaged = matrix.replace('`executor.count_tokens` | v8.1.4 + v8.1.11 |', '`executor.count_tokens` | v8.1.11 only |');
 	assert.notEqual(damaged, matrix, 'mutation did not apply');
-	assert.ok(checkAbi(damaged, inventory).some(problem => problem.includes('v8.1.11 only but v8.1.4 declares it')));
+	assert.ok(checkAbi(damaged, inventory).some(problem => problem.includes('expected v8.1.4 + v8.1.11')));
 });
 
 test('negative: a fixture with no pinned digests is rejected', () => {
 	const damaged = { ...inventory, digest: { ...inventory.digest, upstream: {} } };
-	assert.throws(() => {
-		const digests = Object.values(damaged.digest.upstream);
-		assert.ok(digests.length > 0, 'no upstream digests');
-	});
+	assert.throws(() => validateSnapshot(damaged), /no upstream digests/);
+});
+
+
+test('blank status, mistyped locator and swapped provenance cannot borrow validity from an adjacent Chat row', () => {
+	const chat = matrix.split('\n').find(line => line.startsWith('| 2 |'));
+	for (const [replacement, problem] of [[chat.replace('not-verified', ''), 'unknown status'], [chat.replace('upstream/src', 'upsteam/src'), 'incorrect Standalone'], [chat.replace('upstream/src/server/handle.ts:554', 'route_reason.go:348'), 'incorrect Standalone']]) {
+		assert.ok(checkMatrix(matrix.replace(chat, replacement), inventory).some(value => value.includes(problem)));
+	}
+});
+
+test('a link or partial Chat record cannot attest whole-route parity', () => {
+	const line = matrix.split('\n').find(s => s.startsWith('| 1 |'));
+	for (const link of ['./COMPRESSION-MODES.md', '../test/fixtures/capabilities/chat-example.json']) {
+		const changed = line.replace(/\| not-verified .+$/, `| matched | — | receiver-receipt: [evidence](${link}) |`);
+		assert.ok(checkMatrix(matrix.replace(line, changed), inventory).some(p => p.includes('matched without')));
+	}
+});
+
+test('a one-version ABI claim cannot use an unrecognized version label', () => {
+	assert.ok(checkAbi(matrix.replace('v8.1.11 only | no — optional', 'v8.1.4 | no — optional'), inventory).some(p => p.includes('expected v8.1.11 only')));
 });

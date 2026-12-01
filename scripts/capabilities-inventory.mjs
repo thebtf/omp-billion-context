@@ -469,20 +469,6 @@ const MODES = [
 	},
 ];
 
-// The published package is the other boundary a user meets: what the npm entry points
-// hand to an embedder decides whether a mode can be reached without the CAS server.
-const EXPORTS = [
-	['package.json', 8, '"./dist/agent/dsh-native.js"', '.'],
-	['package.json', 9, '"./server": "./dist/agent/opencode-native.js"', './server'],
-	['package.json', 10, '"./dsh": "./dist/agent/dsh-native.js"', './dsh'],
-	['package.json', 11, '"./dsh-compaction-gate"', './dsh-compaction-gate'],
-	['package.json', 12, '"./package.json": "./package.json"', './package.json'],
-	['package.json', 13, '"./dsh/package.json"', './dsh/package.json'],
-	['package.json', 14, '"./client"', './client'],
-	['package.json', 17, '"bili": "./dist/index.js"', 'bili'],
-	['package.json', 18, '"bili-proxy": "./dist/index.js"', 'bili-proxy'],
-];
-
 function lineAt(body, file, line) {
 	const lines = body[file].split('\n');
 	return lines[line - 1] ?? '';
@@ -530,16 +516,16 @@ function modes(body) {
 }
 
 function packageExports(body) {
-	return EXPORTS.map(([file, line, needle, name]) => {
-		const text = checkedLine(name, file, line, needle, body, 'package export');
-		return {
-			source: 'upstream-export',
-			family: 'package-export',
-			locator: `${file}:${line}`,
-			declaration: text.trim().slice(0, 240),
-			export: name,
-		};
-	});
+	const text = body['package.json'];
+	const data = JSON.parse(text);
+	const lines = text.split('\n');
+	return ['exports', 'bin'].flatMap(section => Object.entries(data[section]).map(([name, target]) => {
+		const start = lines.findIndex(line => line.trim() === `"${section}": {`);
+		const token = `${JSON.stringify(name)}: ${JSON.stringify(target)}`;
+		const i = lines.findIndex((line, i) => i > start && line.trim().replace(/,$/, '') === token);
+		if (start < 0 || i < 0 || typeof target !== 'string') throw new Error(`Pinned manifest: cannot locate ${section}.${name}`);
+		return { source: 'upstream-export', family: 'package-export', locator: `package.json:${i + 1}`, declaration: lines[i].trim(), export: name, target };
+	}));
 }
 
 function plugin(pluginGo, routeReason, managementGo) {

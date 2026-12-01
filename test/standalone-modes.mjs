@@ -64,7 +64,7 @@ function parseExports(text) {
 		if (parts.every(part => /^:?-{2,}:?$/.test(part))) continue;
 		if (parts[0] === 'Export') continue;
 		const names = code(parts[0]);
-		for (const name of names) rows.push({ name, raw: line });
+		for (const name of names) rows.push({ name, target: code(parts[1])[0], raw: line });
 	}
 	return rows;
 }
@@ -117,7 +117,7 @@ function checkModes(text, inventory) {
 		if (row.status === 'outside-plugin-role' && row.plugin.trim() === '') {
 			problems.push(`mode ${row.mode}: outside-plugin-role without a reason`);
 		}
-		if (row.status === 'matched' && !row.plugin.includes('receiver-receipt')) {
+		if (row.status === 'matched') {
 			problems.push(`mode ${row.mode}: matched without a receiver-receipt`);
 		}
 	}
@@ -134,6 +134,10 @@ function checkExports(text, inventory) {
 	const { exports } = indexOf(inventory);
 	const problems = [];
 	const named = new Set(rows.map(row => row.name));
+	for (const row of rows) {
+		const expected = exports.get(row.name)?.target?.replace(/^\.\//, '');
+		if (expected && row.target !== expected) problems.push(`export ${row.name}: expected target ${expected}; found ${row.target}`);
+	}
 	for (const name of exports.keys()) {
 		if (!named.has(name)) problems.push(`package export ${name} is declared by the pinned package but the table omits it`);
 	}
@@ -156,7 +160,7 @@ function checkLocators(text, inventory) {
 		if (!declared) continue;
 		for (const cited of code(row.modeCell).filter(part => locator.test(part))) {
 			const found = inventory.declarations.find(entry => entry.locator === cited);
-			const allowed = new Set([declared.locator, ...(declared.anchors ?? [])]);
+			const allowed = new Set([declared.locator, declared.defaultEvidence, ...(declared.anchors ?? [])]);
 			if (!allowed.has(cited)) {
 				problems.push(
 					found
@@ -361,4 +365,21 @@ test('negative: an export the package does not publish is rejected', () => {
 	const damaged = doc.replace('| `./client` |', '| `./client`, `./invented` |');
 	assert.notEqual(damaged, doc, 'mutation did not apply');
 	assert.ok(checkExports(damaged, inventory).some(problem => problem.includes('./invented')));
+});
+
+
+test('retaining an export name does not excuse a swapped target', () => {
+	const changed = doc.replace('`./client` | `dist/agent/dsh-native-client.js`', '`./client` | `dist/agent/opencode-native.js`');
+	assert.ok(checkExports(changed, inventory).some(p => p.includes('expected target dist/agent/dsh-native-client.js')));
+});
+
+test('the literal words receiver-receipt are not a comparative verification', () => {
+	const changed = doc.replace(/(\| `compress-tool`[^\n]*?)\| not-verified \| BILI-045 \|/, '$1 no receiver-receipt | matched | — |');
+	assert.ok(checkModes(changed, inventory).some(p => p.includes('matched without')));
+});
+
+test('a mode may cite its own separately pinned default', () => {
+	const entry = inventory.declarations.find(e => e.mode === 'nudge-decided-by-model');
+	const changed = doc.replace('`nudge-decided-by-model` —', '`nudge-decided-by-model` `' + entry.defaultEvidence + '` —');
+	assert.notEqual(changed, doc); assert.deepEqual(checkLocators(changed, inventory), []);
 });

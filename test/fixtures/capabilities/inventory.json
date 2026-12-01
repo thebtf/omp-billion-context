@@ -58,7 +58,7 @@
 			"management.go": "8736f8141fdeaa157d96f8a2aceb0813bbbd0039ad816201be6eb0d9e1fc6251"
 		}
 	},
-	"declarationsDigest": "098536727d13cad116934d40927baf572425a0b0396435ac56f484adde9f50da",
+	"declarationsDigest": "dfd6483a8ad6cca1fa1c1866e6b54b108d8d3036375d1d95771f26545efa4ea9",
 	"declarations": [
 		{
 			"source": "upstream",
@@ -606,63 +606,72 @@
 			"family": "package-export",
 			"locator": "package.json:8",
 			"declaration": "\".\": \"./dist/agent/dsh-native.js\",",
-			"export": "."
+			"export": ".",
+			"target": "./dist/agent/dsh-native.js"
 		},
 		{
 			"source": "upstream-export",
 			"family": "package-export",
 			"locator": "package.json:9",
 			"declaration": "\"./server\": \"./dist/agent/opencode-native.js\",",
-			"export": "./server"
+			"export": "./server",
+			"target": "./dist/agent/opencode-native.js"
 		},
 		{
 			"source": "upstream-export",
 			"family": "package-export",
 			"locator": "package.json:10",
 			"declaration": "\"./dsh\": \"./dist/agent/dsh-native.js\",",
-			"export": "./dsh"
+			"export": "./dsh",
+			"target": "./dist/agent/dsh-native.js"
 		},
 		{
 			"source": "upstream-export",
 			"family": "package-export",
 			"locator": "package.json:11",
 			"declaration": "\"./dsh-compaction-gate\": \"./dist/agent/dsh-compaction-gate.js\",",
-			"export": "./dsh-compaction-gate"
+			"export": "./dsh-compaction-gate",
+			"target": "./dist/agent/dsh-compaction-gate.js"
 		},
 		{
 			"source": "upstream-export",
 			"family": "package-export",
 			"locator": "package.json:12",
 			"declaration": "\"./package.json\": \"./package.json\",",
-			"export": "./package.json"
+			"export": "./package.json",
+			"target": "./package.json"
 		},
 		{
 			"source": "upstream-export",
 			"family": "package-export",
 			"locator": "package.json:13",
 			"declaration": "\"./dsh/package.json\": \"./package.json\",",
-			"export": "./dsh/package.json"
+			"export": "./dsh/package.json",
+			"target": "./package.json"
 		},
 		{
 			"source": "upstream-export",
 			"family": "package-export",
 			"locator": "package.json:14",
 			"declaration": "\"./client\": \"./dist/agent/dsh-native-client.js\"",
-			"export": "./client"
+			"export": "./client",
+			"target": "./dist/agent/dsh-native-client.js"
 		},
 		{
 			"source": "upstream-export",
 			"family": "package-export",
 			"locator": "package.json:17",
 			"declaration": "\"bili\": \"./dist/index.js\",",
-			"export": "bili"
+			"export": "bili",
+			"target": "./dist/index.js"
 		},
 		{
 			"source": "upstream-export",
 			"family": "package-export",
 			"locator": "package.json:18",
 			"declaration": "\"bili-proxy\": \"./dist/index.js\"",
-			"export": "bili-proxy"
+			"export": "bili-proxy",
+			"target": "./dist/index.js"
 		},
 		{
 			"source": "cpa-route-cpa-814",

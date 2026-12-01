@@ -55,9 +55,8 @@ no evidence for. Bundled-build behaviour is not evidence of an advertised defaul
 | `closed-turn-reasoning-drop` — drop oversized closed reasoning | `compress.reasoning.drop` | **on** | not applied | not-implemented | BILI-051 |
 | `reasoning-guard` — continue a truncated reasoning round | `compress.reasoningGuard` | off | not applied | not-implemented | BILI-052 |
 
-Two different settings deserve distinction. `compress-tool`, `acp-status-tool`,
-`decompress` and `search-context` share one switch: `injectTool` resolves to on unless it
-is explicitly set to `false` (`src/config.ts:1866`). `closed-turn-reasoning-drop` is on by
+Two different settings deserve distinction. `compress-tool`, `acp-status-tool`, `acp-cache-tool`,
+`decompress` and `search-context` share a switch. `ACP_COMPRESS_TOOL` takes precedence: `0` disables and `1` enables injection. Only when it is absent does the file setting apply (on unless explicitly `false`; `src/config.ts:1866`). `closed-turn-reasoning-drop` is on by
 its own default — `src/reasoning-drop.ts:43` states
 `drop: true, threshold: 2048, tail: false`. It is unrelated to `reasoning-guard`, which is
 an opt-in (`src/config.ts:674`, "off unless enabled at some level"). Neither is promised
@@ -77,7 +76,7 @@ CPA native library and publishes none of them; a mode reached only through `./cl
 | `./dsh` | `dist/agent/dsh-native.js` | no |
 | `./dsh-compaction-gate` | `dist/agent/dsh-compaction-gate.js` | no |
 | `./client` | `dist/agent/dsh-native-client.js` | no |
-| `./package.json`, `./dsh/package.json` | the package manifests | no |
+| `./package.json`, `./dsh/package.json` | `package.json` | no |
 | `bili`, `bili-proxy` bin | `dist/index.js` | no — CPA starts the plugin |
 
 ## How to read a status
@@ -90,7 +89,7 @@ CPA native library and publishes none of them; a mode reached only through `./cl
 | `no-public-api` | CPA exposes no operation this mode could use (no mode is in this state) |
 | `matched` | both sides observed on a real receiver — no mode claims it in this card |
 
-No row claims these modes are equivalent across all of their supported configurations. The [independently verified Chat baseline](./CAPABILITIES.md#measured-chat-example) shows both a short control and a long conversation where the plugin declined the fold the standalone accepted. A source reading is not a substitute for that receiver evidence.
+No comparative record in this edition attests an entire mode. The verifier therefore rejects `matched` for every mode rather than accepting a string or a documentation link as proof. The [independently verified Chat baseline](./CAPABILITIES.md#measured-chat-example) shows both a short control and a long conversation where the plugin declined the fold the standalone accepted. A source reading is not a substitute for that receiver evidence.
 
 ## Limits of the comparison
 - `nudge` delivery over the plugin wire is inferred from the pipeline node being kept, not
