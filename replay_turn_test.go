@@ -35,7 +35,7 @@ func TestRawReplayRequiresProviderCompletion(t *testing.T) {
 			})
 			t.Cleanup(p.shutdown)
 			turn := kernelTurn{p: p, req: executorRequest{Model: "m", Format: tc.format, SourceFormat: tc.format, Stream: true}, original: []byte(`{"model":"m","stream":true}`)}
-			_, f := turn.forwardReplay(context.Background(), func(b []byte) error { sent = append(sent, bytes.Clone(b)); return nil })
+			_, f := turn.forwardReplay(context.Background(), func(b []byte) error { sent = append(sent, bytes.Clone(b)); return nil }, "")
 			if !reflect.DeepEqual(frames, sent) || (complete && f != nil) || (!complete && (f == nil || f.Code != "incomplete_stream")) {
 				t.Fatalf("%s complete=%v: frames=%q err=%+v", tc.format, complete, sent, f)
 			}
@@ -53,7 +53,7 @@ func TestCanceledBufferedReplayDiscardsLateAnswer(t *testing.T) {
 	})
 	t.Cleanup(p.shutdown)
 	turn := kernelTurn{p: p, req: executorRequest{Model: "m", Format: chat, SourceFormat: chat}, original: []byte(`{"model":"m"}`)}
-	body, f := turn.forwardReplay(ctx, nil)
+	body, f := turn.forwardReplay(ctx, nil, "")
 	if body != nil || f == nil || f.Code != "turn_canceled" {
 		t.Fatalf("body=%q err=%+v", body, f)
 	}
@@ -98,6 +98,83 @@ func TestLateModelResultCannotCommitToolFold(t *testing.T) {
 	f := <-done
 	if f == nil || !reflect.DeepEqual(ops, []string{"boundary", "prepare"}) {
 		t.Fatalf("failure=%+v worker calls=%v", f, ops)
+	}
+}
+
+func TestUntrackedChatKeepsTheConfirmedHandoffWithoutRewritingStream(t *testing.T) {
+	const stop = "data: {\"choices\":[{\"index\":0,\"finish_reason\":\"stop\"}]}\n\n"
+	const done = "data: [DONE]\n\n"
+	for _, tc := range []struct {
+		name     string
+		tail     []string
+		recorded string
+	}{
+		{name: "unfinished"},
+		{name: "confirmed", tail: []string{stop + done}, recorded: "Visible refusal"},
+		{name: "late error envelope", tail: []string{stop + "data: {\"err", "or\":{\"message\":\"provider failed\"}}\n\n"}},
+		{name: "named error after done", tail: []string{stop, done, "event: error\n", "data: {}"}},
+		{name: "usage trailer", tail: []string{stop, `{"choices":[],"usage":{"prompt_tokens":12}}`, done}, recorded: "Visible refusal"},
+		{name: "same-choice cumulative usage", tail: []string{stop, `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"completion_tokens":3}}`, done}, recorded: "Visible refusal"},
+		{name: "same-choice usage without restated reason", tail: []string{stop, `{"choices":[{"index":0,"delta":{},"finish_reason":null}],"usage":{"completion_tokens":3}}`, done}, recorded: "Visible refusal"},
+		{name: "conflicting stop", tail: []string{stop, `{"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}`, done}},
+		{name: "new output after stop", tail: []string{stop, `{"choices":[{"index":0,"delta":{"content":"late"},"finish_reason":"stop"}]}`, done}},
+		{name: "different choice after stop", tail: []string{stop, `{"choices":[{"index":1,"delta":{},"finish_reason":"stop"}]}`, done}},
+		{name: "case aliases hide conflicting trailer", tail: []string{stop, `{"choices":[{"index":1,"Index":0,"delta":{"content":"late"},"Delta":{},"finish_reason":"stop"}]}`, done}},
+		{name: "duplicate canonical field hides conflicting trailer", tail: []string{stop, `{"choices":[{"index":0,"delta":{"content":"late"},"delta":{},"finish_reason":"stop"}]}`, done}},
+		{name: "case alias hides canonical choices", tail: []string{stop, `{"choices":[{"index":0,"delta":{"content":"late"}}],"Choices":[]}`, done}},
+		{name: "Unicode case alias hides conflicting finish", tail: []string{stop, `{"choices":[{"index":0,"delta":{},"finish_reason":null,"fini\u017fh_reason":"length"}],"usage":{"completion_tokens":3}}`, done}},
+		{name: "Unicode alias hides a second choice", tail: []string{stop, `{"choice\u017f":[{"index":1,"delta":{},"finish_reason":"stop"}]}`, done}},
+		{name: "irrelevant Unicode metadata", tail: []string{stop, `{"choices":[],"usage":{"completion_tokens":3},"модель":"fixture"}`, done}, recorded: "Visible refusal"},
+		{name: "oversized terminal SSE trailer", tail: []string{stop, "data: " + strings.Repeat("x", maxSSEFrameBytes)}},
+		{name: "oversized terminal JSON trailer", tail: []string{stop, `{"choices":[],"extension":"` + strings.Repeat("x", maxSSEFrameBytes) + `"}`, done}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frames := [][]byte{[]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"Visible refusal\"}}]}\n\n")}
+			for _, frame := range tc.tail {
+				frames = append(frames, []byte(frame))
+			}
+			var sent [][]byte
+			var recorded string
+			var calls, reads int
+			original := []byte(`{"model":"fixture","stream":true,"messages":[{"role":"user","name":"speaker","content":"original"}]}`)
+			plug := newPlugin(func(method string, value, into any) *rpcError {
+				switch method {
+				case hostModelExecuteStream:
+					calls++
+					if !bytes.Equal(value.(hostModelRequest).Body, original) {
+						t.Error("provider did not receive original named request")
+					}
+					*into.(*hostModelResponse) = hostModelResponse{StatusCode: 200, StreamID: "s"}
+				case hostModelStreamRead:
+					*into.(*hostModelStreamChunk) = hostModelStreamChunk{Payload: frames[reads], Done: reads+1 == len(frames)}
+					reads++
+				}
+				return nil
+			})
+			t.Cleanup(plug.shutdown)
+			plug.startEngine = func(context.Context, context.Context) (engine, error) {
+				return lifecycleWorker(t, func(op string, data map[string]json.RawMessage) (any, string) {
+					switch op {
+					case "prepare":
+						return map[string]any{"untrackedReplay": true, "handoffTurn": "capture"}, ""
+					case "handoffReply":
+						if string(data["handoffTurn"]) != `"capture"` || string(data["pending"]) != "false" {
+							t.Errorf("unexpected handoff: %s", data)
+						}
+						_ = json.Unmarshal(data["text"], &recorded)
+					}
+					return map[string]any{}, ""
+				}), nil
+			}
+			turn := kernelTurn{p: plug, req: executorRequest{Model: "fixture", Format: chat, SourceFormat: chat, Stream: true}, session: strings.Repeat("a", 64), original: original}
+			_, failure := turn.run(context.Background(), func(data []byte) error { sent = append(sent, bytes.Clone(data)); return nil })
+			if calls != 1 || !reflect.DeepEqual(sent, frames) {
+				t.Fatalf("calls=%d, altered raw stream: %q", calls, sent)
+			}
+			if (failure == nil) != (len(tc.tail) > 0) || recorded != tc.recorded {
+				t.Fatalf("recorded=%q want=%q failure=%+v", recorded, tc.recorded, failure)
+			}
+		})
 	}
 }
 

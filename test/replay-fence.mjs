@@ -133,10 +133,11 @@ test('a legacy fold without a witness is never inherited, rewritten or folded ov
 // The last accept point is the disk. When the atomic replace fails, neither the
 // record nor the boundary may claim the new state, and the same request must
 // still work once writes are possible again.
-test('a failed session write accepts no fold and no new boundary', async t => {
+test('a failed diagnostic write preserves a known refusal but never confirms a fold', async t => {
 	const dir = await arena(t, 'fence-write-');
 	const caller = createCaller(dir);
-	await caller({ op: 'prepare', session, format: 'openai', body: body(history) });
+	const input = [history[0], { role: 'assistant', content: 'a'.repeat(5000) }, ...history.slice(2).filter(m => m.role === 'user')];
+	await caller({ op: 'prepare', session, format: 'openai', body: body(input) });
 	const before = await saved(dir);
 	const boundary = await caller.boundary(session);
 	const target = join(dir, 'kernel-v1', session + '.session');
@@ -158,16 +159,20 @@ test('a failed session write accepts no fold and no new boundary', async t => {
 		`import { createHost } from ${JSON.stringify(hostPath)};`,
 		`import { witness } from ${JSON.stringify(fixturePath)};`,
 		`const session = ${JSON.stringify(session)}, format = 'openai';`,
-		`const history = ${JSON.stringify(history)};`,
+		`const history = ${JSON.stringify(input)};`,
 		`const body = { model: 'test', messages: history, prompt_cache_key: 'explicit' };`,
 		'const host = createHost(process.env.BILI_DIR);',
 		'const outcome = [];',
-		'const attempt = async (name, fields) => { try { await host(fields); outcome.push(name + ":accepted"); } catch (error) { outcome.push(name + ":" + (error?.message ?? error)); } };',
+		'const attempt = async (name, fields) => { try { outcome.push({ name, result: await host(fields) }); } catch (error) { outcome.push({ name, error: error?.message }); } };',
 		`{ const $ = await host({ op: 'boundary', session });`,
 		'\tconst proof = { version: 1, count: history.length,',
 		'\t\tprefix: witness(format, body, $.count), full: witness(format, body, history.length),',
 		`\t\tbase: $.revision, turn: 'c'.repeat(32) };`,
-		`\tawait attempt('fold', { op: 'tool', session, format, body, name: 'compress', revision: $.revision, args: { content: [{ startId: 'm00002', endId: 'm00002', summary: ${JSON.stringify(summary)} }] } });`,
+		`\tconst request = { op: 'tool', session, format, body, name: 'compress', revision: $.revision, auxiliarySummary: true };`,
+		`\tconst range = summary => ({ content: [{ startId: 'm00002', endId: 'm00002', summary }] });`,
+		`\tawait attempt('nonpositive', { ...request, args: range('決'.repeat(1250)) });`,
+		`\tawait attempt('short part', { op: 'validateSummaryPart', session, revision: $.revision, summary: 'x'.repeat(49), remainingTokens: 2000, pendingParts: 1 });`,
+		`\tawait attempt('fold', { ...request, args: range(${JSON.stringify(summary)}) });`,
 		`\tawait attempt('prepare', { op: 'prepare', session, format, body, proof });`,
 		'\tprocess.stdout.write(JSON.stringify({ count: $.count, revision: $.revision, outcome }));',
 		'}',
@@ -184,12 +189,17 @@ test('a failed session write accepts no fold and no new boundary', async t => {
 	assert.equal(await saved(dir), before, 'A refused write leaves the exact record bytes');
 	assert.deepEqual({ count: view.count, revision: view.revision }, boundary, 'No revision is published without the state it represents');
 	assert.deepEqual(await caller.boundary(session), boundary, 'The next read sees the old accepted boundary');
-	assert.deepEqual(view.outcome, ['fold:injected rename failure', 'prepare:injected rename failure'], 'Both writes reached the injected replace, so the fence admitted them and the disk refused');
+	const [nonpositive, shortPart, fold, prepared] = view.outcome;
+	assert.equal(nonpositive.result?.ok, false);
+	assert.match(nonpositive.result.feedback, /did not reduce the measured context/);
+	assert.equal(shortPart.result?.ok, false);
+	assert.match(shortPart.result.feedback, /Summary too short/);
+	assert.deepEqual([fold, prepared], [{ name: 'fold', error: 'injected rename failure' }, { name: 'prepare', error: 'injected rename failure' }]);
 	assert.equal(blocksOf(await saved(dir)), 0, 'No fold is announced by a write that failed');
 	// The same revision still works when the disk accepts it, so the refusal above
 	// was the write and not the fence. A fold does not move the revision; the
 	// state is what changed.
-	const retried = await caller({ op: 'tool', session, format: 'openai', body: body(history), name: 'compress', revision: caller.revision(session), args: { content: [{ startId: 'm00002', endId: 'm00002', summary }] } });
+	const retried = await caller({ op: 'tool', session, format: 'openai', body: body(input), name: 'compress', revision: caller.revision(session), auxiliarySummary: true, args: { content: [{ startId: 'm00002', endId: 'm00002', summary }] } });
 	assert(retried.ok, retried.feedback);
 	assert.equal(blocksOf(await saved(dir)), 1, 'The successful fold is the one that announces a block');
 	assert.equal((await caller.boundary(session)).revision, boundary.revision, 'A fold keeps the revision it was accepted under');

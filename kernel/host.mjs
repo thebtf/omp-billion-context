@@ -1,20 +1,36 @@
 import { prepareHandoff, finishHandoff } from './handoff.mjs';
 import { startPayback, paybackProjection, observePayback, reserveFirstReplay, settleFirstReplay } from './payback.mjs';
 import { markFold, observeCache } from './cache.mjs';
-import { createCore, createInitialState, defaultConfig, defaultCountTokens, coveredMessageIds, parseCompressArgs, COMPRESS_TOOL, COMPRESS_TOOL_OPENAI, COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL, ACP_STATUS_TOOL_OPENAI, ACP_STATUS_TOOL_RESPONSES } from 'acp-kernel';
+import { isDeepStrictEqual } from 'node:util';
+import { createCore, createInitialState, defaultConfig, defaultCountTokens, countMessageTokens, coveredMessageIds, prune, createContentStore, createRenderRefsNode, makeIO, runPipeline, parseCompressArgs, COMPRESS_TOOL, COMPRESS_TOOL_OPENAI, COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL, ACP_STATUS_TOOL_OPENAI, ACP_STATUS_TOOL_RESPONSES } from 'acp-kernel';
 import { openaiToCore, coreToOpenai, responsesToCore, patchResponsesInput, anthropicToCore, coreToAnthropic } from 'acp-kernel/wire';
 import { applyRequestTitle, cleanTitle, taskSegment, wantsModelTitle } from './title.mjs';
-import { summarySegments, evidenceRefs } from './summary.mjs';
+import { summarySegments, evidenceRefs, maxSummarySegments } from './summary.mjs';
 import { createStore, updateSavings, foldSavings } from './store.mjs';
 
 const core = createCore();
+// CPA handles a genuine context refusal. The worker must not silently shorten untouched messages.
+const foldNodes = core.defaultNodes().filter(node => node.name !== 'emergency-truncate' && node.name !== 'render-refs');
+const taggedFoldNodes = [...foldNodes, createRenderRefsNode('text-only')];
+const advisoryFoldNodes = foldNodes.map(node => node.name !== 'nudge-inject' ? node : {
+	...node,
+	run(io, ctx) {
+		if (!io.state.blocks.some(block => block.active)) return node.run(io, ctx);
+		const tokenCount = io.messages.reduce((n, message) => n + ctx.countTokens(message.text ?? ''), 0);
+		return node.run(io, { ...ctx, tokenCount });
+	},
+});
 const baseConfig = { ...defaultConfig(200000), neverPreserveRecentTools: [] };
 const formats = {
-	openai: { decode: openaiToCore, tools: [COMPRESS_TOOL_OPENAI, ACP_STATUS_TOOL_OPENAI] },
+	openai: { decode: decodeChat, tools: [COMPRESS_TOOL_OPENAI, ACP_STATUS_TOOL_OPENAI] },
 	'openai-response': { decode: decodeResponses, tools: [COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL_RESPONSES] },
 	claude: { decode: anthropicToCore, tools: [COMPRESS_TOOL, ACP_STATUS_TOOL] },
 };
 const nameOf = tool => tool.function?.name ?? tool.name;
+const summaryRejections = new Map([
+	['over_limit', 'The generated summary exceeds the compression worker’s length limit.'],
+	['no_visible_text', 'No visible summary was returned. No fold was saved.'],
+]);
 const digestPattern = /^[0-9a-f]{64}$/;
 const turnPattern = /^[0-9a-f]{32}$/;
 const validTurn = value => typeof value === 'string' && turnPattern.test(value);
@@ -29,25 +45,162 @@ function matchesSummaryPlan(before, after, planned) {
 	});
 }
 
+// summarySegments supplies at most 32 disjoint ranges. Find an affordable
+// batch before paying for any of its kernel previews.
+function shortProposal(pool, minimum, remaining, verified) {
+	if (pool.reduce((n, s) => n + s.rawChars, 0) < minimum) return null;
+	const costs = new Float64Array(maxSummarySegments * minimum).fill(Infinity);
+	const picks = new Uint32Array(costs.length);
+	costs[0] = 0;
+	let best, seenChars = 0;
+	for (let i = 0; i < pool.length; i++) {
+		const segment = pool[i], bit = 1 << i;
+		const charge = segment.work * (verified.has(segment) ? 1 : 2);
+		for (let count = Math.min(i, (best?.count ?? maxSummarySegments) - 1); count >= 0; count--) {
+			const slot = count * minimum;
+			for (let raw = count ? 1 : 0, end = count ? seenChars : 0; raw <= end; raw++) {
+				const work = costs[slot + raw] + charge;
+				if (work > remaining) continue;
+				const chars = raw + segment.rawChars;
+				if (chars >= minimum) {
+					const size = count + 1;
+					if (!best || size < best.count || size === best.count && (chars > best.chars || chars === best.chars && work < best.work)) {
+						best = { count: size, chars, work, pick: picks[slot + raw] | bit };
+					}
+				} else if (count + 1 < maxSummarySegments) {
+					const next = slot + minimum + chars;
+					if (work < costs[next]) {
+						costs[next] = work;
+						picks[next] = picks[slot + raw] | bit;
+					}
+				}
+			}
+		}
+		seenChars = Math.min(minimum - 1, seenChars + segment.rawChars);
+		// Ranges at the same cost get the same chance to contribute.
+		if (best && pool[i + 1]?.work !== segment.work) {
+			return { work: best.work, segments: pool.filter((_, n) => best.pick & (1 << n)) };
+		}
+	}
+	return null;
+}
+
 function planSummaries(record, messages, config, protectedMessageIds, proactive) {
-	const candidates = summarySegments(record, messages, config, true);
-	if (!candidates.length) return [];
-	// The core needs text to simulate applying a fold. The placeholder stays off the wire and out of the store.
+	const { state } = record;
+	const minimum = config.compress.minCompressRange;
+	const retainedIds = state.blocks.reduce((n, block) => n + block.effectiveMessageIds.length, 0);
+	const candidates = summarySegments(record, messages, config).map(segment => ({
+		...segment,
+		work: messages.length * (segment.end - segment.start + state.blocks.length + 2) + retainedIds,
+	}));
+	// Required recovery considers both standalone ranges and batches. Keep the
+	// ordinary advisory path in conversation order to preserve its fold boundary.
+	if (!proactive) candidates.sort((a, b) => a.work - b.work || a.start - b.start);
+
+	// The pinned core scans the history per covered item and clones its state per probe.
+	let remaining = 8_000_000;
+	// A dry run needs a summary of legal length. This text never leaves the worker.
 	const summary = 'x'.repeat(Math.max(1, config.compress.minSummaryLength));
-	const fits = segments => {
+	const fits = (segments, config) => {
+		const work = segments.reduce((n, segment) => n + segment.work, 0);
+		if (work > remaining) return false;
+		remaining -= work;
 		const ranges = segments.map(({ startId, endId }) => ({ startRef: startId, endRef: endId, summary }));
 		const planned = new Map(segments.map(s => [s.startId + ':' + s.endId, s.ids]));
-		const folded = core.applyCompression({ messages, state: structuredClone(record.state), config, ranges, protectedMessageIds });
-		return !folded.result.errors.length && matchesSummaryPlan(record.state, folded.state, planned);
+		const folded = core.applyCompression({ messages, state, config, ranges, protectedMessageIds });
+		return !folded.result.errors.length && matchesSummaryPlan(state, folded.state, planned);
 	};
-	if (!proactive && candidates.length > 1 && fits(candidates)) return candidates;
-	const selected = [];
-	for (const segment of candidates) {
-		if (!fits([...selected, segment])) continue;
-		selected.push(segment);
-		if (proactive) break;
+	if (proactive) {
+		const segment = candidates.find(s => s.rawChars >= minimum && fits([s], config));
+		return segment ? [segment] : [];
 	}
-	return selected;
+
+	const structural = { ...config, compress: { ...config.compress, minCompressRange: 0 } };
+	const byStart = (a, b) => a.start - b.start;
+	const short = candidates.filter(s => s.rawChars < minimum), verified = new Set();
+	const propose = () => shortProposal(short, minimum, remaining, verified);
+	let proposal = propose(), fallback = [];
+	const verifyFallback = nextWork => {
+		while (proposal) {
+			if (proposal.work > remaining) {
+				proposal = propose();
+				continue;
+			}
+			// A standalone may go first only if a rejection would leave the batch affordable.
+			if (nextWork <= remaining - proposal.work) return;
+			const rejected = proposal.segments.find(segment => {
+				if (verified.has(segment)) return false;
+				if (!fits([segment], structural)) return true;
+				verified.add(segment);
+				return false;
+			});
+			if (rejected) {
+				short.splice(short.indexOf(rejected), 1);
+				proposal = propose();
+				continue;
+			}
+			const batch = proposal.segments.sort(byStart);
+			if (fits(batch, config)) fallback = batch;
+			proposal = null;
+		}
+	};
+	const strong = [];
+	for (const segment of candidates) {
+		if (segment.rawChars < minimum) continue;
+		if (!strong.length) verifyFallback(segment.work);
+		if (!fits([segment], config)) continue;
+		strong.push(segment);
+		if (strong.length === maxSummarySegments) break;
+	}
+	if (!strong.length) {
+		verifyFallback(Infinity);
+		return fallback;
+	}
+	if (strong.length === 1) return strong;
+	// Each singleton already passed. Check the largest affordable batch in wire order.
+	let available = remaining;
+	const affordable = [];
+	for (const segment of strong) {
+		if (segment.work > available) break;
+		affordable.push(segment);
+		available -= segment.work;
+	}
+	if (affordable.length > 1 && fits(affordable.sort(byStart), config)) return affordable;
+	return [strong.sort(byStart)[0]];
+}
+
+function summaryPartError(text, refs, { minSummaryLength, maxSummaryLength }) {
+	if (text.length > maxSummaryLength) return `Summary has ${text.length} characters; limit ${maxSummaryLength}. Shorten it or split the range.`;
+	const length = text.trim().length;
+	if (length < minSummaryLength) return `Summary too short (${length} chars, min ${minSummaryLength}). The summary must capture the compressed range's key information.`;
+	for (const id of refs) {
+		if (!new RegExp('\\b' + id + '\\b').test(text)) return 'The summary omitted a concrete identifier from a constraint or error. No fold was saved.';
+	}
+	return '';
+}
+
+function sourceTokens(messages, segments) {
+	const covered = new Set();
+	for (const segment of segments) for (const id of segment.ids) covered.add(id);
+	let tokens = 0;
+	for (const message of messages) if (covered.has(message.id)) tokens += countMessageTokens(message);
+	return tokens;
+}
+
+function renderedSummaryTokens(blocks) {
+	const summaries = prune([], { blocks });
+	return summaries.length === blocks.length ? summaries.reduce((n, message) => n + countMessageTokens(message), 0) : Infinity;
+}
+
+// A fresh auxiliary note has no topic or absorbed blocks. Only its rendered
+// text matters here; an anchor is required by the kernel but never persisted.
+const previewSummaryTokens = summary => renderedSummaryTokens([{ active: true, blockId: 'preview', effectiveMessageIds: ['preview-anchor'], summary }]);
+// All-ASCII text is the least expensive possible string of this JS length.
+const minRenderedSummaryTokens = previewSummaryTokens('x'.repeat(baseConfig.compress.minSummaryLength));
+
+function reducesRenderedContext(additions, feedbackTokens) {
+	const removed = additions.reduce((n, block) => n + block.compressedTokens, 0);
+	return Number.isFinite(removed) && removed > renderedSummaryTokens(additions) + feedbackTokens;
 }
 
 function acceptProof(record, proof) {
@@ -74,17 +227,95 @@ function decodeResponses(body) {
 	return { ...view, layout };
 }
 
+function originalClaudeToolResults(body, messages) {
+	const results = new Map();
+	const decoded = messages.filter(message => message.contentType === 'tool-result');
+	let index = 0;
+	for (const message of body.messages) {
+		if (!Array.isArray(message.content)) continue;
+		for (const block of message.content) {
+			if (block.type !== 'tool_result') continue;
+			const original = decoded[index++];
+			if (!original || original.toolCallId !== block.tool_use_id) return null;
+			results.set(original.id, { block, original });
+		}
+	}
+	return index === decoded.length && results.size === index ? results : null;
+}
+
+function encodeClaudeMessages(messages, decoded) {
+	return coreToAnthropic(messages.map(message => {
+		const entry = decoded.toolResults.get(message.id);
+		if (!entry) return message;
+		const { block, original } = entry;
+		const sameResult = message.role === original.role && message.contentType === original.contentType
+			&& message.toolCallId === original.toolCallId && message.text === original.text;
+		return { ...message, rawAnthropicBlock: sameResult ? block : undefined };
+	}), decoded.cacheControls);
+}
+
+function decodeChat(body) {
+	const decoded = openaiToCore(body);
+	const userContents = new Map();
+	let index = 0;
+	for (const message of decoded.msgs) {
+		if (message.role !== 'user') continue;
+		while (body.messages[index]?.role !== 'user' && index < body.messages.length) index++;
+		const source = body.messages[index++];
+		if (Array.isArray(source?.content)) userContents.set(message.id, source.content);
+	}
+	return { ...decoded, userContents };
+}
+
+function chatHandoffHistory(source, messages) {
+	const hasRefusal = m => m.role === 'assistant' && typeof m.refusal === 'string' && m.refusal.trim();
+	if (!source.some(hasRefusal)) return messages;
+	const visible = messages.filter(m => (m.role === 'user' || m.role === 'assistant') && m.contentType === 'text');
+	const history = [];
+	let index = 0;
+	for (const m of source) {
+		if (m.role === 'user') history.push(visible[index++]);
+		if (m.role !== 'assistant') continue;
+		// Use the codec to distinguish visible text from demoted thinking, but keep
+		// the original occurrence ID so an already-folded message stays covered.
+		if (m.content && openaiToCore({ messages: [{ role: m.role, content: m.content, reasoning_content: m.reasoning_content }] }).msgs.some(part => part.contentType === 'text')) history.push(visible[index++]);
+		if (hasRefusal(m)) history.push({ id: 'refusal-' + history.length, role: 'assistant', contentType: 'text', text: m.refusal });
+	}
+	return history;
+}
+
+function encodeChatMessages(messages, { userContents }) {
+	const encoded = coreToOpenai(messages);
+	if (!userContents.size) return encoded;
+	let index = 0;
+	for (const message of messages) {
+		if (message.role !== 'user') continue;
+		while (encoded[index]?.role !== 'user' && index < encoded.length) index++;
+		const item = encoded[index++];
+		const original = userContents.get(message.id);
+		if (original && item) item.content = original;
+	}
+	return encoded;
+}
+
+function chatPrefix(messages) {
+	const first = messages.findIndex(message => message.role !== 'system' && message.role !== 'developer');
+	return first < 0 ? messages : messages.slice(0, first);
+}
+
+const feedbackText = feedback => 'Context tool result:\n' + feedback;
+const replayFeedbackTokens = (request, dedicated) => !dedicated && !request.singleResponse && request.recoveryFeedback
+	? defaultCountTokens(feedbackText(request.recoveryFeedback)) : 0;
+
 function encode(format, original, decoded, messages, feedback, tools) {
 	const body = { ...original, tools: [...(original.tools ?? []), ...tools] };
-	const reminder = feedback ? [{ role: 'user', content: 'Context tool result:\n' + feedback }] : [];
+	const reminder = feedback ? [{ role: 'user', content: feedbackText(feedback) }] : [];
 	if (format === 'openai') {
-		const first = original.messages.findIndex(m => m.role !== 'system' && m.role !== 'developer');
-		const prefix = first < 0 ? original.messages : original.messages.slice(0, first);
-		body.messages = [...prefix, { role: 'system', content: guidance }, ...coreToOpenai(messages), ...reminder];
+		body.messages = [...chatPrefix(original.messages), { role: 'system', content: guidance }, ...encodeChatMessages(messages, decoded), ...reminder];
 	} else if (format === 'claude') {
 		const system = Array.isArray(original.system) ? original.system : original.system ? [{ type: 'text', text: original.system }] : [];
 		body.system = [...system, { type: 'text', text: guidance }];
-		body.messages = [...coreToAnthropic(messages, decoded.cacheControls), ...reminder];
+		body.messages = [...encodeClaudeMessages(messages, decoded), ...reminder];
 	} else {
 		body.instructions = [original.instructions, guidance].filter(Boolean).join('\n\n');
 		const input = patchResponsesInput(decoded, messages);
@@ -95,15 +326,25 @@ function encode(format, original, decoded, messages, feedback, tools) {
 
 function dedicatedBody(format, original, decoded, projected) {
 	if (format === 'openai-response') return { ...original, input: patchResponsesInput(decoded, projected) };
-	if (format === 'claude') return { ...original, messages: coreToAnthropic(projected, decoded.cacheControls) };
-	const first = original.messages.findIndex(m => m.role !== 'system' && m.role !== 'developer');
-	const prefix = first < 0 ? original.messages : original.messages.slice(0, first);
-	return { ...original, messages: [...prefix, ...coreToOpenai(projected)] };
+	if (format === 'claude') return { ...original, messages: encodeClaudeMessages(projected, decoded) };
+	return { ...original, messages: [...chatPrefix(original.messages), ...encodeChatMessages(projected, decoded)] };
 }
 
 
 export function createHost(directory) {
 	const store = createStore(directory);
+	const ownsReplay = (record, revision) => validReplay(record?.replay) && record.replay.revision === revision;
+	function addRejection(record, reason) {
+		const feedback = reason.slice(0, 280);
+		record.events = [...record.events.slice(-63), { kind: 'rejected', message: feedback, at: new Date().toISOString() }];
+		return feedback;
+	}
+	async function rejectFold(record, reason) {
+		const feedback = addRejection(record, reason);
+		// No fold can commit here. Failing to record the reason cannot make the decision uncertain.
+		try { await store.put(record); } catch { }
+		return { ok: false, feedback };
+	}
 	async function perform(request) {
 		if (request.op === 'dashboard') return store.dashboard(request.target);
 		if (request.op === 'configure') {
@@ -112,7 +353,32 @@ export function createHost(directory) {
 		}
 		if (!/^[0-9a-f]{64}$/.test(request.session)) throw new Error('Invalid session ID');
 		if (request.op === 'boundary') return store.boundary(request.session);
-		if (request.op === 'summaryAttempt') return store.summaryAttempt(request.session, request.model, request.outcome);
+		if (request.op === 'summaryAttempt') {
+			const record = await store.get(request.session);
+			if (!ownsReplay(record, request.revision)) return {};
+			if (request.rejection !== undefined) {
+				const reason = summaryRejections.get(request.rejection);
+				if (!reason || (request.model ? request.outcome !== 'failed' : request.outcome !== undefined)) throw new Error('Invalid summary attempt');
+				addRejection(record, reason);
+				if (!request.model) {
+					await store.put(record);
+					return {};
+				}
+			}
+			return store.summaryAttempt(record, request.model, request.outcome);
+		}
+		if (request.op === 'validateSummaryPart') {
+			const record = await store.get(request.session);
+			if (!ownsReplay(record, request.revision)) throw new Error('The request no longer owns this replay revision');
+			const { summary, remainingTokens, pendingParts } = request;
+			const refs = request.requiredRefs ?? [];
+			if (typeof summary !== 'string' || !Number.isSafeInteger(remainingTokens) || remainingTokens <= 0 || !Number.isInteger(pendingParts) || pendingParts < 1 || pendingParts >= maxSummarySegments || !Array.isArray(refs) || refs.length > 12 || refs.some(ref => typeof ref !== 'string' || !/^[A-Z][A-Z0-9_-]{3,47}$/.test(ref))) throw new Error('Invalid summary validation input');
+			const feedback = summaryPartError(summary, refs, baseConfig.compress);
+			if (feedback) return rejectFold(record, feedback);
+			const usedTokens = previewSummaryTokens(summary);
+			if (usedTokens + minRenderedSummaryTokens * pendingParts >= remainingTokens) return rejectFold(record, 'The rendered summaries cannot reduce context in these ranges. No fold was saved.');
+			return { ok: true, usedTokens };
+		}
 		if (request.op === 'handoffReply') {
 			const record = await store.get(request.session);
 			if (finishHandoff(record, request, store.handoffConsent)) await store.put(record);
@@ -142,14 +408,34 @@ export function createHost(directory) {
 		const record = await store.get(request.session) ?? { id: request.session, title: '', titleSource: 'none', model: request.body.model, protocol: request.format, blocks: 0, tokensSaved: 0, blockList: [], events: [], state: createInitialState() };
 		if (request.op === 'prepare' && Object.hasOwn(request, 'proof')) {
 			if (Object.hasOwn(request, 'revision') || !acceptProof(record, request.proof)) return { untrackedReplay: true, body: request.body };
-		} else if (Object.hasOwn(request, 'proof') || !validReplay(record.replay) || request.revision !== record.replay.revision) {
+		} else if (Object.hasOwn(request, 'proof') || !ownsReplay(record, request.revision)) {
 			if (request.op === 'prepare') return { untrackedReplay: true, body: request.body };
 			throw new Error('The request no longer owns this replay revision');
 		}
-		const decoded = adapter.decode(request.body);
+		let decoded;
+		if (request.op === 'prepare' && request.format === 'openai') {
+			// The Chat codec cannot represent every caller message, even when it can decode the request.
+			let compatible = false;
+			try {
+				decoded = adapter.decode(request.body);
+				const source = request.body.messages;
+				compatible = isDeepStrictEqual(source, [...chatPrefix(source), ...encodeChatMessages(decoded.msgs, decoded)]);
+			} catch { }
+			if (!compatible) {
+				const wasCurrent = record.handoff && !record.handoff.stale;
+				const consent = decoded ? store.handoffConsent : null;
+				const handoffTurn = prepareHandoff(record, consent ? chatHandoffHistory(request.body.messages, decoded.msgs) : [], consent);
+				if (handoffTurn) {
+					record.updatedAt = new Date().toISOString();
+					applyRequestTitle(record, decoded.msgs);
+				}
+				if (handoffTurn || wasCurrent) await store.put(record);
+				return { body: request.body, untrackedReplay: true, ...(handoffTurn ? { handoffTurn } : {}) };
+			}
+		} else decoded = adapter.decode(request.body);
 		const messages = decoded.msgs;
 		const users = new Map(messages.filter(m => m.role === 'user' && m.contentType !== 'tool-result').map(m => [m.id, m]));
-		// One user turn can span dozens of tool calls. Its request and results must survive both emergency truncation and an accepted fold.
+		// A user turn can span dozens of tool calls. Keep the entire active turn outside a fold.
 		const lastUser = messages.findLastIndex(m => m.role === 'user' && m.contentType !== 'tool-result');
 		const activeLength = lastUser < 0 ? messages.length : messages.length - lastUser;
 		const config = activeLength > baseConfig.preserveRecentMessages ? { ...baseConfig, preserveRecentMessages: activeLength } : baseConfig;
@@ -158,14 +444,26 @@ export function createHost(directory) {
 		const summaryModel = typeof request.summaryModel === 'string' ? request.summaryModel : configuredModel;
 		const summaryEffort = typeof request.summaryModel === 'string' ? (request.summaryEffort ?? '') : configuredEffort;
 		const dedicated = request.dedicated === true || Boolean(summaryModel);
-		const tokens = messages.reduce((n, m) => n + defaultCountTokens(m.text ?? ''), 0);
 		const tools = adapter.tools.filter(t => !(request.body.tools ?? []).some(existing => nameOf(existing) === nameOf(t)));
+		const canAutoFold = tools.some(t => nameOf(t) === 'compress');
 		const protectedUserRefs = () => new Set(Array.from(users.keys(), id => record.state.messageRefs.byRaw[id]));
 		if (request.op === 'overflow') {
+			if (!canAutoFold) return { segments: [] };
 			const segments = planSummaries(record, messages, config, protectedUserRefs(), request.proactive);
-			return { segments: segments.map(({ startId, endId, content }) => ({ startId, endId, content })), titleSegment: dedicated && wantsModelTitle(record) ? taskSegment(messages, segments) : '' };
+			return {
+				segments: segments.map(({ startId, endId, content }) => ({ startId, endId, content })),
+				maxSummaryLength: config.compress.maxSummaryLength,
+				titleSegment: dedicated && wantsModelTitle(record) ? taskSegment(messages, segments) : '',
+				requiredRefs: segments.length > 1 ? Object.fromEntries(segments.slice(0, -1).map(s => [s.startId, [...evidenceRefs(messages, s.ids)]])) : undefined,
+				sourceTokens: segments.length > 1 ? sourceTokens(messages, segments) - replayFeedbackTokens(request, dedicated) : undefined,
+			};
 		}
+		const tokens = messages.reduce((n, m) => n + defaultCountTokens(m.text ?? ''), 0);
 		if (request.op === 'prepare') {
+			if (request.format === 'claude') {
+				decoded.toolResults = originalClaudeToolResults(request.body, messages);
+				if (!decoded.toolResults) return { body: request.body, untrackedReplay: true };
+			}
 			async function untracked(result) {
 				if (record.handoff && !record.handoff.stale) {
 					prepareHandoff(record, [], null);
@@ -189,12 +487,15 @@ export function createHost(directory) {
 			const named = cleanTitle(request.body.metadata?.session_title);
 			if (named) { record.title = named; record.titleSource = 'explicit'; }
 			else applyRequestTitle(record, messages);
-			const turn = core.processTurn({ messages, state: record.state, config, tokenCount: tokens, renderTags: dedicated || request.singleResponse ? 'none' : 'text-only' });
-			record.state = turn.state;
-			record.summaryRanges = (turn.nudge?.compressibleRanges ?? []).slice(0, 128).map(r => [r.startRef, r.endRef]);
+			const turn = runPipeline(dedicated || request.singleResponse ? advisoryFoldNodes : taggedFoldNodes, makeIO(messages, record.state), {
+				config, tokenCount: tokens, countTokens: defaultCountTokens, contentStore: createContentStore(),
+			});
+			record.state = { ...turn.state, lastPassIds: messages.map(m => m.id) };
+			const nudge = turn.effects.nudge;
+			record.summaryRanges = (nudge?.compressibleRanges ?? []).slice(0, 128).map(r => [r.startRef, r.endRef]);
 			// The kernel marks summaries as system for its internal pruning pipeline. On the wire they carry conversation data, not instructions.
 			const summaryIds = new Set(turn.state.blocks.map(b => 'acp_summary_' + b.blockId));
-			// Emergency truncation and ACP annotations must not rewrite user-authored text.
+			// ACP annotations must not rewrite user-authored text.
 			const projected = turn.messages.map(m => users.get(m.id) ?? (m.role === 'system' && summaryIds.has(m.id) ? { ...m, role: 'user' } : m));
 			const projection = paybackProjection(record, projected);
 			const firstReplayTicket = reserveFirstReplay(record, projection);
@@ -204,24 +505,21 @@ export function createHost(directory) {
 			await store.put(record);
 			if (dedicated) {
 				const body = turn.state.blocks.some(b => b.active) ? dedicatedBody(request.format, request.body, decoded, projected) : request.body;
-				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), summaryModel, summaryEffort, foldRecommended: Boolean(turn.nudge?.shouldInject && record.summaryRanges.length) };
+				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), summaryModel, summaryEffort, foldRecommended: canAutoFold && Boolean(nudge?.shouldInject && record.summaryRanges.length) };
 			}
 			if (request.singleResponse && request.format === 'openai-response') {
 				const body = turn.state.blocks.some(b => b.active) ? { ...request.body, input: patchResponsesInput(decoded, projected) } : request.body;
-				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), foldRecommended: turn.nudge?.shouldInject === true && turn.nudge.compressibleRanges?.length > 0 };
+				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), foldRecommended: canAutoFold && nudge?.shouldInject === true && record.summaryRanges.length > 0 };
 			}
 			return { body: encode(request.format, request.body, decoded, projected, request.feedback, tools), ...tracking, ...(handoffTurn ? { handoffTurn } : {}) };
 		}
-		if (!dedicated && !tools.some(t => nameOf(t) === request.name)) throw new Error('Tool belongs to the calling client');
+		const auxiliary = request.auxiliarySummary === true;
+		if (auxiliary && !canAutoFold || !dedicated && !tools.some(t => nameOf(t) === request.name)) throw new Error('Tool belongs to the calling client');
 		if (request.name === 'acp_status') {
 			const report = core.status(record.state, tokens, config);
 			return { ok: true, feedback: JSON.stringify(report).slice(0, 6000) };
 		}
-		async function reject(reason) {
-			const feedback = reason.slice(0, 280);
-			record.events = [...record.events.slice(-63), { kind: 'rejected', message: feedback, at: now }];
-			await store.put(record); return { ok: false, feedback };
-		}
+		const reject = reason => rejectFold(record, reason);
 		let parsed = parseCompressArgs(request.args);
 		if (parsed.diagnostics.kind === 'content-not-array' && typeof request.args?.content === 'string' && request.args.content.trimStart().startsWith('{')) {
 			let entry;
@@ -232,12 +530,9 @@ export function createHost(directory) {
 		}
 		const { ranges, diagnostics } = parsed;
 		if (!diagnostics.ok || diagnostics.invalidItems || diagnostics.kind !== 'ok' || !ranges.length) return reject('Invalid range. Use content: [{startId:"m00001", endId:"m00006", summary:"..."}] with refs from this conversation.');
-		for (const range of ranges) {
-			if (range.summary.length > config.compress.maxSummaryLength) return reject(`Summary has ${range.summary.length} characters; limit ${config.compress.maxSummaryLength}. Shorten it or split the range.`);
-		}
 		let planned, protectedMessageIds;
-		if (dedicated || request.auxiliarySummary === true) {
-			const candidates = new Map(summarySegments(record, messages, config, true).map(s => [s.startId + ':' + s.endId, s.ids]));
+		if (dedicated || auxiliary) {
+			const candidates = new Map(summarySegments(record, messages, config).map(s => [s.startId + ':' + s.endId, s.ids]));
 			planned = new Map();
 			protectedMessageIds = protectedUserRefs();
 			for (const r of ranges) {
@@ -245,8 +540,12 @@ export function createHost(directory) {
 				const ids = candidates.get(key);
 				if (!ids || planned.has(key)) return reject('The proposed fold no longer matches the safe segments for this turn.');
 				planned.set(key, ids);
-				const refs = evidenceRefs(messages, ids);
-				if ([...refs].some(id => !new RegExp('\\b' + id + '\\b').test(r.summary))) return reject('The summary omitted a concrete identifier from a constraint or error. No fold was saved.');
+				const feedback = summaryPartError(r.summary, evidenceRefs(messages, ids), config.compress);
+				if (feedback) return reject(feedback);
+			}
+		} else {
+			for (const range of ranges) {
+				if (range.summary.length > config.compress.maxSummaryLength) return reject(`Summary has ${range.summary.length} characters; limit ${config.compress.maxSummaryLength}. Shorten it or split the range.`);
 			}
 		}
 		const folded = core.applyCompression({ messages, state: structuredClone(record.state), config, ranges, protectedMessageIds });
@@ -260,10 +559,12 @@ export function createHost(directory) {
 		}
 		const before = foldSavings(record.state.blocks), after = foldSavings(folded.state.blocks);
 		const delta = before.complete && after.complete ? after.coverage.knownTokens - before.coverage.knownTokens : null;
-		if (dedicated && (delta === null || delta <= 0)) return reject('The proposed summary did not reduce the measured context. No fold was saved.');
+		if (dedicated || auxiliary) {
+			if (delta === null || delta <= 0 || !reducesRenderedContext(additions, replayFeedbackTokens(request, dedicated))) return reject('The proposed summary did not reduce the measured context. No fold was saved.');
+		}
 		const proposedTitle = dedicated && wantsModelTitle(record) ? cleanTitle(request.sessionTitle) : '';
 		if (proposedTitle) { record.title = proposedTitle; record.titleSource = 'model'; }
-		startPayback(record, additions, request.auxiliarySummary === true);
+		startPayback(record, additions, auxiliary);
 		markFold(record);
 		record.lastFoldAt = now;
 		// Kernel 0.0.101 clones compression state without the preceding replay identity.

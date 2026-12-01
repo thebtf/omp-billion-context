@@ -239,16 +239,22 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		return nil, engineFailure(err)
 	}
 	if proof == nil {
-		return t.forwardReplay(ctx, emit)
+		return t.forwardReplay(ctx, emit, "")
 	}
 	output := continuationStream{format: t.req.Format, emit: emit}
 	feedback, marker, phase := "", "", "turn"
 	failures := map[string]bool{}
-	// A successful advisory fold covers one segment. If it still does not fit, an actual overflow may recover once from the remaining history.
-	foldTried, advisoryApplied := false, false
-	// summaryLost records that the selected summarizer produced no fold, so a
-	// later real overflow is answered without asking the conversation model.
-	summaryLost := false
+	// Each planning mode is attempted at most once. An advisory fold runs before
+	// the conversation model writes a draft; a required plan answers a real
+	// context rejection, so an advisory attempt that found no safe range must not
+	// spend it, and no advisory attempt starts after the required one.
+	advisoryTried, requiredTried := false, false
+	// advisoryEmpty records that the advisory plan found no safe range. A real
+	// overflow that follows still spends the required plan once.
+	advisoryEmpty := false
+	// A paid advisory refusal consumes that opportunity. Unlike an empty plan,
+	// it must not ask the summarizer again after a later context rejection.
+	advisoryRejected := false
 	turn := ""
 	var options struct {
 		Store *bool `json:"store"`
@@ -301,7 +307,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		}
 		if err := t.p.kernelCall(ctx, "prepare", fields, &prepared); err != nil {
 			if loop == 0 && errors.Is(err, errKernelRequestTooLarge) {
-				return t.forwardReplay(ctx, emit)
+				return t.forwardReplay(ctx, emit, "")
 			}
 			return nil, engineFailure(err)
 		}
@@ -310,7 +316,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			if loop != 0 {
 				return nil, kernelError("replay_changed", "The conversation changed during compression. No further model request was sent.", 409)
 			}
-			return t.forwardReplay(ctx, emit)
+			return t.forwardReplay(ctx, emit, prepared.HandoffTurn)
 		}
 		// The worker hands out a token only for a tail it saved for this very
 		// request; a round without one copies nothing and keeps no earlier text.
@@ -323,29 +329,25 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		dedicated := t.summaryModel != ""
 		// A dedicated summarizer folds before the conversation model is asked for
 		// a draft, so the expensive model never writes the summary itself.
-		if prepared.FoldRecommended && !foldTried && len(t.groups) == 0 && !t.client["compress"] && (singleResponse || dedicated) {
-			foldTried = true
-			applied, f := t.recoverOverflow(ctx, false)
-			switch {
-			case applied:
-				advisoryApplied = true
+		if prepared.FoldRecommended && !advisoryTried && !requiredTried && len(t.groups) == 0 && !t.client["compress"] && (singleResponse || dedicated) {
+			advisoryTried = true
+			attempt, failure := t.recoverOverflow(ctx, false, singleResponse)
+			if failure != nil {
+				return nil, failure
+			}
+			switch attempt {
+			case foldApplied:
 				phase = "after_fold"
 				if dedicated {
 					marker = t.marker
 				}
 				continue
-			case f == nil && dedicated:
-				// The selected summarizer folded nothing. The worker's own prepared
-				// body is already the safe request without private tools, so it stays
-				// as it is: restoring the original would bring back earlier folded
-				// blocks and change the conversation's cache identity. No fold is
-				// claimed and the summary is not retried.
-				summaryLost = true
-			case f != nil && f.Code != noSafeRange:
-				return nil, f
+			case foldRejected:
+				// No fold committed. Keep the prepared history and its cache identity.
+				advisoryRejected = true
+			case foldEmpty:
+				advisoryEmpty = true
 			}
-			// noSafeRange leaves the round ordinary: nothing safe existed to fold,
-			// which is not a summarizer failure and must not block a later attempt.
 		}
 		fallback := len(t.groups) > 0 && !t.groups.intact(prepared.Body)
 		if fallback {
@@ -412,23 +414,26 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			return nil, sidecarFailure(err)
 		}
 		if failure != nil {
-			if (!foldTried || advisoryApplied) && !summaryLost && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
-				foldTried, advisoryApplied = true, false
-				applied, f := t.recoverOverflow(ctx, true)
+			if !advisoryRejected && !requiredTried && !t.client["compress"] && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
+				requiredTried = true
+				attempt, f := t.recoverOverflow(ctx, true, singleResponse)
 				if f != nil {
 					return nil, f
 				}
-				if !applied {
+				if attempt == foldEmpty && !advisoryEmpty {
+					return nil, kernelError("no_compressible_range", "No safe older range is available for a bounded summary", 413)
+				}
+				if attempt != foldApplied {
 					return nil, failure
 				}
-				feedback = "Continue the user's task using the saved context."
+				feedback = recoveryFeedback
 				phase = "after_fold"
 				if dedicated {
 					marker = t.marker
 				}
 				continue
 			}
-			if summaryLost && isOverflow(failure) {
+			if advisoryRejected && dedicated && isOverflow(failure) {
 				return nil, kernelError("summary_unavailable", "The conversation did not fit and the selected summary model produced no fold; no fallback summarizer was used", 413)
 			}
 			return nil, failure

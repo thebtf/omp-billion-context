@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdir, mkdtemp, readdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { defaultCountTokens } from 'acp-kernel';
+import { defaultCountTokens, SUMMARY_HEADER } from 'acp-kernel';
 import { cacheView, observeCache, markFold } from '../kernel/cache.mjs';
 import { startPayback, paybackProjection, observePayback, paybackView, reserveFirstReplay, settleFirstReplay } from '../kernel/payback.mjs';
 import { createCaller as createHost } from './replay-fixture.mjs';
@@ -584,9 +584,12 @@ test('turning the switch off stops new recording without erasing what was saved'
 	const kept = await handoffOf(api, chat);
 	assert(kept.markdown.includes('Question saved while recording was on'));
 	assert(kept.markdown.includes('Answer saved while recording was on'), 'Disabling the switch does not promise to erase stored excerpts');
-	const later = await api({ ...request, body: smallTalk('Question asked after recording was turned off') });
+	const body = smallTalk('Question saved while recording was on');
+	body.messages.push({ role: 'assistant', content: null, refusal: 'Previous refusal' }, { role: 'user', content: 'Question asked after recording was turned off' });
+	const later = await api({ ...request, body });
+	assert.equal(later.untrackedReplay, true, 'An irreversible Chat replay is forwarded raw');
 	assert.equal(later.handoffTurn, undefined, 'A turn that is not recorded issues no confirmation token');
-	const afterLater = await handoffOf(api, chat);
+	const afterLater = await handoffOf(createHost(dir), chat);
 	assert(!afterLater.markdown.includes('Question asked after recording was turned off'), 'A disabled switch adds no new excerpt');
 	assert(!settled(afterLater), 'A stored excerpt from an older turn is not the settled end of the current one');
 });
@@ -819,23 +822,69 @@ for (const format of ['openai', 'claude', 'openai-response']) test(`${format}: a
 	if (format !== 'claude') assert.equal(next.prompt_cache_key, 'explicit');
 });
 
-test('a dedicated fold that does not shrink the context is refused and records no block', async t => {
+test('an automatic fold must save context after rendering the summary header', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-rendered-gain-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '26'.repeat(32);
+	const original = 'x'.repeat(5000), sameSize = 'x'.repeat(4996);
+	const messages = [{ role: 'user', content: 'Keep my work.' }, { role: 'assistant', content: original }, ...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `keep ${i}` })), { role: 'user', content: auxAsk }];
+	const req = { session, format: 'openai', body: { model: 'main', messages } };
+	assert.equal(defaultCountTokens(original) - defaultCountTokens(sameSize), 1);
+	await api({ ...req, op: 'prepare' });
+	const { segments: [{ startId, endId }] } = await api({ ...req, op: 'overflow' });
+	const apply = summary => api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: [{ startId, endId, summary }] } });
+	const rejected = await apply(sameSize);
+	assert.equal(rejected.ok, false);
+	assert.match(rejected.feedback, /did not reduce the measured context/);
+	const detail = await api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
+	assert.equal(detail.blocks.length, 0);
+	const accepted = await apply(auxSummary);
+	assert.equal(accepted.ok, true, accepted.feedback);
+});
+
+test('a caller-owned compress leaves no automatic plan even with a separate model', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-owned-compress-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir);
+	const tool = name => ({ type: 'function', function: { name, parameters: { type: 'object' } } });
+	const body = auxBody('openai');
+	for (const [i, summaryModel, names] of [[1, '', ['compress']], [2, 'small', ['compress']], [3, 'small', ['compress', 'acp_status']]]) {
+		const req = { session: ('2' + i).repeat(32), format: 'openai', summaryModel, body: { ...body, tools: names.map(tool) } };
+		assert.notEqual((await api({ ...req, op: 'prepare' })).foldRecommended, true);
+		for (const proactive of [false, true]) assert.deepEqual((await api({ ...req, op: 'overflow', proactive })).segments, []);
+		await assert.rejects(api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: [{ startId: 'm00002', endId: 'm00008', summary: auxSummary }] } }), /Tool belongs to the calling client/);
+	}
+	const control = { session: '24'.repeat(32), format: 'openai', body: { ...body, tools: [tool('acp_status')] } };
+	await api({ ...control, op: 'prepare' });
+	assert((await api({ ...control, op: 'overflow' })).segments.length > 0);
+});
+
+for (const dedicated of [true, false]) test(`${dedicated ? 'dedicated' : 'automatic'} auxiliary folds must reduce context`, async t => {
 	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-gain-')); t.after(() => rm(dir, { recursive: true, force: true }));
 	const api = createHost(dir); const body = auxBody('openai'); const req = { session: 'd2'.repeat(32), format: 'openai', body };
-	await api({ op: 'configure', summaryModel: 'vendor/aux' });
+	const summaryModel = dedicated ? 'vendor/aux' : '';
+	await api({ op: 'configure', summaryModel });
 	await api({ op: 'prepare', ...req });
 	const plan = await api({ ...req, op: 'overflow' }); const { startId, endId } = plan.segments[0];
 	// A summary that costs more tokens than the range it replaces must not become a fold.
-	const heavy = await api({ ...req, op: 'tool', name: 'compress', dedicated: true, summaryModel: 'vendor/aux', args: { content: [{ startId, endId, summary: '決'.repeat(19900) }] } });
+	const args = { content: [{ startId, endId, summary: '決'.repeat(19900) }] };
+	const heavy = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, summaryModel, args });
 	assert.equal(heavy.ok, false); assert.equal(heavy.marker, undefined);
 	assert.match(heavy.feedback, /did not reduce the measured context/);
 	assert.equal((await api({ op: 'dashboard', target: `/__bili/sessions/${req.session}/detail` })).blocks.length, 0, 'A refused fold leaves nothing behind');
-	const kept = await api({ ...req, op: 'tool', name: 'compress', dedicated: true, summaryModel: 'vendor/aux', args: { content: [{ startId, endId, summary: auxSummary }] } });
+	if (!dedicated) {
+		const messages = [{ role: 'user', content: 'Save the decisions' }, { role: 'assistant', content: 'Earlier decision '.repeat(400) }, ...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `keep ${i}` })), { role: 'user', content: auxAsk }];
+		const manual = { ...req, session: '25'.repeat(32), body: { ...req.body, messages } };
+		await api({ ...manual, op: 'prepare' });
+		const { segments: [range] } = await api({ ...manual, op: 'overflow' });
+		const result = await api({ ...manual, op: 'tool', name: 'compress', args: { content: [{ startId: range.startId, endId: range.endId, summary: args.content[0].summary }] } });
+		assert.equal(result.ok, true, result.feedback);
+		assert.match(result.feedback, /tokens added/);
+	}
+	const kept = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, summaryModel, args: { content: [{ startId, endId, summary: auxSummary }] } });
 	assert.equal(kept.ok, true, kept.feedback);
 	const detail = await api({ op: 'dashboard', target: `/__bili/sessions/${req.session}/detail` });
 	assert.equal(detail.blocks.length, 1); assert(detail.session.tokensSaved > 0);
 	// A range the worker did not plan is refused even when it would be positive.
-	const offPlan = await api({ ...req, op: 'tool', name: 'compress', dedicated: true, summaryModel: 'vendor/aux', args: { content: [{ startId: 'm00013', endId: 'm00014', summary: auxSummary }] } });
+	const offPlan = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, summaryModel, args: { content: [{ startId: 'm00013', endId: 'm00014', summary: auxSummary }] } });
 	assert.equal(offPlan.ok, false);
 });
 
@@ -855,7 +904,7 @@ for (const hasAlternative of [false, true]) test(`delegated folds skip unsafe to
 	const tail = Array.from({ length: 30 }, (_, i) => hasAlternative
 		? { role: i % 2 ? 'assistant' : 'user', content: `Safe note ${i}: ` + 'old decision '.repeat(1200) }
 		: { role: 'user', content: `Question ${i}` });
-	if (!hasAlternative) tail.push({ role: 'user', content: auxAsk });
+	tail.push({ role: 'user', content: auxAsk });
 	const messages = [{ role: 'user', content: 'start' }, ...oldExchange, ...tail];
 	const req = { session, format: 'claude', body: { model: 'main', messages } };
 	const detail = () => api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
@@ -870,7 +919,7 @@ for (const hasAlternative of [false, true]) test(`delegated folds skip unsafe to
 		for (const proactive of [false, true]) {
 			const { segments } = await api({ ...req, op: 'overflow', proactive });
 			assert.doesNotMatch(JSON.stringify(segments), /VISIBLE_DECISION|PRIVATE_THINKING|TOOL_PAYLOAD|toolu_fixture/);
-			if (hasAlternative) assert.match(segments[0]?.content, /Safe note 1:/);
+			if (hasAlternative) assert.match(segments[0]?.content, /Safe note \d+:/);
 			else assert.deepEqual(segments, []);
 			if (proactive) [segment] = segments;
 		}
@@ -889,8 +938,383 @@ for (const hasAlternative of [false, true]) test(`delegated folds skip unsafe to
 		const toolResult = body.messages.flatMap(m => m.content).find(block => block?.type === 'tool_result');
 		assert.deepEqual(toolResult, oldExchange[1].content[0]);
 		assert.match(JSON.stringify(body), /The earlier notes settled/);
-		assert.doesNotMatch(JSON.stringify(body), /Safe note 1:/);
+		assert(!JSON.stringify(body).includes(segment.content.match(/Safe note \d+:/)[0]));
 	}
+});
+
+test('an accepted range is not hidden behind eight rejected candidates', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-later-range-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '8a'.repeat(32);
+	const messages = [{ role: 'user', content: 'Keep the earlier tool reports.' }];
+	for (let i = 1; i <= 8; i++) {
+		const id = `toolu_fixture_${i <= 2 ? 1 : i}`;
+		const payload = 'large output '.repeat(10000);
+		const reports = [
+			{ cache_control: { type: 'ephemeral' }, is_error: false, content: [{ type: 'text', text: 'first\nsecond', cache_control: { type: 'ephemeral' } }, { type: 'text', text: payload }] },
+			{ content: [{ type: 'text', text: 'first' }, { type: 'text', text: 'second\n' + payload }] },
+		];
+		messages.push(
+			{
+				role: 'assistant', content: [
+					{ type: 'thinking', thinking: `Private chain ${i}`, signature: 'fixture-signature' },
+					{ type: 'text', text: `Not foldable ${i}: ` + 'old detail '.repeat(700) },
+					{ type: 'tool_use', id, name: 'lookup', input: { key: i } },
+				]
+			},
+			{ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, ...(reports[i - 1] ?? { content: `Report ${i} ` + payload }) }] },
+		);
+	}
+	messages.push(
+		{ role: 'assistant', content: 'Ninth safe note: ' + 'standalone decision '.repeat(2500) },
+		{ role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_folded', name: 'lookup', input: { key: 'finished' } }] },
+		{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_folded', content: [{ type: 'text', text: 'Completed evidence '.repeat(600) }] }] },
+	);
+	messages.push(...Array.from({ length: 10 }, (_, i) => ({ role: 'user', content: `Preserve turn ${i}` })));
+	messages.push({ role: 'user', content: auxAsk });
+	const req = { session, format: 'claude', body: { model: 'main', messages } };
+	await api({ op: 'configure', summaryModel: 'small' });
+	await api({ ...req, op: 'prepare' });
+	const { segments } = await api({ ...req, op: 'overflow', proactive: true });
+	assert.equal(segments.length, 1);
+	assert.match(segments[0].content, /Ninth safe note:/);
+	assert.match(segments[0].content, /Completed evidence /, 'A foldable text-only result remains eligible');
+	assert.doesNotMatch(segments[0].content, /Not foldable|Private chain|large output/);
+	const [{ startId, endId }] = segments;
+	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: [{ startId, endId, summary: auxSummary }] } });
+	assert.equal(fold.ok, true, fold.feedback);
+	const prepared = (await api({ ...req, op: 'prepare' })).body.messages;
+	const results = prepared.flatMap(message => message.content).filter(block => block?.type === 'tool_result');
+	assert.deepEqual(results, messages.slice(1, 17).flatMap(message => message.content).filter(block => block?.type === 'tool_result'));
+	assert.match(JSON.stringify(prepared), /The earlier notes settled/);
+	assert.doesNotMatch(JSON.stringify(prepared), /toolu_folded|Completed evidence /);
+});
+
+for (const shortFallback of [false, true]) test(shortFallback ? 'an expensive rejected standalone leaves room for a cheap valid batch' : 'a short high-span candidate cannot exhaust the only useful preview budget', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-priority-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '9a'.repeat(32);
+	const req = {
+		session, format: 'claude', body: {
+			model: 'main', messages: [
+				{ role: 'user', content: 'Keep separate reports.' },
+				...(shortFallback ? [
+					{ role: 'assistant', content: 'A'.repeat(4990) },
+					{ role: 'assistant', content: 'x'.repeat(129000) },
+					{ role: 'assistant', content: 'B'.repeat(4990) },
+					{ role: 'assistant', content: 'y'.repeat(129000) },
+					{ role: 'assistant', content: [{ type: 'thinking', thinking: 'Private boundary' }, { type: 'text', text: 'ab' }] },
+					...Array.from({ length: 2664 }, () => ({ role: 'assistant', content: 'ab' })),
+				] : [
+					...Array.from({ length: 2665 }, () => ({ role: 'assistant', content: 'a' })),
+					{ role: 'assistant', content: 'x'.repeat(129000) },
+					{ role: 'assistant', content: 'Safe independent note '.repeat(1000) },
+				]),
+				...Array.from({ length: shortFallback ? 328 : 331 }, (_, i) => ({ role: 'user', content: `Keep prompt ${i}` })),
+				{ role: 'user', content: 'Keep the active turn '.repeat(4000) },
+			]
+		}
+	};
+	await api({ op: 'configure', summaryModel: 'small' });
+	await api({ ...req, op: 'prepare' });
+	const detail = () => api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
+	const before = await detail();
+	const plan = () => api({ ...req, op: 'overflow', proactive: false });
+	const { segments } = await plan();
+	assert.equal(segments.length, shortFallback ? 2 : 1);
+	if (shortFallback) {
+		assert.match(segments[0].content, /A{4990}/);
+		assert.match(segments[1].content, /B{4990}/);
+	} else assert.match(segments[0].content, /Safe independent note/);
+	assert.deepEqual((await plan()).segments, segments);
+	assert.deepEqual(await detail(), before);
+	const ranges = segments.map(({ startId, endId }) => ({ startId, endId, summary: auxSummary }));
+	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: ranges } });
+	assert.equal(fold.ok, true, fold.feedback);
+	assert.equal((await detail()).blocks.length, segments.length);
+});
+
+test('a rejected standalone probe cannot spend the reserved short-batch budget', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-reserved-batch-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '9f'.repeat(32);
+	const messages = [{ role: 'user', content: 'Keep both reports and all user turns.' }];
+	for (const [i, char] of ['A', 'B'].entries()) {
+		messages.push({ role: 'assistant', content: char.repeat(2495) });
+		messages.push(...Array.from({ length: 397 }, (_, j) => ({ role: 'user', content: `Preserve ${i} prompt ${j}` })));
+		messages.push({ role: 'assistant', content: char.repeat(2495) });
+		messages.push({ role: 'assistant', content: String(i).repeat(129000) });
+	}
+	messages.push({ role: 'assistant', content: [{ type: 'thinking', thinking: 'Private boundary' }, { type: 'text', text: 'abcd' }] });
+	messages.push(...Array.from({ length: 1398 }, () => ({ role: 'assistant', content: 'abcd' })));
+	messages.push(...Array.from({ length: 2998 - messages.length }, (_, i) => ({ role: 'user', content: `Recent ${i}` })), { role: 'user', content: 'Keep the active turn '.repeat(4000) });
+	const req = { session, format: 'claude', body: { model: 'main', messages } };
+	await api({ op: 'configure', summaryModel: 'small' });
+	await api({ ...req, op: 'prepare' });
+	const detail = () => api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
+	const before = await detail();
+	const { segments, maxSummaryLength } = await api({ ...req, op: 'overflow', proactive: false });
+	assert.equal(segments.length, 2);
+	assert.match(segments[0].content, /A{2495}/);
+	assert.match(segments[1].content, /B{2495}/);
+	assert.deepEqual(await detail(), before);
+	const ranges = segments.map(({ startId, endId }) => ({ startId, endId, summary: auxSummary }));
+	const apply = ranges => api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: ranges } });
+	assert.equal(await apply([{ ...ranges[0], summary: '😀'.repeat(maxSummaryLength / 2) + 'a' }, ranges[1]]).then(r => r.ok), false);
+	assert.equal((await detail()).blocks.length, 0, 'Worker must reject the entire batch from any caller');
+	const fold = await apply(ranges);
+	assert.equal(fold.ok, true, fold.feedback);
+	assert.equal((await detail()).blocks.length, 2);
+	const projected = (await api({ ...req, op: 'prepare' })).body.messages;
+	const userTurns = history => history.filter(m => m.role === 'user').flatMap(m => typeof m.content === 'string' ? [m.content] : m.content.filter(p => p.type === 'text').map(p => p.text)).filter(text => text.startsWith('Preserve '));
+	assert.deepEqual(userTurns(projected), userTurns(messages));
+	assert.doesNotMatch(JSON.stringify(projected), /A{2495}|B{2495}/);
+});
+
+test('eight cheap short ranges cannot displace a qualifying recovery batch', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-batch-slots-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '9e'.repeat(32);
+	const messages = [{ role: 'user', content: 'Keep both reports and all user turns.' }];
+	const separate = i => messages.push({ role: 'user', content: `Boundary ${i}` }, { role: 'assistant', content: String(i).repeat(129000) }, { role: 'user', content: `Next ${i}` });
+	for (const [i, char] of ['A', 'B'].entries()) {
+		messages.push({ role: 'assistant', content: char.repeat(2495) });
+		messages.push(...Array.from({ length: 63 }, (_, j) => ({ role: 'user', content: `Preserve ${i} prompt ${j}` })));
+		messages.push({ role: 'assistant', content: char.repeat(2495) });
+		separate(i);
+	}
+	const name = 'lookup'.padEnd(64, '_');
+	for (let batch = 0; batch < 8; batch++) {
+		const calls = Array.from({ length: 30 }, (_, i) => ({ id: `c${batch}_${i}`, type: 'function', function: { name, arguments: '{}' } }));
+		messages.push({ role: 'assistant', content: null, tool_calls: calls });
+		messages.push(...calls.map(call => ({ role: 'tool', tool_call_id: call.id, content: 'ok' })));
+		separate(batch + 2);
+	}
+	messages[1].content = 'Build failed with E_BUILD_FAILED. '.padEnd(2495, 'A');
+	messages.push(...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `Recent ${i}` })));
+	const req = { session, format: 'openai', body: { model: 'main', messages } };
+	await api({ op: 'configure', summaryModel: 'small' });
+	await api({ ...req, op: 'prepare' });
+	const detail = () => api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
+	const before = await detail();
+	const plan = () => api({ ...req, op: 'overflow', proactive: false });
+	const { segments, requiredRefs, sourceTokens } = await plan();
+	assert.equal(segments.length, 2);
+	assert.match(segments[0].content, /A{2450}/);
+	assert.match(segments[1].content, /B{2495}/);
+	assert.deepEqual((await plan()).segments, segments);
+	assert.deepEqual(requiredRefs[segments[0].startId], ['E_BUILD_FAILED']);
+	const revision = api.revision(session);
+	const check = summary => api({ op: 'validateSummaryPart', session, revision, summary, remainingTokens: sourceTokens, pendingParts: 1, requiredRefs: requiredRefs[segments[0].startId] });
+	const evidence = 'Build failed with E_BUILD_FAILED. ';
+	assert.match((await check(evidence.padEnd(49, 'x'))).feedback, /too short/);
+	assert.match((await check(auxSummary + ' E_BUILD_FAILED2')).feedback, /omitted a concrete identifier/);
+	const render = text => defaultCountTokens(SUMMARY_HEADER + '\n' + text);
+	const minimumLater = render('x'.repeat(50));
+	const equalUse = evidence + '決'.repeat(sourceTokens - render(evidence) - minimumLater);
+	assert(defaultCountTokens(equalUse) < sourceTokens, 'The old text-only check would ask for the next part');
+	assert.equal(render(equalUse) + minimumLater, sourceTokens);
+	for (const part of [equalUse, equalUse + '決']) assert.match((await check(part)).feedback, /rendered summaries cannot reduce context/);
+	const after = await detail();
+	assert.equal(after.events.length, before.events.length + 4);
+	assert.equal(after.events.at(-1).kind, 'rejected');
+	assert.deepEqual(after.blocks, before.blocks);
+	assert.deepEqual(after.payback, before.payback);
+	assert.deepEqual((await createHost(dir)({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` })).events, after.events);
+	assert.equal((await check(evidence.padEnd(48, 'x') + '😀')).ok, true);
+	assert.equal((await check(equalUse.slice(0, -1))).ok, true, 'One more unit of headroom allows the next part');
+	assert.deepEqual(await detail(), after);
+	const ranges = segments.map(({ startId, endId }, i) => ({ startId, endId, summary: i === 0 ? auxSummary + ' ' + evidence : auxSummary }));
+	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: ranges } });
+	assert.equal(fold.ok, true, fold.feedback);
+	assert.equal((await detail()).blocks.length, 2);
+	const projected = (await api({ ...req, op: 'prepare' })).body.messages;
+	assert.deepEqual(projected.filter(m => typeof m.content === 'string' && m.content.startsWith('Preserve ')), messages.filter(m => typeof m.content === 'string' && m.content.startsWith('Preserve ')));
+	assert.doesNotMatch(JSON.stringify(projected), /A{2495}|B{2495}/);
+	const beforeLate = await detail();
+	await assert.rejects(check('stale part'), /no longer owns this replay revision/);
+	await api({ op: 'summaryAttempt', session, revision, model: 'stale-alias', outcome: 'failed' });
+	assert.deepEqual(await detail(), beforeLate);
+});
+
+for (const standalone of [true, false]) test(standalone ? 'required recovery does not delegate a short range when a strong standalone range exists' : 'structural filtering leaves a qualifying batch even when its parts cannot fold alone', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-aggregate-range-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '8b'.repeat(32);
+	const req = {
+		session, format: 'openai', body: {
+			model: 'main', messages: [
+				{ role: 'user', content: 'Earlier task' },
+				{ role: 'assistant', reasoning_content: 'Private thought', content: 'Unfoldable note '.repeat(400) },
+				{ role: 'user', content: 'First report' },
+				{ role: 'assistant', content: 'b'.repeat(129000) },
+				{ role: 'user', content: 'Second report' },
+				{ role: 'assistant', content: 'A'.repeat(4990) },
+				{ role: 'user', content: 'Third report' },
+				{ role: 'assistant', content: 'c'.repeat(129000) },
+				{ role: 'user', content: 'Fourth report' },
+				{ role: 'assistant', content: 'B'.repeat(standalone ? 20000 : 4990) },
+				...Array.from({ length: 9 }, (_, i) => ({ role: 'user', content: `Preserve ${i}` })),
+				{ role: 'user', content: auxAsk },
+			]
+		}
+	};
+	await api({ op: 'configure', summaryModel: 'small' });
+	await api({ ...req, op: 'prepare' });
+	const { segments } = await api({ ...req, op: 'overflow', proactive: false });
+	if (standalone) {
+		assert.equal(segments.length, 1);
+		assert.match(segments[0].content, /B{20000}/);
+	} else {
+		assert.deepEqual((await api({ ...req, op: 'overflow', proactive: true })).segments, []);
+		assert.equal(segments.length, 2);
+		assert.match(segments[0].content, /A{4990}/);
+		assert.match(segments[1].content, /B{4990}/);
+	}
+	const ranges = segments.map(({ startId, endId }) => ({ startId, endId, summary: auxSummary }));
+	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: ranges } });
+	assert.equal(fold.ok, true, fold.feedback);
+	const detail = await api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
+	assert.equal(detail.blocks.length, standalone ? 1 : 2);
+});
+
+test('required recovery spends the remaining budget on the largest affordable subset', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-affordable-subset-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '8c'.repeat(32);
+	const messages = [{ role: 'user', content: 'Keep every report and all user turns.' }];
+	for (const [i, char] of ['A', 'B', 'C'].entries()) {
+		messages.push(...Array.from({ length: 500 }, () => ({ role: 'assistant', content: char.repeat(24) })));
+		messages.push({ role: 'assistant', content: String(i).repeat(129000) });
+	}
+	messages.push(...Array.from({ length: 1200 }, (_, i) => ({ role: 'user', content: `Keep recent ${i}` })));
+	messages.push({ role: 'user', content: 'Keep the active turn '.repeat(4000) });
+	const req = { session, format: 'claude', body: { model: 'main', messages } };
+	await api({ op: 'configure', summaryModel: 'small' });
+	await api({ ...req, op: 'prepare' });
+	const detail = () => api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
+	const before = await detail();
+	const plan = () => api({ ...req, op: 'overflow', proactive: false });
+	const { segments } = await plan();
+	// Three standalone ranges pass alone; only two fit the remaining budget.
+	assert.equal(segments.length, 2);
+	assert.match(segments[0].content, /A{24}/);
+	assert.match(segments[1].content, /B{24}/);
+	assert.doesNotMatch(segments[0].content, /C{24}|0{100}/);
+	assert.deepEqual((await plan()).segments, segments, 'The plan is stable across repeated calls');
+	assert.deepEqual(await detail(), before, 'Planning never writes a fold');
+	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: segments.map(({ startId, endId }) => ({ startId, endId, summary: auxSummary })) } });
+	assert.equal(fold.ok, true, fold.feedback);
+	assert.equal((await detail()).blocks.length, 2);
+});
+
+test('a short fallback range split by a large message still joins the batch', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-short-pair-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '8d'.repeat(32);
+	const messages = [
+		{ role: 'user', content: 'Keep both reports.' },
+		{ role: 'assistant', content: 'A'.repeat(3000) },
+		{ role: 'assistant', content: 'x'.repeat(129000) },
+		{ role: 'assistant', content: 'B'.repeat(3000) },
+		...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `Keep prompt ${i}` })),
+		{ role: 'user', content: 'Keep the active turn '.repeat(4000) },
+	];
+	const req = { session, format: 'claude', body: { model: 'main', messages } };
+	await api({ op: 'configure', summaryModel: 'small' });
+	await api({ ...req, op: 'prepare' });
+	const { segments } = await api({ ...req, op: 'overflow', proactive: false });
+	assert.equal(segments.length, 2, 'Two ranges of 3000 chars reach the threshold together');
+	assert.match(segments[0].content, /A{3000}/);
+	assert.match(segments[1].content, /B{3000}/);
+	assert.equal((await api({ ...req, op: 'overflow', proactive: true })).segments.length, 0, 'Neither range folds alone');
+	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: segments.map(({ startId, endId }) => ({ startId, endId, summary: auxSummary })) } });
+	assert.equal(fold.ok, true, fold.feedback);
+	const projected = (await api({ ...req, op: 'prepare' })).body.messages;
+	assert.doesNotMatch(JSON.stringify(projected), /A{3000}|B{3000}/);
+	assert.match(JSON.stringify(projected), /Keep prompt 0/);
+});
+
+test('raw Chat handoff keeps historical refusals in source order without private data', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-refusal-history-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '9b'.repeat(32);
+	const messages = [
+		{ role: 'user', content: 'First request.' },
+		{ role: 'assistant', content: null, refusal: 'First refusal.' },
+		{ role: 'assistant', content: 'Second reply.', refusal: 'Second refusal.', reasoning_content: 'Hidden deliberation.' },
+		{ role: 'assistant', content: '<think>\nHidden draft.\n</think>\n\nThird reply.' },
+		{ role: 'assistant', content: null, tool_calls: [{ type: 'function', id: 'tool_private', function: { name: 'lookup', arguments: '{"argument":"private"}' } }] },
+		{ role: 'tool', tool_call_id: 'tool_private', content: 'Private tool payload.' },
+		{ role: 'user', content: 'Continue the work.' },
+	];
+	const req = { session, format: 'openai', body: { model: 'main', messages } };
+	const target = `/__bili/sessions/${session}/handoff`;
+	await api({ op: 'configure', handoffHistory: true });
+	const prepared = await api({ ...req, op: 'prepare' });
+	assert.equal(prepared.untrackedReplay, true);
+	assert.deepEqual(prepared.body, req.body);
+	const note = await createHost(dir)({ op: 'dashboard', target });
+	let previous = -1;
+	for (const text of ['First request.', 'First refusal.', 'Second reply.', 'Second refusal.', 'Third reply.', 'Continue the work.']) {
+		const at = note.markdown.indexOf(text);
+		assert(at > previous, `Missing or misplaced visible text: ${text}`);
+		previous = at;
+	}
+	assert.doesNotMatch(note.markdown, /Hidden deliberation|Hidden draft|Private tool payload|tool_private/);
+	await api({ op: 'configure', handoffHistory: false });
+	const later = { ...req, body: { ...req.body, messages: [...messages, { role: 'assistant', refusal: 'Not recorded.' }] } };
+	assert.equal((await api({ ...later, op: 'prepare' })).handoffTurn, undefined);
+	assert.doesNotMatch((await createHost(dir)({ op: 'dashboard', target })).markdown, /Not recorded/);
+});
+
+test('Chat replays caller names and refusals without spending a compression request', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-chat-wire-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '9c'.repeat(32);
+	const req = { session, format: 'openai', body: auxBody('openai') };
+	await api({ op: 'configure', summaryModel: 'small' });
+	assert.equal((await api({ ...req, op: 'prepare' })).foldRecommended, true);
+	const { segments: [{ startId, endId }] } = await api({ ...req, op: 'overflow', proactive: true });
+	const saved = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: [{ startId, endId, summary: auxSummary }] } });
+	assert.equal(saved.ok, true, saved.feedback);
+	const boundary = await api.boundary(session);
+	for (const appended of [
+		[{ role: 'user', name: 'first_speaker', content: 'Keep my name.' }, { role: 'user', name: 'second_speaker', content: 'Keep my name.' }],
+		[{ role: 'assistant', content: null, refusal: 'A prior refusal' }, { role: 'user', content: 'Keep the earlier reply.' }],
+		[{ role: 'assistant', content: 'Explanation', refusal: 'A partial refusal' }, { role: 'user', content: 'Keep both fields.' }],
+		[{ role: 'assistant', content: 'First speaker' }, { role: 'assistant', content: 'Second speaker' }, { role: 'user', content: 'Keep the earlier replies distinct.' }],
+	]) {
+		const body = { ...req.body, messages: [...req.body.messages, ...appended] };
+		const replay = await api({ ...req, body, op: 'prepare' });
+		assert.equal(replay.untrackedReplay, true);
+		assert.deepEqual(replay.body, body);
+		assert.deepEqual(await api.boundary(session), boundary, 'Bypass does not advance the stored fold');
+	}
+	const { body } = await api({ ...req, op: 'prepare' });
+	assert.match(JSON.stringify(body), /The earlier notes settled/);
+});
+
+test('an append after dropping below pressure does not recommend another fold', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-projected-pressure-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '9d'.repeat(32);
+	const messages = Array.from({ length: 28 }, (_, i) => ({
+		role: i % 2 ? 'assistant' : 'user',
+		content: `Entry ${i}: ` + (i % 2 ? 'old decision capsule '.repeat(1600) : 'working user material '.repeat(450)),
+	}));
+	messages[1].content = 'First standalone decision '.repeat(4400);
+	messages.push({ role: 'user', content: 'Current decision ' + 'stable text '.repeat(400) });
+	const req = { session, format: 'openai', body: { model: 'main', messages } };
+	await api({ op: 'configure', summaryModel: 'small' });
+	const prepare = () => api({ ...req, op: 'prepare' });
+	assert.equal((await prepare()).foldRecommended, true);
+	const { segments: [{ startId, endId, content }] } = await api({ ...req, op: 'overflow', proactive: true });
+	assert.match(content, /First standalone decision/);
+	const saved = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: [{ startId, endId, summary: auxSummary }] } });
+	assert.equal(saved.ok, true, saved.feedback);
+	await prepare();
+	const latest = { role: 'user', content: [{ type: 'text', text: 'Check the same inputs.' }] };
+	messages.push({ role: 'assistant', content: 'Done' }, latest);
+	const resumed = createHost(dir);
+	const next = await resumed({ ...req, op: 'prepare' });
+	assert.deepEqual(next.body.messages.at(-1), latest);
+	const size = items => items.reduce((total, item) => total + defaultCountTokens(typeof item.content === 'string' ? item.content : item.content.map(part => part.text).join('')), 0);
+	assert(size(messages) > 150000 && size(next.body.messages) < 150000);
+	assert.equal(next.foldRecommended, false);
+	assert.match(JSON.stringify(next.body), /The earlier notes settled/);
+	assert.doesNotMatch(JSON.stringify(next.body), /First standalone decision/);
+	assert((await resumed({ ...req, op: 'overflow', proactive: true })).segments.length > 0, 'Another fold is possible but not needed on this turn');
 });
 
 test('a fluent summary that loses a concrete error reference leaves the original messages available', async t => {
@@ -974,13 +1398,13 @@ test('delegated segments keep the recent turn, the system text, reasoning and op
 		{ role: 'assistant', content: null, tool_calls: [{ id: 'call_pair', type: 'function', function: { name: 'lookup', arguments: '{"paired":true}' } }] },
 		{ role: 'tool', tool_call_id: 'call_pair', content: pad('TOOL_RESULT_PAIRED') },
 		{ role: 'user', content: pad('OLD_USER_THREE') },
-		{ role: 'assistant', content: null, reasoning_content: pad('REASONING_SENTINEL private chain') },
-		{ role: 'assistant', content: pad('OLD_ASSISTANT_TWO') },
+		{ role: 'assistant', reasoning_content: pad('REASONING_SENTINEL private chain'), content: pad('OLD_ASSISTANT_TWO') },
+		{ role: 'user', content: 'Keep both reports distinct.' },
 		{ role: 'assistant', content: pad('OLD_ASSISTANT_FOUR') },
 		{ role: 'user', content: pad('RECENT_USER_FIVE') },
 		{ role: 'assistant', content: null, tool_calls: [{ id: 'call_open', type: 'function', function: { name: 'lookup', arguments: '{"open":true}' } }] },
 		{ role: 'user', content: pad('LATEST_QUESTION') },
-		...Array.from({ length: 6 }, (_, i) => ({ role: 'assistant', content: pad(`TRAILING_DRAFT_${i}`) })),
+		{ role: 'assistant', content: pad('TRAILING_DRAFT_0') },
 	];
 	const api = createHost(dir); await api({ op: 'configure', summaryModel: 'vendor/aux' });
 	const req = { session: 'b4'.repeat(32), format: 'openai', body: { model: 'test', messages } };
@@ -1002,16 +1426,33 @@ test('summary attempts are bounded per-session metrics, separate from the cache 
 	const first = 'd3'.repeat(32), second = 'e3'.repeat(32);
 	const api = createHost(dir);
 	for (const id of [first, second]) await api({ op: 'prepare', session: id, format: 'openai', body: { model: 'test', messages: [{ role: 'user', content: 'A short opening turn' }] } });
-	await api({ op: 'summaryAttempt', session: first, model: 'vendor/aux', outcome: 'failed' });
+	await api({ op: 'summaryAttempt', session: first, revision: api.revision(first), model: 'vendor/aux', outcome: 'failed' });
 	await new Promise(resolve => setTimeout(resolve, 5));
-	await api({ op: 'summaryAttempt', session: second, model: 'vendor/other', outcome: 'saved' });
+	await api({ op: 'summaryAttempt', session: second, revision: api.revision(second), model: 'vendor/other', outcome: 'saved' });
 	const overview = await createHost(dir)({ op: 'dashboard', target: '/__bili/overview' });
 	assert.deepEqual(Object.keys(overview.lastSummary).sort(), ['at', 'model', 'outcome'], 'The newest attempt is reported with exactly its three fields');
 	assert.equal(overview.lastSummary.model, 'vendor/other'); assert.equal(overview.lastSummary.outcome, 'saved');
 	assert.equal(overview.cache.requests, 0, 'An auxiliary attempt is not a cache observation');
 	assert.equal((await api({ op: 'dashboard', target: `/__bili/sessions/${first}/detail` })).session.lastSummary.outcome, 'failed', 'Each session keeps its own last attempt');
-	assert.equal(await api({ op: 'summaryAttempt', session: first, model: 'vendor/aux', outcome: 'maybe' }).then(() => null, error => error.message), 'Invalid summary attempt');
+	assert.equal(await api({ op: 'summaryAttempt', session: first, revision: api.revision(first), model: 'vendor/aux', outcome: 'maybe' }).then(() => null, error => error.message), 'Invalid summary attempt');
 	assert.equal((await api({ op: 'dashboard', target: '/__bili/overview' })).lastSummary.outcome, 'saved', 'A rejected attempt leaves the record alone');
+	const detail = worker => worker({ op: 'dashboard', target: `/__bili/sessions/${first}/detail` });
+	const earlier = await detail(api), revision = api.revision(first);
+	await api({ op: 'summaryAttempt', session: first, revision, rejection: 'no_visible_text' });
+	const recorded = await detail(createHost(dir));
+	assert.deepEqual(recorded.session.lastSummary, earlier.session.lastSummary, 'A diagnostic without an alias cannot overwrite the previous alias outcome');
+	assert.equal(recorded.events.length, earlier.events.length + 1);
+	assert.match(recorded.events.at(-1).message, /No visible summary/);
+	await api({ op: 'prepare', session: first, format: 'openai', body: { model: 'test', messages: [{ role: 'user', content: 'A new turn' }] } });
+	const next = await detail(api);
+	await api({ op: 'summaryAttempt', session: first, revision, model: 'vendor/stale', outcome: 'failed', rejection: 'over_limit' });
+	assert.deepEqual(await detail(createHost(dir)), next, 'A stale diagnostic cannot append an event or change the alias outcome');
+	await api({ op: 'summaryAttempt', session: first, revision: api.revision(first), model: 'vendor/current', outcome: 'failed', rejection: 'over_limit' });
+	const current = await detail(createHost(dir));
+	assert.equal(current.session.lastSummary.model, 'vendor/current');
+	assert.equal(current.session.lastSummary.outcome, 'failed');
+	assert.equal(current.events.length, next.events.length + 1);
+	assert.match(current.events.at(-1).message, /length limit/);
 });
 
 test('three settings written together all persist and a rejected alias changes nothing', async t => {

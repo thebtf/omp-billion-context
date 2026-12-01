@@ -40,7 +40,7 @@ func (t *kernelTurn) replayProof(ctx context.Context) (*replayProof, error) {
 }
 
 // Forward once without changing the verified branch. Usage is kept outside its record.
-func (t *kernelTurn) forwardReplay(ctx context.Context, emit func([]byte) error) ([]byte, *rpcError) {
+func (t *kernelTurn) forwardReplay(ctx context.Context, emit func([]byte) error, handoffTurn string) ([]byte, *rpcError) {
 	var transport struct {
 		Model  string
 		Stream bool
@@ -76,12 +76,21 @@ func (t *kernelTurn) forwardReplay(ctx context.Context, emit func([]byte) error)
 	}
 	if !transport.Stream {
 		completed = true
+		if handoffTurn != "" {
+			round, _, err := kernelJSON(t.req.Format, res.Body, map[string]bool{"compress": true, "acp_status": true}, "", true)
+			if err == nil {
+				t.reportHandoff(ctx, handoffTurn, round.Answer)
+			}
+		}
 		return res.Body, nil
 	}
 	if res.StreamID == "" {
 		return nil, kernelError("invalid_stream", "CPA returned no stream", 502)
 	}
 	end := replayStreamEnd{format: t.req.Format}
+	if handoffTurn != "" {
+		end.answer = &handoffAnswer{}
+	}
 	failure := drainHostStream(ctx, call, res.StreamID, func(payload []byte) (bool, *rpcError) {
 		if !end.observe(payload) {
 			return false, kernelError("invalid_stream", "Model stream frame too large", 502)
@@ -95,5 +104,8 @@ func (t *kernelTurn) forwardReplay(ctx context.Context, emit func([]byte) error)
 		failure = kernelError("incomplete_stream", "The provider stream ended before its terminal event", 502)
 	}
 	completed = failure == nil
+	if completed {
+		t.reportHandoff(ctx, handoffTurn, end.answer)
+	}
 	return nil, failure
 }

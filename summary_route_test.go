@@ -15,6 +15,8 @@ import (
 type hostTrace struct {
 	requests     []hostModelRequest
 	titleSegment string
+	requiredRefs map[string][]string
+	partFeedback func(summary string, refs []string) string
 	answer       func(req hostModelRequest) hostModelResponse
 }
 
@@ -45,6 +47,13 @@ func chatAnswer(content string) hostModelResponse {
 }
 
 func summaryTurn(t *testing.T, host *hostTrace, ops map[string]int, summaries *[]map[string]any, prepare map[string]any, segments []overflowSection) *kernelTurn {
+	return planTurn(t, host, ops, summaries, prepare, func(bool) []overflowSection { return segments })
+}
+
+// planTurn is summaryTurn with a per-call segment plan: the function sees which
+// mode asked (advisory before the draft, required after a real rejection) and
+// returns the ranges that attempt plans to fold.
+func planTurn(t *testing.T, host *hostTrace, ops map[string]int, summaries *[]map[string]any, prepare map[string]any, plan func(proactive bool) []overflowSection) *kernelTurn {
 	t.Helper()
 	plug := newPlugin(host.call)
 	t.Cleanup(plug.shutdown)
@@ -55,14 +64,28 @@ func summaryTurn(t *testing.T, host *hostTrace, ops map[string]int, summaries *[
 			case "prepare":
 				return prepare, ""
 			case "overflow":
-				return map[string]any{"segments": segments, "titleSegment": host.titleSegment}, ""
+				var proactive bool
+				_ = json.Unmarshal(request["proactive"], &proactive)
+				return map[string]any{"segments": plan(proactive), "titleSegment": host.titleSegment, "maxSummaryLength": 20_000, "requiredRefs": host.requiredRefs, "sourceTokens": 50_000}, ""
+			case "validateSummaryPart":
+				var text string
+				var refs []string
+				_ = json.Unmarshal(request["summary"], &text)
+				_ = json.Unmarshal(request["requiredRefs"], &refs)
+				feedback := host.partFeedback(text, refs)
+				return map[string]any{"ok": feedback == "", "feedback": feedback, "usedTokens": 100}, ""
 			case "tool":
 				return map[string]any{"ok": true, "feedback": "Compressed m00001-m00002 into 1 block(s).", "marker": "[ACP] Compressed m00001-m00002 into 1 block(s)."}, ""
 			case "summaryAttempt":
 				var model, outcome string
+				var reason summaryRejection
 				_ = json.Unmarshal(request["model"], &model)
 				_ = json.Unmarshal(request["outcome"], &outcome)
-				*summaries = append(*summaries, map[string]any{"model": model, "outcome": outcome})
+				_ = json.Unmarshal(request["rejection"], &reason)
+				if _, present := request["summary"]; present {
+					t.Error("a rejected answer must not be copied into diagnostics")
+				}
+				*summaries = append(*summaries, map[string]any{"model": model, "outcome": outcome, "rejection": reason})
 				return map[string]any{}, ""
 			default:
 				return map[string]any{}, ""
@@ -244,10 +267,10 @@ func TestTitleAloneCannotCommitADedicatedFold(t *testing.T) {
 	ops, summaries := map[string]int{}, []map[string]any{}
 	turn := summaryTurn(t, host, ops, &summaries, map[string]any{"body": json.RawMessage(`{"model":"conversation-model","messages":[{"role":"user","content":"hello"}]}`), "foldRecommended": true, "summaryModel": "summary-alias"}, []overflowSection{{"m00001", "m00002", "older discussion"}})
 	payload, failure := turn.run(context.Background(), nil)
-	if failure != nil || ops["tool"] != 0 || !bytes.Contains(payload, []byte("ordinary answer")) || strings.Join(host.models(), ",") != "summary-alias,conversation-model" {
+	if failure != nil || ops["tool"] != 0 || ops["validateSummaryPart"] != 0 || ops["summaryAttempt"] != 1 || !bytes.Contains(payload, []byte("ordinary answer")) || strings.Join(host.models(), ",") != "summary-alias,conversation-model" {
 		t.Fatalf("title-only reply changed or blocked the turn: %v %v %s %v", failure, ops, payload, host.models())
 	}
-	if len(summaries) != 1 || summaries[0]["outcome"] != "failed" {
+	if len(summaries) != 1 || summaries[0]["outcome"] != "failed" || summaries[0]["rejection"] != summaryNoVisibleText {
 		t.Fatalf("summary attempt = %v", summaries)
 	}
 }
@@ -263,9 +286,6 @@ func TestSessionTitleIsSeparateFromTheFold(t *testing.T) {
 		summary, title := splitSummaryTitle(tc.input)
 		if summary != tc.summary || title != tc.title {
 			t.Fatalf("got summary %q, title %q", summary, title)
-		}
-		if _, err := summaryText(summary); (err != nil) != (tc.summary == "") {
-			t.Fatalf("wrong summary validation for %q", summary)
 		}
 	}
 }
@@ -362,8 +382,9 @@ func TestFilteredSegmentPlanKeepsEveryRepeatOnTheWorkingModel(t *testing.T) {
 		t.Fatalf("an empty segment plan still reached the compress tool: %v", ops)
 	}
 
-	// A real overflow after a filtered plan is not retried either: the filtered
-	// range is gone, so the provider's own refusal reaches the caller once.
+	// A real overflow after a filtered plan tries the required plan once with
+	// that same empty range, then answers with the provider's own refusal. No
+	// summarizer runs, so the observable error is unchanged.
 	overflowHost := &hostTrace{answer: func(hostModelRequest) hostModelResponse {
 		return hostModelResponse{StatusCode: http.StatusBadRequest, Body: []byte(`{"error":{"code":"context_length_exceeded","message":"prompt is too long"}}`)}
 	}}
@@ -376,12 +397,176 @@ func TestFilteredSegmentPlanKeepsEveryRepeatOnTheWorkingModel(t *testing.T) {
 	if len(overflowHost.requests) != 1 || overflowHost.requests[0].Model != "conversation-model" {
 		t.Fatalf("an overflow after a filtered plan was retried: %v", overflowHost.models())
 	}
+	if overflowOps["overflow"] != 2 {
+		t.Fatalf("the required plan was not tried once after the empty advisory one: %v", overflowOps)
+	}
 	if overflowOps["tool"] != 0 {
 		t.Fatalf("an overflow after a filtered plan still reached the compress tool: %v", overflowOps)
 	}
 	for _, record := range overflowSummaries {
 		if record["outcome"] == "saved" {
 			t.Fatalf("an overflow after a filtered plan claimed a fold: %v", record)
+		}
+	}
+}
+
+func TestInvalidSummaryStopsBeforeSecondPaidPart(t *testing.T) {
+	const prepared = `{"model":"conversation-model","messages":[{"role":"user","content":"resume"}]}`
+	for _, tc := range []struct {
+		name     string
+		text     string
+		feedback string
+		ok       bool
+		local    bool
+		reason   summaryRejection
+	}{
+		{name: "UTF-16 exact bound plus a separate title", text: strings.Repeat("😀", 10_000), ok: true, local: true},
+		{name: "UTF-16 one unit over", text: strings.Repeat("😀", 10_000) + "a", reason: summaryOverLimit},
+		{name: "escaped BMP text at bound", text: `"` + strings.Repeat("界\\", 9_999) + `"`, ok: true, local: true},
+		{name: "first part below minimum after title extraction", text: strings.Repeat("x", 49), feedback: "Summary too short", local: true},
+		{name: "first part loses required identifier", text: "Facts: the build failed under the same previous configuration.", feedback: "The summary omitted a concrete identifier", local: true},
+		{name: "first part exhausts the whole batch estimate", text: strings.Repeat("決", 3000), feedback: "The summaries already use at least as much context", local: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			aux, main := 0, 0
+			host := &hostTrace{titleSegment: "m00001", requiredRefs: map[string][]string{"m00001": {"E_BUILD_FAILED"}}, answer: func(req hostModelRequest) hostModelResponse {
+				if req.Model == "summary-alias" {
+					aux++
+					if aux == 1 {
+						return chatAnswer("Session title: Check published artifacts\n" + tc.text)
+					}
+					return chatAnswer("Facts: the second segment retained the relevant decisions.")
+				}
+				main++
+				if main == 1 {
+					return hostModelResponse{StatusCode: http.StatusBadRequest, Body: []byte(`{"error":{"code":"context_length_exceeded","message":"prompt is too long"}}`)}
+				}
+				return chatAnswer("Continue using the confirmed fold.")
+			}}
+			host.partFeedback = func(text string, refs []string) string {
+				if text != tc.text || strings.Join(refs, ",") != "E_BUILD_FAILED" {
+					t.Errorf("the validator did not receive the original part after title extraction and the plan's literals")
+				}
+				return tc.feedback
+			}
+			ops, summaries := map[string]int{}, []map[string]any{}
+			turn := summaryTurn(t, host, ops, &summaries, map[string]any{"body": json.RawMessage(prepared), "summaryModel": "summary-alias"}, []overflowSection{{"m00001", "m00002", "first segment"}, {"m00003", "m00004", "second segment"}})
+			body, failure := turn.run(context.Background(), nil)
+			if (ops["validateSummaryPart"] == 1) != tc.local || ops["validateSummaryPart"] > 1 {
+				t.Fatalf("unexpected local checks: %v", ops)
+			}
+			if tc.ok {
+				if failure != nil || aux != 2 || main != 2 || ops["tool"] != 1 || !bytes.Contains(body, []byte("confirmed fold")) {
+					t.Fatalf("valid plan did not replay: failure=%+v calls=%v ops=%v body=%s", failure, host.models(), ops, body)
+				}
+				return
+			}
+			if failure == nil || failure.Code != "summary_unavailable" || aux != 1 || main != 1 || ops["tool"] != 0 || len(summaries) != 1 || summaries[0]["outcome"] != "failed" || summaries[0]["rejection"] != tc.reason {
+				t.Fatalf("unusable part spent extra quota or wrote a fold: failure=%+v calls=%v ops=%v outcomes=%v", failure, host.models(), ops, summaries)
+			}
+		})
+	}
+}
+
+func TestResponsesDiagnosticWriteFailureDoesNotBlockThePreparedTurn(t *testing.T) {
+	const original = `{"model":"fixture","stream":true,"store":true,"input":"original unused context"}`
+	const prepared = `{"model":"fixture","stream":true,"store":true,"input":"prepared route","prompt_cache_key":"keep","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]}`
+	const empty = `{"status":"completed","output":[{"type":"message","content":[{"type":"refusal","refusal":"cannot summarize"}]}]}`
+	for _, tc := range []struct {
+		name     string
+		answer   string
+		status   int
+		required bool
+		reason   summaryRejection
+	}{
+		{name: "refusal-only output", answer: empty, reason: summaryNoVisibleText},
+		{name: "oversized output", answer: `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"` + strings.Repeat("😀", 30) + `a"}]}]}`, reason: summaryOverLimit},
+		{name: "missing commit acknowledgement", answer: `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"` + strings.Repeat("x", 60) + `"}]}]}`, status: 503},
+		{name: "required refusal", answer: empty, required: true, status: 422, reason: summaryNoVisibleText},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var aux, main, diagnostics, commits int
+			frames := answerEvents()
+			p := newPlugin(func(method string, payload, into any) *rpcError {
+				switch method {
+				case hostModelExecute:
+					aux++
+					body := payload.(hostModelRequest).Body
+					if !bytes.Contains(body, []byte(`"store":false`)) || bytes.Contains(body, []byte("prepared route")) {
+						t.Errorf("the summary carried caller state")
+					}
+					*into.(*hostModelResponse) = hostModelResponse{StatusCode: 200, Body: []byte(tc.answer)}
+				case hostModelExecuteStream:
+					main++
+					if got := payload.(hostModelRequest).Body; !bytes.Equal(got, []byte(prepared)) {
+						t.Errorf("first main call lost prepared history or cache identity: %s", got)
+					}
+					if tc.required {
+						*into.(*hostModelResponse) = hostModelResponse{StatusCode: 400, Body: []byte(`{"error":{"code":"context_length_exceeded"}}`)}
+					} else {
+						*into.(*hostModelResponse) = hostModelResponse{StatusCode: 200, StreamID: "main"}
+					}
+				case hostModelStreamRead:
+					*into.(*hostModelStreamChunk) = hostModelStreamChunk{Payload: frames[0], Done: len(frames) == 1}
+					frames = frames[1:]
+				}
+				return nil
+			})
+			t.Cleanup(p.shutdown)
+			p.startEngine = func(context.Context, context.Context) (engine, error) {
+				return lifecycleWorker(t, func(op string, fields map[string]json.RawMessage) (any, string) {
+					switch op {
+					case "prepare":
+						return map[string]any{"body": json.RawMessage(prepared), "foldRecommended": !tc.required}, ""
+					case "overflow":
+						return map[string]any{"segments": []overflowSection{{"m00001", "m00002", "older report"}}, "maxSummaryLength": 60}, ""
+					case "summaryAttempt", "validateSummaryPart":
+						if tc.reason != "" && string(fields["rejection"]) == `"`+string(tc.reason)+`"` {
+							diagnostics++
+							if fields["model"] != nil || fields["summary"] != nil {
+								t.Error("caller-model diagnostics must not ship a model alias or text")
+							}
+							return nil, "cannot persist the diagnostic"
+						}
+					case "tool":
+						commits++
+						return nil, "commit acknowledgement lost"
+					}
+					return map[string]any{}, ""
+				}), nil
+			}
+			turn := kernelTurn{p: p, req: executorRequest{Model: "fixture", Format: responses, SourceFormat: responses, Stream: true}, session: strings.Repeat("a", 64), original: []byte(original)}
+			var visible bytes.Buffer
+			_, failure := turn.run(context.Background(), func(b []byte) error { _, err := visible.Write(b); return err })
+			if aux != 1 {
+				t.Fatalf("got %d auxiliary calls", aux)
+			}
+			if tc.status == 0 {
+				if failure != nil || main != 1 || commits != 0 || diagnostics != 1 || !bytes.Contains(visible.Bytes(), []byte("resp_protected")) {
+					t.Fatalf("working turn not delivered: err=%+v main=%d commits=%d diagnostics=%d visible=%q", failure, main, commits, diagnostics, visible.Bytes())
+				}
+			} else if failure == nil || failure.HTTPStatus != tc.status || tc.required && (main != 1 || commits != 0 || diagnostics != 1) || !tc.required && (main != 0 || commits != 1 || diagnostics != 0) {
+				t.Fatalf("incorrect error route: failure=%+v main=%d commits=%d diagnostics=%d", failure, main, commits, diagnostics)
+			}
+		})
+	}
+}
+
+func TestCallerOwnedCompressPreservesTheOriginalOverflow(t *testing.T) {
+	const body = `{"model":"conversation-model","messages":[{"role":"user","content":"resume"}],"tools":[{"type":"function","function":{"name":"compress","parameters":{"type":"object"}}}]}`
+	for _, model := range []string{"", "summary-alias"} {
+		for _, recommended := range []bool{false, true} {
+			provider := hostModelResponse{StatusCode: http.StatusBadRequest, Body: []byte(`{"error":{"code":"context_length_exceeded","message":"prompt is too long"}}`)}
+			host := &hostTrace{answer: func(req hostModelRequest) hostModelResponse { return provider }}
+			ops, summaries := map[string]int{}, []map[string]any{}
+			turn := summaryTurn(t, host, ops, &summaries, map[string]any{"body": json.RawMessage(body), "summaryModel": model, "foldRecommended": recommended}, []overflowSection{{"m00001", "m00002", "old history"}})
+			turn.original = []byte(body)
+			turn.client = toolNames(turn.original)
+			_, failure := turn.run(context.Background(), nil)
+			expected := providerFailure(provider)
+			if failure == nil || failure.Code != expected.Code || failure.HTTPStatus != expected.HTTPStatus || failure.Message != expected.Message || len(host.requests) != 1 || ops["overflow"] != 0 || ops["tool"] != 0 {
+				t.Fatalf("caller-owned compress changed the original failure: summaryModel=%q recommendation=%v failure=%+v calls=%v ops=%v", model, recommended, failure, host.models(), ops)
+			}
 		}
 	}
 }
@@ -407,5 +592,90 @@ func TestRealOverflowWithoutADedicatedFoldRefusesWithoutRetrying(t *testing.T) {
 	}
 	if len(summaries) != 1 || summaries[0]["outcome"] != "failed" {
 		t.Fatalf("summary record = %v", summaries)
+	}
+}
+
+// An advisory plan that finds no safe range spends only its own attempt. The
+// conversation model's real context rejection then gets the required plan once,
+// and only a confirmed commit of that fold allows the single main retry. The
+// callback order proves each of those steps happened exactly once.
+func TestEmptyAdvisoryPlanLeavesTheRequiredRecoveryForARealOverflow(t *testing.T) {
+	const prepared = `{"model":"conversation-model","messages":[{"role":"user","content":"prepared-safe-turn"}]}`
+	var calls []string
+	mainCalls := 0
+	host := &hostTrace{answer: func(req hostModelRequest) hostModelResponse {
+		if req.Model == "summary-alias" {
+			calls = append(calls, "summary")
+			return chatAnswer("Facts: the caller asked for a bounded summary.")
+		}
+		calls = append(calls, "main")
+		mainCalls++
+		if mainCalls == 1 {
+			return hostModelResponse{StatusCode: http.StatusBadRequest, Body: []byte(`{"error":{"code":"context_length_exceeded","message":"prompt is too long"}}`)}
+		}
+		return chatAnswer("final answer")
+	}}
+	ops, summaries := map[string]int{}, []map[string]any{}
+	// The first plan is advisory and empty; the required plan has one range.
+	turn := planTurn(t, host, ops, &summaries, map[string]any{"body": json.RawMessage(prepared), "foldRecommended": true, "summaryModel": "summary-alias"}, func(proactive bool) []overflowSection {
+		if proactive {
+			return nil
+		}
+		return []overflowSection{{"m00001", "m00002", "old segment"}}
+	})
+	payload, failure := turn.run(context.Background(), nil)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	if got := strings.Join(calls, ","); got != "main,summary,main" {
+		t.Fatalf("callback order = %s", got)
+	}
+	if got := strings.Join(host.models(), ","); got != "conversation-model,summary-alias,conversation-model" {
+		t.Fatalf("model order = %s", got)
+	}
+	if ops["overflow"] != 2 || ops["tool"] != 1 || ops["summaryAttempt"] != 2 {
+		t.Fatalf("kernel ops = %v", ops)
+	}
+	// The empty advisory plan asked no summarizer, so the only records are the
+	// worker's own "skipped" note for it and the "saved" fold of the required one.
+	if len(summaries) != 2 || summaries[0]["outcome"] != "skipped" || summaries[1]["model"] != "summary-alias" || summaries[1]["outcome"] != "saved" {
+		t.Fatalf("summary records = %v", summaries)
+	}
+	if !bytes.Contains(payload, []byte("final answer")) || !bytes.Contains(payload, []byte("[ACP] Compressed m00001-m00002 into 1 block(s).")) {
+		t.Fatalf("answer or confirmed fold marker missing: %s", payload)
+	}
+	// The empty advisory plan asked no summarizer, so no summary call may be
+	// attributed to it.
+	if len(host.requests) != 3 || !bytes.Contains(host.requests[1].Body, []byte("old segment")) {
+		t.Fatalf("summary did not read the required range: %d", len(host.requests))
+	}
+
+	// Now the main retry itself overflows. Both modes are spent, so the provider's
+	// rejection is answered as it came: no third plan, no second summary, no
+	// second retry.
+	exhaustedCalls := 0
+	exhausted := &hostTrace{answer: func(req hostModelRequest) hostModelResponse {
+		if req.Model == "summary-alias" {
+			return chatAnswer("Facts: the caller asked for a bounded summary.")
+		}
+		exhaustedCalls++
+		return hostModelResponse{StatusCode: http.StatusBadRequest, Body: []byte(`{"error":{"code":"context_length_exceeded","message":"prompt is too long"}}`)}
+	}}
+	exhaustedOps, exhaustedSummaries := map[string]int{}, []map[string]any{}
+	exhaustedTurn := planTurn(t, exhausted, exhaustedOps, &exhaustedSummaries, map[string]any{"body": json.RawMessage(prepared), "foldRecommended": true, "summaryModel": "summary-alias"}, func(proactive bool) []overflowSection {
+		if proactive {
+			return nil
+		}
+		return []overflowSection{{"m00001", "m00002", "old segment"}}
+	})
+	_, refusal := exhaustedTurn.run(context.Background(), nil)
+	if refusal == nil || refusal.Code != "context_length_exceeded" || refusal.HTTPStatus != http.StatusBadRequest {
+		t.Fatalf("failure = %+v", refusal)
+	}
+	if exhaustedCalls != 2 || len(exhausted.requests) != 3 {
+		t.Fatalf("a spent pair of attempts was retried: %d mains, %v", exhaustedCalls, exhausted.models())
+	}
+	if exhaustedOps["overflow"] != 2 || exhaustedOps["tool"] != 1 {
+		t.Fatalf("kernel ops = %v", exhaustedOps)
 	}
 }

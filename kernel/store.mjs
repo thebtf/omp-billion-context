@@ -257,11 +257,11 @@ export function createStore(root) {
 		});
 		configWrites = pending.catch(() => { }); return pending;
 	}
-	async function summaryAttempt(id, model, outcome) {
+	async function summaryAttempt(record, model, outcome) {
 		const entry = summaryView({ model, outcome, at: new Date().toISOString() });
 		if (!entry) throw new Error('Invalid summary attempt');
-		const record = await get(id);
-		if (record) { record.lastSummary = entry; await put(record); }
+		record.lastSummary = entry;
+		await put(record);
 		return {};
 	}
 	async function dashboard(target) {

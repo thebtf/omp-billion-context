@@ -38,7 +38,7 @@ let requestedFold = false;
 let repair;
 let streamTail;
 let preambleProbe = false;
-let dedicatedOverflow = false, declineSummary = false;
+let dedicatedOverflow = false, declineSummary = false, batchSummaryMode = '';
 const summaryAlias = 'synthetic-summary-alias', summaryTarget = 'synthetic-fast-target';
 const decision = 'Release on Friday only after both required checks pass.';
 const summaryReceipt = 'SUMMARY_FROM_B: ' + decision + ' The later task is still open.';
@@ -50,10 +50,11 @@ const summaryProvider = createServer(async (req, res) => {
 	const chunks = []; for await (const chunk of req) chunks.push(chunk);
 	const body = JSON.parse(Buffer.concat(chunks)); auxiliary.push(body);
 	const titleLine = body.messages?.[0]?.content?.includes('Session title:') ? `Session title: ${modelTitle}\n` : '';
+	const text = batchSummaryMode === 'too-short' ? 'x'.repeat(49) : batchSummaryMode === 'no-room' ? '決'.repeat(2495) : JSON.stringify(body.messages).includes(decision) ? summaryReceipt : 'The older synthetic work is complete. The latest user request must still be checked separately.';
 	res.writeHead(declineSummary ? 429 : 200, { 'content-type': 'application/json' });
 	return res.end(JSON.stringify(declineSummary ? { error: { code: 'rate_limit_error', message: 'Synthetic refusal' } } : {
 		id: 'synthetic-summary', object: 'chat.completion', model: body.model,
-		choices: [{ index: 0, message: { role: 'assistant', content: titleLine + (JSON.stringify(body.messages).includes(decision) ? summaryReceipt : 'The older synthetic work is complete. The latest user request must still be checked separately.') }, finish_reason: 'stop' }],
+		choices: [{ index: 0, message: { role: 'assistant', content: titleLine + text }, finish_reason: 'stop' }],
 		usage: { prompt_tokens: 500, completion_tokens: 24, total_tokens: 524 },
 	}));
 });
@@ -159,7 +160,7 @@ const upstream = createServer(async (req, res) => {
 		} else {
 			res.writeHead(200, { 'content-type': 'application/json' });
 			if (summaryMode && !body.tools?.length) {
-				return res.end(JSON.stringify({ ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: summaryMode === 'json' ? preflightSummary : null, reasoning_content: hiddenReasoning }, finish_reason: 'stop' }] }));
+				return res.end(JSON.stringify({ ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: summaryMode === 'json' ? preflightSummary : summaryMode === 'nonpositive' ? '決'.repeat(1250) : null, reasoning_content: hiddenReasoning }, finish_reason: 'stop' }] }));
 			}
 			res.end(JSON.stringify({ ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: 'smoke-ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, prompt_tokens_details: { cached_tokens: 2 }, completion_tokens: 1, total_tokens: 6 } }));
 		}
@@ -636,7 +637,7 @@ try {
 	assert.deepEqual(cacheFields(replay.body), cacheFields(requests[beforeFold].body));
 	assert.equal(replay.auth, account, 'The replay stays on the same available fill-first account');
 
-	const followup = [...history, { role: 'assistant', content: 'smoke-ok' }, { role: 'user', content: 'Next turn after folding' }];
+	const followup = [...history, { role: 'user', content: 'Continue the previous task.' }, { role: 'assistant', content: 'smoke-ok' }, { role: 'user', content: 'Next turn after folding' }];
 	const cycleHeaders = { 'x-acp-session': 'smoke-compress' };
 	const next = await call('chat/completions', { model, stream: true, messages: followup, prompt_cache_key: 'existing-cache-key' }, cycleHeaders);
 	const nextText = await next.text();
@@ -671,9 +672,14 @@ try {
 	try {
 		const result = await call('responses', { model, input: largeStoredInput, stream: true, tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object', properties: {} } }] }, { 'x-acp-session': 'stored-under-pressure' });
 		const wire = await result.text(); assert.equal(result.status, 200, wire); assert.match(wire, /smoke-ok/);
-		const seen = requests.slice(storedStart); assert(seen.length > 1 && seen.length <= 9, `Expected bounded summary calls and one visible answer, saw ${seen.length}`);
-		const final = seen.at(-1).body;
-		assert.equal(seen.filter(r => r.body.stream).length, 1); assert.deepEqual(final.tools.map(t => t.function?.name ?? t.name), ['lookup']);
+		const seen = requests.slice(storedStart).map(r => r.body);
+		const main = seen.filter(b => b.stream), auxiliary = seen.filter(b => !b.stream);
+		assert.equal(main.length, 2, 'The fixture refuses one still-oversized projection before recovery');
+		assert.equal(seen[1], main[0], 'Only one advisory summary precedes the provider’s refusal');
+		assert(auxiliary.length > 1 && auxiliary.length <= 9, 'Recovery can use at most eight summaries after the advisory fold');
+		const final = seen.at(-1);
+		assert.equal(final, main[1]);
+		assert.deepEqual(final.tools.map(t => t.function?.name ?? t.name), ['lookup']);
 		assert(JSON.stringify(final.messages).includes(preflightSummary)); assert(JSON.stringify(final.messages).includes('STORED_HISTORY_0 '.repeat(10))); assert(!JSON.stringify(final.messages).includes('STORED_HISTORY_1 '.repeat(10))); assert(JSON.stringify(final.messages).includes('Return the final answer.'));
 		const onlyUser = 'do not rewrite this instruction '.repeat(30000);
 		const start = requests.length;
@@ -682,6 +688,58 @@ try {
 		const attempts = requests.slice(start);
 		assert.equal(attempts.length, 1); assert(attempts[0].body.messages.some(m => m.role === 'user' && m.content === onlyUser));
 		console.log('stored Responses: one visible answer for reducible history; an oversized user-only request stays intact');
+	} finally { summaryMode = undefined; }
+
+	summaryMode = 'nonpositive';
+	try {
+		for (const [mode, store, exceeds] of [['explicit', true, false], ['default', undefined, false], ['real-overflow', true, true], ['no-visible-text', true, false]]) {
+			const emptyTitle = 'Verify the refusal-only summary diagnostic.';
+			summaryMode = mode === 'no-visible-text' ? 'empty' : 'nonpositive';
+			const input = [
+				{ role: 'user', content: mode === 'no-visible-text' ? emptyTitle : 'Keep my work as written.' },
+				{ role: 'assistant', content: 'A'.repeat(5000) },
+				{ role: 'user', content: 'Keep this decision too.' },
+				{ role: 'assistant', content: 'B'.repeat(129000) },
+				{ role: 'user', content: 'No need to rewrite my notes.' },
+				{ role: 'assistant', content: 'C'.repeat(40000) },
+				...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `Keep instruction ${i}` })),
+				{ role: 'user', content: 'Your active work: ' + 'x'.repeat(exceeds ? 800000 : 500000) },
+			];
+			const payload = { model, input, store, stream: true, prompt_cache_key: 'advisory-keep-prefix', tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object', properties: {} } }] };
+			const start = requests.length;
+			const result = await call('responses', payload, { 'x-acp-session': 'advisory-refused-' + mode });
+			const wire = await result.text();
+			if (exceeds) assert(result.status >= 400, wire);
+			else {
+				assert.equal(result.status, 200, wire);
+				assert.equal((wire.match(/event: response\.completed\r?\n/g) ?? []).length, 1);
+				assert.match(wire, /smoke-ok/);
+			}
+			const attempts = requests.slice(start).map(r => r.body);
+			assert.equal(attempts.length, 2, 'Refused advisory followed by one main request, never another summary');
+			const [summary, main] = attempts;
+			assert.equal(summary.stream, false);
+			assert(JSON.stringify(summary.messages).includes('A'.repeat(5000)));
+			assert.equal(main.stream, true);
+			assert(main.messages.some(m => m.role === 'assistant' && m.content === input[1].content));
+			assert(main.messages.some(m => m.role === 'user' && m.content === input.at(-1).content));
+			assert.deepEqual(main.tools.map(t => t.function?.name ?? t.name), ['lookup']);
+			if (mode === 'explicit') {
+				const baselineStart = requests.length;
+				const baseline = await call('responses?alt=json', payload, { 'x-acp-session': 'native-advisory-comparison' });
+				assert.equal(baseline.status, 200, await baseline.text());
+				assert.equal(requests.length, baselineStart + 1);
+				assert.deepEqual(main, requests.at(-1).body, 'The same CPA route must translate an unchanged prepared request like the bypass route');
+			}
+			if (mode === 'no-visible-text') {
+				const list = await (await readWebUI('/__bili/sessions?q=' + encodeURIComponent(emptyTitle))).json();
+				assert.equal(list.sessions.length, 1);
+				const detail = await (await readWebUI(`/__bili/sessions/${list.sessions[0].id}/detail`)).json();
+				assert.equal(detail.blocks.length, 0);
+				assert.equal(detail.events.filter(e => e.kind === 'rejected' && e.message.includes('No visible summary')).length, 1);
+			}
+		}
+		console.log('CPA stored Responses: a rejected advisory fold leaves the main request intact and never costs a second auxiliary call');
 	} finally { summaryMode = undefined; }
 
 	for (const kind of ['format', 'length']) {
@@ -1193,8 +1251,21 @@ try {
 	const continued = await call('chat/completions', { model, messages: [{ role: 'user', content: document.markdown }] }, { 'x-acp-session': 'fresh-handoff-chat' });
 	assert.equal(continued.status, 200, await continued.text());
 	assert(requests.at(-1).body.messages.some(m => m.role === 'user' && typeof m.content === 'string' && m.content.includes(foldSummary) && m.content.includes('Next turn after folding')));
+	const refusalSubject = 'Verify historical refusal export';
+	const refusedText = 'This operation was declined in the earlier turn.';
+	const refusalHistory = [{ role: 'user', content: refusalSubject }, { role: 'assistant', content: null, refusal: refusedText }, { role: 'user', content: 'Keep that decision and continue.' }];
+	const refusalStart = requests.length;
+	const refusalReply = await call('chat/completions', { model, messages: refusalHistory }, { 'x-acp-session': 'historical-refusal-export' });
+	assert.equal(refusalReply.status, 200, await refusalReply.text());
+	const refusalRows = (await (await readWebUI('/__bili/sessions?q=' + encodeURIComponent(refusalSubject))).json()).sessions;
+	assert.equal(refusalRows.length, 1);
+	const refusalNote = await (await readWebUI(`/__bili/sessions/${refusalRows[0].id}/handoff`)).json();
+	assert.equal(refusalNote.pending, false);
+	assert(refusalNote.markdown.indexOf(refusedText) > refusalNote.markdown.indexOf(refusalSubject));
+	assert(refusalNote.markdown.indexOf(refusalHistory[2].content) > refusalNote.markdown.indexOf(refusedText));
+	assert.equal(requests.length, refusalStart + 1, 'Export preserves the refusal without another model call');
 	assert.equal((await setHandoffHistory(false)).status, 200);
-	console.log('A fresh CPA chat received the restored handoff; archive export is read-only and neither export called the model');
+	console.log('A fresh CPA chat received the restored handoff; exports preserve prior refusals without model calls');
 	await assertStoredFold();
 	await assert.rejects(stat(join(platformDir, 'omp-billion-context')), { code: 'ENOENT' });
 	assert.equal(await savedMarkers(), false);
@@ -1244,6 +1315,74 @@ try {
 	console.log('Preflight accepted visible summary text and refused the reasoning-only response without forwarding the original history');
 	assert.deepEqual(await runtimeSnapshot(runtimeParent), originalRuntime, 'Warm requests must leave installed runtime files unchanged');
 	assert.equal((await saveSummary(summaryAlias, 'low')).status, 200);
+	const pressureHistory = Array.from({ length: 28 }, (_, i) => ({
+		role: i % 2 ? 'assistant' : 'user',
+		content: `Entry ${i}: ` + (i % 2 ? 'old decision capsule '.repeat(1600) : 'working user material '.repeat(450)),
+	}));
+	pressureHistory[1].content = decision + ' First standalone decision '.repeat(4400);
+	pressureHistory.push({ role: 'user', content: 'Current decision ' + 'stable text '.repeat(400) });
+	const pressureHeaders = { 'x-acp-session': 'dedicated-post-fold-pressure' };
+	const beforePressure = requests.length, beforePressureAux = auxiliary.length;
+	let pressureReply = await call('chat/completions', { model, messages: pressureHistory }, pressureHeaders);
+	assert.equal(pressureReply.status, 200, await pressureReply.text());
+	assert.equal(requests.length, beforePressure + 1);
+	assert.equal(auxiliary.length, beforePressureAux + 1);
+	assert(JSON.stringify(requests.at(-1).body.messages).includes(summaryReceipt));
+
+	const latestPressure = { role: 'user', content: [{ type: 'text', text: 'Check the same inputs.' }] };
+	const followupPressure = [...pressureHistory, { role: 'assistant', content: 'Done' }, latestPressure];
+	pressureReply = await call('chat/completions', { model, messages: followupPressure }, pressureHeaders);
+	assert.equal(pressureReply.status, 200, await pressureReply.text());
+	assert.equal(requests.length, beforePressure + 2);
+	assert.equal(auxiliary.length, beforePressureAux + 1, 'The same raw prefix no longer triggers another summary below projected pressure');
+	assert.deepEqual(requests.at(-1).body.messages.at(-1), latestPressure, 'CPA forwards the untouched input array next to the saved summary');
+	const pressureWire = JSON.stringify(requests.at(-1).body.messages);
+	assert(pressureWire.includes(summaryReceipt) && pressureWire.includes('Check the same inputs.') && !pressureWire.includes('First standalone decision'));
+
+	const namedHistory = [...pressureHistory, { role: 'assistant', content: null, refusal: 'Earlier provider refusal' }, { role: 'user', name: 'named_speaker', content: 'Keep my caller identity.' }];
+	const nativeChat = await call('chat/completions?alt=json', { model, messages: namedHistory }, pressureHeaders);
+	assert.equal(nativeChat.status, 200, await nativeChat.text());
+	const nativeChatHistory = requests.at(-1).body.messages;
+	const beforeChatReplay = requests.length;
+	const chatReplay = await call('chat/completions', { model, messages: namedHistory }, pressureHeaders);
+	assert.equal(chatReplay.status, 200, await chatReplay.text());
+	assert.equal(requests.length, beforeChatReplay + 1);
+	assert.equal(auxiliary.length, beforePressureAux + 1);
+	assert.deepEqual(requests.at(-1).body.messages, nativeChatHistory, 'Chat replay with irreversible fields must keep the original CPA path');
+	console.log('CPA replay: the saved fold avoids a second advisory call, and a named or refused Chat history stays native');
+
+	dedicatedOverflow = true;
+	const splitHistory = width => [
+		{ role: 'user', content: 'Keep both reports.' },
+		{ role: 'assistant', content: decision.padEnd(width, 'A') },
+		{ role: 'user', content: 'Keep the earlier decision.' },
+		{ role: 'assistant', content: 'x'.repeat(129000) },
+		{ role: 'user', content: 'Keep the later decision too.' },
+		{ role: 'assistant', content: decision.padEnd(width, 'B') },
+		...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `User instruction ${i}` })),
+		{ role: 'user', content: 'Keep the active turn '.repeat(4000) },
+	];
+	for (const mode of ['too-short', 'no-room', 'confirmed']) {
+		const mainStart = requests.length, auxStart = auxiliary.length;
+		batchSummaryMode = mode;
+		const messages = splitHistory(mode === 'confirmed' ? 3000 : 4990);
+		const result = await call('chat/completions', { model, messages }, { 'x-acp-session': 'dedicated-batch-' + mode });
+		const text = await result.text();
+		if (mode !== 'confirmed') {
+			assert.equal(result.status, 413, text);
+			assert.equal(requests.length, mainStart + 1, 'No main retry after a refused part');
+			assert.equal(auxiliary.length, auxStart + 1, 'No second paid summary after an unfit first part');
+		} else {
+			assert.equal(result.status, 200, text);
+			assert.equal(requests.length, mainStart + 2, 'Main retry follows the saved two-part fold');
+			assert.equal(auxiliary.length, auxStart + 2);
+			const projected = JSON.stringify(requests.at(-1).body.messages);
+			assert(projected.includes(summaryReceipt) && projected.includes('Keep the later decision too.') && !projected.includes(messages[1].content) && !projected.includes(messages[5].content));
+		}
+	}
+	dedicatedOverflow = false; batchSummaryMode = '';
+	console.log('CPA two-part recovery stopped after an unusable or over-budget rendered first summary and accepted an independently valid batch');
+
 	for (const mode of ['proactive', 'overflow', 'refused']) {
 		const old = Array.from({ length: mode === 'proactive' ? 37 : 21 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${decision} Trace ${i}. ` + (`archive_${i}_ `).repeat(mode === 'proactive' ? 2700 : 260) }));
 		const history = [{ role: 'system', content: 'PRIVATE_SYSTEM_SENTINEL' }, ...old, { role: 'user', content: 'RECENT_USER_SENTINEL: what remains open?' }];
