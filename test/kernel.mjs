@@ -1349,6 +1349,23 @@ test('summary attempts are bounded per-session metrics, separate from the cache 
 	assert.equal((await api({ op: 'dashboard', target: `/__bili/sessions/${first}/detail` })).session.lastSummary.outcome, 'failed', 'Each session keeps its own last attempt');
 	assert.equal(await api({ op: 'summaryAttempt', session: first, revision: api.revision(first), model: 'vendor/aux', outcome: 'maybe' }).then(() => null, error => error.message), 'Invalid summary attempt');
 	assert.equal((await api({ op: 'dashboard', target: '/__bili/overview' })).lastSummary.outcome, 'saved', 'A rejected attempt leaves the record alone');
+	const detail = worker => worker({ op: 'dashboard', target: `/__bili/sessions/${first}/detail` });
+	const earlier = await detail(api), revision = api.revision(first);
+	await api({ op: 'summaryAttempt', session: first, revision, rejection: 'no_visible_text' });
+	const recorded = await detail(createHost(dir));
+	assert.deepEqual(recorded.session.lastSummary, earlier.session.lastSummary, 'A diagnostic without an alias cannot overwrite the previous alias outcome');
+	assert.equal(recorded.events.length, earlier.events.length + 1);
+	assert.match(recorded.events.at(-1).message, /No visible summary/);
+	await api({ op: 'prepare', session: first, format: 'openai', body: { model: 'test', messages: [{ role: 'user', content: 'A new turn' }] } });
+	const next = await detail(api);
+	await api({ op: 'summaryAttempt', session: first, revision, model: 'vendor/stale', outcome: 'failed', rejection: 'over_limit' });
+	assert.deepEqual(await detail(createHost(dir)), next, 'A stale diagnostic cannot append an event or change the alias outcome');
+	await api({ op: 'summaryAttempt', session: first, revision: api.revision(first), model: 'vendor/current', outcome: 'failed', rejection: 'over_limit' });
+	const current = await detail(createHost(dir));
+	assert.equal(current.session.lastSummary.model, 'vendor/current');
+	assert.equal(current.session.lastSummary.outcome, 'failed');
+	assert.equal(current.events.length, next.events.length + 1);
+	assert.match(current.events.at(-1).message, /length limit/);
 });
 
 test('three settings written together all persist and a rejected alias changes nothing', async t => {

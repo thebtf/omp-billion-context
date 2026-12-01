@@ -68,19 +68,6 @@ func planTurn(t *testing.T, host *hostTrace, ops map[string]int, summaries *[]ma
 				_ = json.Unmarshal(request["proactive"], &proactive)
 				return map[string]any{"segments": plan(proactive), "titleSegment": host.titleSegment, "maxSummaryLength": 20_000, "requiredRefs": host.requiredRefs, "sourceTokens": 50_000}, ""
 			case "validateSummaryPart":
-				if request["rejection"] != nil {
-					if _, present := request["summary"]; present {
-						t.Error("a rejected answer must not be copied to the worker")
-					}
-					switch string(request["rejection"]) {
-					case `"over_limit"`:
-						return map[string]any{"ok": false, "feedback": "Summary too long"}, ""
-					case `"no_visible_text"`:
-						return map[string]any{"ok": false, "feedback": "No visible summary was returned"}, ""
-					default:
-						return nil, "unexpected reason"
-					}
-				}
 				var text string
 				var refs []string
 				_ = json.Unmarshal(request["summary"], &text)
@@ -91,9 +78,14 @@ func planTurn(t *testing.T, host *hostTrace, ops map[string]int, summaries *[]ma
 				return map[string]any{"ok": true, "feedback": "Compressed m00001-m00002 into 1 block(s).", "marker": "[ACP] Compressed m00001-m00002 into 1 block(s)."}, ""
 			case "summaryAttempt":
 				var model, outcome string
+				var reason summaryRejection
 				_ = json.Unmarshal(request["model"], &model)
 				_ = json.Unmarshal(request["outcome"], &outcome)
-				*summaries = append(*summaries, map[string]any{"model": model, "outcome": outcome})
+				_ = json.Unmarshal(request["rejection"], &reason)
+				if _, present := request["summary"]; present {
+					t.Error("a rejected answer must not be copied into diagnostics")
+				}
+				*summaries = append(*summaries, map[string]any{"model": model, "outcome": outcome, "rejection": reason})
 				return map[string]any{}, ""
 			default:
 				return map[string]any{}, ""
@@ -275,10 +267,10 @@ func TestTitleAloneCannotCommitADedicatedFold(t *testing.T) {
 	ops, summaries := map[string]int{}, []map[string]any{}
 	turn := summaryTurn(t, host, ops, &summaries, map[string]any{"body": json.RawMessage(`{"model":"conversation-model","messages":[{"role":"user","content":"hello"}]}`), "foldRecommended": true, "summaryModel": "summary-alias"}, []overflowSection{{"m00001", "m00002", "older discussion"}})
 	payload, failure := turn.run(context.Background(), nil)
-	if failure != nil || ops["tool"] != 0 || ops["validateSummaryPart"] != 1 || !bytes.Contains(payload, []byte("ordinary answer")) || strings.Join(host.models(), ",") != "summary-alias,conversation-model" {
+	if failure != nil || ops["tool"] != 0 || ops["validateSummaryPart"] != 0 || ops["summaryAttempt"] != 1 || !bytes.Contains(payload, []byte("ordinary answer")) || strings.Join(host.models(), ",") != "summary-alias,conversation-model" {
 		t.Fatalf("title-only reply changed or blocked the turn: %v %v %s %v", failure, ops, payload, host.models())
 	}
-	if len(summaries) != 1 || summaries[0]["outcome"] != "failed" {
+	if len(summaries) != 1 || summaries[0]["outcome"] != "failed" || summaries[0]["rejection"] != summaryNoVisibleText {
 		t.Fatalf("summary attempt = %v", summaries)
 	}
 }
@@ -294,9 +286,6 @@ func TestSessionTitleIsSeparateFromTheFold(t *testing.T) {
 		summary, title := splitSummaryTitle(tc.input)
 		if summary != tc.summary || title != tc.title {
 			t.Fatalf("got summary %q, title %q", summary, title)
-		}
-		if _, err := summaryText(summary); (err != nil) != (tc.summary == "") {
-			t.Fatalf("wrong summary validation for %q", summary)
 		}
 	}
 }
@@ -429,9 +418,10 @@ func TestInvalidSummaryStopsBeforeSecondPaidPart(t *testing.T) {
 		feedback string
 		ok       bool
 		local    bool
+		reason   summaryRejection
 	}{
 		{name: "UTF-16 exact bound plus a separate title", text: strings.Repeat("😀", 10_000), ok: true, local: true},
-		{name: "UTF-16 one unit over", text: strings.Repeat("😀", 10_000) + "a", local: true},
+		{name: "UTF-16 one unit over", text: strings.Repeat("😀", 10_000) + "a", reason: summaryOverLimit},
 		{name: "escaped BMP text at bound", text: `"` + strings.Repeat("界\\", 9_999) + `"`, ok: true, local: true},
 		{name: "first part below minimum after title extraction", text: strings.Repeat("x", 49), feedback: "Summary too short", local: true},
 		{name: "first part loses required identifier", text: "Facts: the build failed under the same previous configuration.", feedback: "The summary omitted a concrete identifier", local: true},
@@ -471,8 +461,92 @@ func TestInvalidSummaryStopsBeforeSecondPaidPart(t *testing.T) {
 				}
 				return
 			}
-			if failure == nil || failure.Code != "summary_unavailable" || aux != 1 || main != 1 || ops["tool"] != 0 || len(summaries) != 1 || summaries[0]["outcome"] != "failed" {
+			if failure == nil || failure.Code != "summary_unavailable" || aux != 1 || main != 1 || ops["tool"] != 0 || len(summaries) != 1 || summaries[0]["outcome"] != "failed" || summaries[0]["rejection"] != tc.reason {
 				t.Fatalf("unusable part spent extra quota or wrote a fold: failure=%+v calls=%v ops=%v outcomes=%v", failure, host.models(), ops, summaries)
+			}
+		})
+	}
+}
+
+func TestResponsesDiagnosticWriteFailureDoesNotBlockThePreparedTurn(t *testing.T) {
+	const original = `{"model":"fixture","stream":true,"store":true,"input":"original unused context"}`
+	const prepared = `{"model":"fixture","stream":true,"store":true,"input":"prepared route","prompt_cache_key":"keep","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}]}`
+	const empty = `{"status":"completed","output":[{"type":"message","content":[{"type":"refusal","refusal":"cannot summarize"}]}]}`
+	for _, tc := range []struct {
+		name     string
+		answer   string
+		status   int
+		required bool
+		reason   summaryRejection
+	}{
+		{name: "refusal-only output", answer: empty, reason: summaryNoVisibleText},
+		{name: "oversized output", answer: `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"` + strings.Repeat("😀", 30) + `a"}]}]}`, reason: summaryOverLimit},
+		{name: "missing commit acknowledgement", answer: `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"` + strings.Repeat("x", 60) + `"}]}]}`, status: 503},
+		{name: "required refusal", answer: empty, required: true, status: 422, reason: summaryNoVisibleText},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var aux, main, diagnostics, commits int
+			frames := answerEvents()
+			p := newPlugin(func(method string, payload, into any) *rpcError {
+				switch method {
+				case hostModelExecute:
+					aux++
+					body := payload.(hostModelRequest).Body
+					if !bytes.Contains(body, []byte(`"store":false`)) || bytes.Contains(body, []byte("prepared route")) {
+						t.Errorf("the summary carried caller state")
+					}
+					*into.(*hostModelResponse) = hostModelResponse{StatusCode: 200, Body: []byte(tc.answer)}
+				case hostModelExecuteStream:
+					main++
+					if got := payload.(hostModelRequest).Body; !bytes.Equal(got, []byte(prepared)) {
+						t.Errorf("first main call lost prepared history or cache identity: %s", got)
+					}
+					if tc.required {
+						*into.(*hostModelResponse) = hostModelResponse{StatusCode: 400, Body: []byte(`{"error":{"code":"context_length_exceeded"}}`)}
+					} else {
+						*into.(*hostModelResponse) = hostModelResponse{StatusCode: 200, StreamID: "main"}
+					}
+				case hostModelStreamRead:
+					*into.(*hostModelStreamChunk) = hostModelStreamChunk{Payload: frames[0], Done: len(frames) == 1}
+					frames = frames[1:]
+				}
+				return nil
+			})
+			t.Cleanup(p.shutdown)
+			p.startEngine = func(context.Context, context.Context) (engine, error) {
+				return lifecycleWorker(t, func(op string, fields map[string]json.RawMessage) (any, string) {
+					switch op {
+					case "prepare":
+						return map[string]any{"body": json.RawMessage(prepared), "foldRecommended": !tc.required}, ""
+					case "overflow":
+						return map[string]any{"segments": []overflowSection{{"m00001", "m00002", "older report"}}, "maxSummaryLength": 60}, ""
+					case "summaryAttempt", "validateSummaryPart":
+						if tc.reason != "" && string(fields["rejection"]) == `"`+string(tc.reason)+`"` {
+							diagnostics++
+							if fields["model"] != nil || fields["summary"] != nil {
+								t.Error("caller-model diagnostics must not ship a model alias or text")
+							}
+							return nil, "cannot persist the diagnostic"
+						}
+					case "tool":
+						commits++
+						return nil, "commit acknowledgement lost"
+					}
+					return map[string]any{}, ""
+				}), nil
+			}
+			turn := kernelTurn{p: p, req: executorRequest{Model: "fixture", Format: responses, SourceFormat: responses, Stream: true}, session: strings.Repeat("a", 64), original: []byte(original)}
+			var visible bytes.Buffer
+			_, failure := turn.run(context.Background(), func(b []byte) error { _, err := visible.Write(b); return err })
+			if aux != 1 {
+				t.Fatalf("got %d auxiliary calls", aux)
+			}
+			if tc.status == 0 {
+				if failure != nil || main != 1 || commits != 0 || diagnostics != 1 || !bytes.Contains(visible.Bytes(), []byte("resp_protected")) {
+					t.Fatalf("working turn not delivered: err=%+v main=%d commits=%d diagnostics=%d visible=%q", failure, main, commits, diagnostics, visible.Bytes())
+				}
+			} else if failure == nil || failure.HTTPStatus != tc.status || tc.required && (main != 1 || commits != 0 || diagnostics != 1) || !tc.required && (main != 0 || commits != 1 || diagnostics != 0) {
+				t.Fatalf("incorrect error route: failure=%+v main=%d commits=%d diagnostics=%d", failure, main, commits, diagnostics)
 			}
 		})
 	}

@@ -27,6 +27,10 @@ const formats = {
 	claude: { decode: anthropicToCore, tools: [COMPRESS_TOOL, ACP_STATUS_TOOL] },
 };
 const nameOf = tool => tool.function?.name ?? tool.name;
+const summaryRejections = new Map([
+	['over_limit', 'The generated summary exceeds the compression worker’s length limit.'],
+	['no_visible_text', 'No visible summary was returned. No fold was saved.'],
+]);
 const digestPattern = /^[0-9a-f]{64}$/;
 const turnPattern = /^[0-9a-f]{32}$/;
 const validTurn = value => typeof value === 'string' && turnPattern.test(value);
@@ -304,9 +308,13 @@ function dedicatedBody(format, original, decoded, projected) {
 export function createHost(directory) {
 	const store = createStore(directory);
 	const ownsReplay = (record, revision) => validReplay(record?.replay) && record.replay.revision === revision;
-	async function rejectFold(record, reason) {
+	function addRejection(record, reason) {
 		const feedback = reason.slice(0, 280);
 		record.events = [...record.events.slice(-63), { kind: 'rejected', message: feedback, at: new Date().toISOString() }];
+		return feedback;
+	}
+	async function rejectFold(record, reason) {
+		const feedback = addRejection(record, reason);
 		await store.put(record);
 		return { ok: false, feedback };
 	}
@@ -320,14 +328,21 @@ export function createHost(directory) {
 		if (request.op === 'boundary') return store.boundary(request.session);
 		if (request.op === 'summaryAttempt') {
 			const record = await store.get(request.session);
-			if (ownsReplay(record, request.revision)) return store.summaryAttempt(record, request.model, request.outcome);
-			return {};
+			if (!ownsReplay(record, request.revision)) return {};
+			if (request.rejection !== undefined) {
+				const reason = summaryRejections.get(request.rejection);
+				if (!reason || (request.model ? request.outcome !== 'failed' : request.outcome !== undefined)) throw new Error('Invalid summary attempt');
+				addRejection(record, reason);
+				if (!request.model) {
+					await store.put(record);
+					return {};
+				}
+			}
+			return store.summaryAttempt(record, request.model, request.outcome);
 		}
 		if (request.op === 'validateSummaryPart') {
 			const record = await store.get(request.session);
 			if (!ownsReplay(record, request.revision)) throw new Error('The request no longer owns this replay revision');
-			if (request.rejection === 'over_limit') return rejectFold(record, 'The generated summary exceeds the compression worker’s length limit.');
-			if (request.rejection === 'no_visible_text') return rejectFold(record, 'No visible summary was returned. No fold was saved.');
 			const { summary, remainingTokens, pendingParts } = request;
 			const refs = request.requiredRefs ?? [];
 			if (typeof summary !== 'string' || !Number.isSafeInteger(remainingTokens) || remainingTokens <= 0 || !Number.isInteger(pendingParts) || pendingParts < 1 || pendingParts >= maxSummarySegments || !Array.isArray(refs) || refs.length > 12 || refs.some(ref => typeof ref !== 'string' || !/^[A-Z][A-Z0-9_-]{3,47}$/.test(ref))) throw new Error('Invalid summary validation input');
