@@ -1598,3 +1598,214 @@ await tick();
 await tick();
 assert(!/saved choice/.test(savedOption().textContent), 'A complete check names it by its own identifier');
 console.log('Verified that an incomplete list never calls the saved alias removed.');
+
+// A fold receipt is evidence from one bili operation's own callbacks. The
+// block is read from the session detail only, keeps input and output apart,
+// states a known subset as a lower bound and never renders an absent count as
+// zero, a quota or a price.
+const receiptTab = detailExtra => tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/overview') return response(200, { ...overview });
+	const detail = /^\/__bili\/sessions\/([^/]+)\/detail$/.exec(target ?? '');
+	if (detail) return response(200, { session: { id: detail[1], title: 'Receipt session', blocks: 2 }, blocks: [], events: [], visibilityMarkers: true, ...detailExtra });
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+}, new Map([[keyName, fixtureKey]]));
+const receiptDetail = async (extra, id = 'e') => {
+	const screen = receiptTab(extra);
+	await tick();
+	screen.go('#/sessions/' + id.repeat(64));
+	await tick();
+	await tick();
+	return screen;
+};
+
+// An operation that saved two canonical blocks from three reported calls.
+const savedReceipt = await receiptDetail({
+	foldReceipts: [{
+		id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', at: '2026-11-30T10:00:00.000Z', outcome: 'saved',
+		blockIds: ['b1', 'b2'],
+		calls: [{ inputTokens: 1200, outputTokens: 300 }, { inputTokens: 900, outputTokens: 250 }, { inputTokens: 700, outputTokens: 200 }],
+		estimatedTokensSaved: 4800, observedUses: 3,
+	}],
+});
+assert(savedReceipt.item('fold-receipts'), 'The operation evidence is drawn on the session detail');
+assert.equal(savedReceipt.item('fold-receipts-heading').textContent, 'Fold operations');
+assert.equal(savedReceipt.item('receipt-0-outcome').textContent, 'Saved', 'A saved batch says so in words');
+assert.equal(savedReceipt.item('receipt-0-estimated').textContent, '4,800', 'The gross estimate is printed whole');
+assert.equal(savedReceipt.item('receipt-0-input').textContent, '2,800', 'Input is summed from the reported calls');
+assert.equal(savedReceipt.item('receipt-0-output').textContent, '750', 'Output is summed on its own row, never added to input');
+assert.equal(savedReceipt.item('receipt-0-uses').textContent, '3', 'A reported number of confirmed requests is printed');
+assert.equal(savedReceipt.item('receipt-0-blocks').textContent, 'Saved blocks: 2', 'The number of saved blocks is stated');
+assert.equal(savedReceipt.item('receipt-0-unknown'), undefined, 'A fully reported operation carries no lower-bound note');
+// One operation is not a history: no disclosure is drawn around a single row.
+assert.equal(savedReceipt.item('fold-receipts-earlier'), undefined, 'A single operation is not hidden behind a disclosure');
+assert(!/quota|price|billing/i.test(flatten(savedReceipt.item('receipt-0'))), 'No quota, price or bill wording appears in the operation row');
+
+// The operation identifier is short, labelled as bili's own, and cannot be
+// read as a CPA or tracer request id.
+assert.equal(savedReceipt.item('receipt-0-operation').textContent, 'bili ID a1b2c3d4', 'The identifier is shortened and labelled as the bili operation');
+assert.equal(savedReceipt.item('receipt-0-operation').attrs.title, 'a1b2c3d4e5f60718293a4b5c6d7e8f90', 'The whole identifier stays in the tooltip');
+assert.doesNotMatch(flatten(savedReceipt.item('receipt-0')), /request ID|trace/i, 'Nothing here claims a CPA or tracer request id');
+
+// Per-call usage is secondary evidence behind one native disclosure.
+const calls = savedReceipt.item('receipt-0-calls');
+assert.equal(calls.tag, 'details', 'Per-call usage uses a native disclosure');
+assert.equal(calls.attrs.open, undefined, 'It starts closed');
+assert.equal(calls.childNodes[0].textContent, 'Summary calls (3)', 'The disclosure counts all calls, including those without usage');
+
+// A lower bound is stated as one: a call that reported only raw noncached
+// input proves the minimum, and the missing parts are never zeros.
+const partialReceipt = await receiptDetail({
+	foldReceipts: [{
+		id: 'ffeeddccbbaa99887766554433221100', at: '2026-11-30T09:00:00.000Z', outcome: 'saved',
+		blockIds: ['b1'],
+		calls: [{ inputTokens: 1000, outputTokens: 400 }, { inputLowerBound: 600 }, {}],
+		estimatedTokensSaved: 1500, observedUses: null,
+	}],
+}, 'f');
+assert.equal(partialReceipt.item('receipt-0-input').textContent, 'at least 1,600', 'A known subset of input is shown as a lower bound');
+assert.equal(partialReceipt.item('receipt-0-output').textContent, 'at least 400', 'A partly reported output is a lower bound, never a total or a zero');
+assert.equal(partialReceipt.item('receipt-0-uses').textContent, 'Not reported', 'An absent use count is not reported, never zero');
+assert(partialReceipt.item('receipt-0-unknown'), 'A partly reported operation says what is missing');
+assert.match(partialReceipt.item('receipt-0-unknown').textContent, /lower bound/i, 'The note names the lower bound');
+assert.match(partialReceipt.item('receipt-0-unknown').textContent, /not a zero/i, 'The note refuses to read a missing count as zero');
+assert.doesNotMatch(flatten(partialReceipt.item('receipt-0')), /\b0\b/, 'No zero is printed for an unreported count');
+
+// A call that reported only raw noncached input is the only input evidence
+// here, so the lower bound is what the reader sees; it is not an exact total.
+const boundOnlyReceipt = await receiptDetail({
+	foldReceipts: [{
+		id: 'aabbccddeeff00112233445566778899', at: '2026-11-30T09:30:00.000Z', outcome: 'saved',
+		blockIds: ['b1'], calls: [{ inputLowerBound: 640, outputTokens: 90 }],
+		estimatedTokensSaved: 1200, observedUses: 1,
+	}],
+}, 'l');
+assert.equal(boundOnlyReceipt.item('receipt-0-input').textContent, 'at least 640', 'A lone known subset is named a lower bound, never an exact count');
+assert.equal(boundOnlyReceipt.item('receipt-0-input').attrs['data-state'], 'atLeast', 'The lower bound is marked as such for the reader and the styles');
+assert(boundOnlyReceipt.item('receipt-0-unknown'), 'A lower-bound-only operation says the rest is unreported');
+
+// An operation that saved nothing still spent tokens, and the row says that.
+const spentReceipt = await receiptDetail({
+	foldReceipts: [{
+		id: '00112233445566778899aabbccddeeff', at: '2026-11-30T08:00:00.000Z', outcome: 'not_saved',
+		blockIds: [], calls: [{ inputTokens: 800, outputTokens: 120 }], estimatedTokensSaved: null, observedUses: 0,
+	}],
+}, 'a');
+assert.equal(spentReceipt.item('receipt-0-outcome').textContent, 'Not saved');
+assert.match(spentReceipt.item('receipt-0-spent').textContent, /did not produce a saved block/i, 'A failed operation does not imply a known token charge');
+assert.equal(spentReceipt.item('receipt-0-estimated').textContent, 'Not reported', 'An absent estimate is not reported as zero savings');
+assert.equal(spentReceipt.item('receipt-0-uses').textContent, '0', 'A reported zero stays a reported zero');
+assert.equal(spentReceipt.item('receipt-0-blocks'), undefined, 'A batch with no saved block claims no block count');
+
+// An operation that did not report usage at all shows no invented figures.
+const bareReceipt = await receiptDetail({
+	foldReceipts: [{ id: '0123456789abcdef0123456789abcdef', at: '2026-11-30T07:00:00.000Z', outcome: 'saved', blockIds: ['b'], calls: [], estimatedTokensSaved: null, observedUses: null }],
+}, 'b');
+assert.equal(bareReceipt.item('receipt-0-input').textContent, 'Not reported', 'No call means no input figure');
+assert.equal(bareReceipt.item('receipt-0-output').textContent, 'Not reported');
+assert.equal(bareReceipt.item('receipt-0-calls'), undefined, 'No call table is drawn without calls');
+
+// A batch with several blocks counts once, and its block count is one figure.
+const batchReceipt = await receiptDetail({
+	foldReceipts: [{
+		id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', at: '2026-11-30T10:00:00.000Z', outcome: 'saved',
+		blockIds: ['b1', 'b2', 'b3'], calls: [{ inputTokens: 10, outputTokens: 5 }], estimatedTokensSaved: 900, observedUses: 1,
+	}],
+}, 'i');
+assert.equal(batchReceipt.item('receipt-0-blocks').textContent, 'Saved blocks: 3', 'A batch names every saved block once');
+assert.equal(batchReceipt.item('receipt-1'), undefined, 'A batch is one operation, not one row per block');
+
+// Many operations: the newest stays readable and the rest wait in one native
+// disclosure, so a long history is not a wall of rows.
+const manyReceipts = await receiptDetail({
+	foldReceipts: Array.from({ length: 16 }, (_, n) => ({
+		id: String(n).padStart(32, '0'), at: '2026-11-30T' + String(10 - Math.floor(n / 6)).padStart(2, '0') + ':00:00.000Z',
+		outcome: n === 0 ? 'not_saved' : 'saved', blockIds: ['b' + (n + 1)],
+		calls: [{ inputTokens: 100, outputTokens: 50 }], estimatedTokensSaved: 500, observedUses: 1,
+	})),
+}, 'j');
+assert(manyReceipts.item('receipt-0'), 'The newest operation is drawn');
+assert.equal(manyReceipts.item('fold-receipts-earlier').tag, 'details', 'Earlier operations use a native disclosure');
+assert.equal(manyReceipts.item('fold-receipts-earlier').attrs.open, undefined, 'The earlier operations start closed');
+assert.equal(manyReceipts.item('fold-receipts-earlier').childNodes[0].textContent, 'Earlier operations (15)', 'The disclosure counts what it holds');
+assert(manyReceipts.item('receipt-15'), 'Every retained operation is still reachable, none is dropped');
+
+// Sums never lose precision: sixteen safe integers can exceed the safe range.
+const bigReceipt = await receiptDetail({
+	foldReceipts: [{
+		id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', at: '2026-11-30T10:00:00.000Z', outcome: 'saved', blockIds: ['b1'],
+		calls: Array.from({ length: 16 }, () => ({ inputTokens: Number.MAX_SAFE_INTEGER, outputTokens: 1 })),
+		estimatedTokensSaved: null, observedUses: null,
+	}],
+}, 'k');
+const bigTotal = BigInt(Number.MAX_SAFE_INTEGER) * 16n;
+assert.equal(bigReceipt.item('receipt-0-input').textContent, new Intl.NumberFormat('en').format(bigTotal), 'A sum past the safe range is printed exactly');
+assert.notEqual(bigReceipt.item('receipt-0-input').textContent, new Intl.NumberFormat('en').format(Number(bigTotal)), 'The inexact double is never what the reader sees');
+
+// An older server that predates the field says nothing at all.
+const noReceipts = await receiptDetail({}, 'c');
+assert.equal(noReceipts.item('fold-receipts'), undefined, 'A detail without operations draws no empty section');
+
+// Every receipt value is written as text: markup in an identifier or a block
+// id cannot become elements in the journal.
+const hostileReceipt = await receiptDetail({
+	foldReceipts: [{
+		id: '<img src=x onerror=alert(1)>', at: '2026-11-30T06:00:00.000Z', outcome: 'saved',
+		blockIds: ['<script>alert(1)</script>'], calls: [{ inputTokens: 5, outputTokens: 5 }], estimatedTokensSaved: 5, observedUses: 1,
+	}],
+}, 'd');
+const hostileRow = hostileReceipt.item('receipt-0');
+const tags = [];
+const walkTags = node => { if (node.tag) tags.push(node.tag); for (const child of node.childNodes ?? []) walkTags(child); };
+walkTags(hostileRow);
+assert(!tags.includes('img') && !tags.includes('script'), 'A printed identifier never becomes an element');
+assert.equal(hostileReceipt.item('receipt-0-operation'), undefined, 'A value that is not a bili identifier is not shown as one');
+assert.equal(hostileReceipt.item('receipt-0-blocks'), undefined, 'A malformed block id is not counted as a saved block');
+
+// The same operation is drawn in all three languages with no raw message key.
+const localizedReceipt = await receiptDetail({
+	foldReceipts: [{
+		id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', at: '2026-11-30T10:00:00.000Z', outcome: 'saved', blockIds: ['b1'],
+		calls: [{ inputTokens: 10, outputTokens: 20 }], estimatedTokensSaved: 100, observedUses: 1,
+	}],
+}, 'g');
+const receiptTitles = {};
+for (const code of ['en', 'ru', 'zh']) {
+	localizedReceipt.click('lang-' + code);
+	await tick();
+	receiptTitles[code] = localizedReceipt.item('fold-receipts-heading').textContent;
+	assert.doesNotMatch(flatten(localizedReceipt.item('fold-receipts')), /foldReceipts\.[a-zA-Z]+/, 'No raw copy key reaches the ' + code + ' reader');
+	assert.equal(localizedReceipt.item('receipt-0-input').textContent, new Intl.NumberFormat(code === 'zh' ? 'zh-CN' : code).format(10), 'The count is localized for ' + code);
+}
+assert.equal(new Set(Object.values(receiptTitles)).size, 3, 'The operation heading has its own wording in every language');
+console.log('Verified the fold operation evidence: gross estimate, separate input and output, lower bounds, unknown uses and no invented counts.');
+
+// The payback verdict is gross, so the wording beside it says the fold's own
+// summary calls are not subtracted. This is token evidence, not a charge.
+const paybackTab = tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/overview') return response(200, { ...overview });
+	const detail = /^\/__bili\/sessions\/([^/]+)\/detail$/.exec(target ?? '');
+	if (detail) return response(200, {
+		session: { id: detail[1], title: 'Payback session', blocks: 1 }, blocks: [], events: [], visibilityMarkers: true,
+		foldReceipts: [{ id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', at: '2026-11-30T10:00:00.000Z', outcome: 'saved', blockIds: ['x'], calls: [{ inputTokens: 900, outputTokens: 120 }], estimatedTokensSaved: 4000, observedUses: 2 }],
+		payback: { status: 'paid', blocks: 1, requests: 20, auxiliary: true, rereadTokens: 11000, breakEvenRequests: 15, firstReplay: null },
+	});
+	return response(200, { visibilityMarkers: true, handoffHistory: false });
+}, new Map([[keyName, fixtureKey]]));
+await tick();
+paybackTab.go('#/sessions/' + 'h'.repeat(64));
+await tick();
+await tick();
+assert(paybackTab.item('payback-state'), 'The payback verdict is still drawn');
+assert(paybackTab.item('payback-gross'), 'A gross qualifier sits beside the verdict');
+assert.match(paybackTab.item('payback-gross').textContent, /not subtracted/i, 'It says the fold’s own calls are not subtracted');
+assert.match(paybackTab.item('payback-gross').textContent, /fold operations/i, 'It points at where those counts are shown');
+assert(!/billing|price|charge|cost/i.test(paybackTab.item('payback-gross').textContent), 'The qualifier is token evidence, not a monetary claim');
+for (const code of ['ru', 'zh']) {
+	paybackTab.click('lang-' + code);
+	await tick();
+	assert(paybackTab.item('payback-gross'), 'The qualifier is present in ' + code);
+	assert.notEqual(paybackTab.item('payback-gross').textContent, '', 'The qualifier carries wording in ' + code);
+}
+console.log('Verified that the payback verdict states it is counted before the fold’s own calls.');

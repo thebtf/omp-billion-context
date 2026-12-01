@@ -46,16 +46,22 @@ const modelTitle = 'Friday release checks';
 const nativeModel = 'native-messages-fixture';
 let cacheProbe;
 const auxiliary = [];
+let holdReceipt;
 const summaryProvider = createServer(async (req, res) => {
 	const chunks = []; for await (const chunk of req) chunks.push(chunk);
 	const body = JSON.parse(Buffer.concat(chunks)); auxiliary.push(body);
+	const segment = body.messages?.[1]?.content ?? '';
+	const firstReceipt = segment.includes('receipt-first-session'), secondReceipt = segment.includes('receipt-second-session');
+	if (firstReceipt && holdReceipt) await holdReceipt.promise;
+	const promptTokens = firstReceipt ? 389 : secondReceipt ? 725 : 500;
+	const outputTokens = firstReceipt ? 38 : secondReceipt ? 1 : 24;
 	const titleLine = body.messages?.[0]?.content?.includes('Session title:') ? `Session title: ${modelTitle}\n` : '';
 	const text = batchSummaryMode === 'too-short' ? 'x'.repeat(49) : batchSummaryMode === 'no-room' ? '決'.repeat(2495) : JSON.stringify(body.messages).includes(decision) ? summaryReceipt : 'The older synthetic work is complete. The latest user request must still be checked separately.';
 	res.writeHead(declineSummary ? 429 : 200, { 'content-type': 'application/json' });
 	return res.end(JSON.stringify(declineSummary ? { error: { code: 'rate_limit_error', message: 'Synthetic refusal' } } : {
 		id: 'synthetic-summary', object: 'chat.completion', model: body.model,
-		choices: [{ index: 0, message: { role: 'assistant', content: titleLine + text }, finish_reason: 'stop' }],
-		usage: { prompt_tokens: 500, completion_tokens: 24, total_tokens: 524 },
+		choices: [{ index: 0, message: { role: 'assistant', content: secondReceipt ? 'x' : titleLine + text }, finish_reason: 'stop' }],
+		usage: { prompt_tokens: promptTokens, completion_tokens: outputTokens, total_tokens: promptTokens + outputTokens },
 	}));
 });
 
@@ -70,7 +76,9 @@ const nativeMessages = createServer(async (req, res) => {
 		const message = { id: 'msg_native_fixture', type: 'message', role: 'assistant', model: body.model };
 		if (!body.stream) {
 			res.writeHead(200, { 'content-type': 'application/json' });
-			return res.end(JSON.stringify({ ...message, content: [{ type: 'text', text: 'native-ok' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 5, output_tokens: 1 } }));
+			const isReceiptSummary = JSON.stringify(body.system ?? '').includes('You write one bounded summary') && JSON.stringify(body.messages).includes('partial-receipt-case');
+			const usage = isReceiptSummary ? { input_tokens: 9038, output_tokens: 961 } : { input_tokens: 5, output_tokens: 1 };
+			return res.end(JSON.stringify({ ...message, content: [{ type: 'text', text: isReceiptSummary ? summaryReceipt : 'native-ok' }], stop_reason: 'end_turn', stop_sequence: null, usage }));
 		}
 		res.writeHead(200, { 'content-type': 'text/event-stream' });
 		const frame = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -1279,6 +1287,7 @@ try {
 	}
 	for (summaryMode of ['json', 'visible', 'empty']) {
 		const before = requests.length;
+		const knownSessions = new Set((await savedSessions()).map(row => row.id));
 		const history = Array.from({ length: 211 }, (_, i) => ({
 			role: i % 2 ? 'assistant' : 'user',
 			content: Array.from({ length: 470 }, (_, j) => `cases${i}p${j}`).join(' '),
@@ -1309,6 +1318,11 @@ try {
 			assert.equal(answers.length, 0, 'Do not dispatch oversized history without a summary');
 			assert(streamedProbes.length <= 3, 'Stop once the engine confirms an unusable summary');
 			assert.equal(new Set(streamedProbes.map(b => JSON.stringify(b.messages))).size, streamedProbes.length, 'Do not reissue an identical empty summary');
+			const fresh = (await savedSessions()).filter(row => !knownSessions.has(row.id));
+			assert.equal(fresh.length, 1);
+			const detail = await (await readWebUI(`/__bili/sessions/${fresh[0].id}/detail`)).json();
+			assert.equal(detail.foldReceipts.reduce((n, receipt) => n + receipt.calls.length, 0), probes.length, 'A failed JSON-to-stream fallback must account for both host invocations even without a configured alias');
+			assert(detail.foldReceipts.every(receipt => receipt.outcome === 'not_saved' && receipt.blockIds.length === 0));
 		}
 	}
 	summaryMode = undefined;
@@ -1351,6 +1365,49 @@ try {
 	assert.deepEqual(requests.at(-1).body.messages, nativeChatHistory, 'Chat replay with irreversible fields must keep the original CPA path');
 	console.log('CPA replay: the saved fold avoids a second advisory call, and a named or refused Chat history stays native');
 
+	assert.equal((await saveSummary(nativeModel)).status, 200);
+	const partialStart = nativeRequests.length;
+	const partialMessages = nativeHistory.map(m => m.role === 'assistant' ? { ...m, content: 'partial-receipt-case: ' + m.content } : m);
+	const partialReply = await call('messages', { ...baseNative, messages: partialMessages }, { 'x-acp-session': 'receipt-native-partial' });
+	assert.equal(partialReply.status, 200, await partialReply.text());
+	assert.equal(nativeRequests.length - partialStart, 2, 'One native summary and one visible reply, even without a cache breakdown');
+	assert(JSON.stringify(nativeRequests.at(-1).body.messages).includes(summaryReceipt));
+	const partialId = (await (await readWebUI('/__bili/overview')).json()).latestFold.session.id;
+	const partialDetail = await (await readWebUI(`/__bili/sessions/${partialId}/detail`)).json();
+	assert.deepEqual(partialDetail.foldReceipts[0].calls, [{ inputLowerBound: 9038, outputTokens: 961 }], 'Missing Claude cache buckets leave a directly attributable lower bound, not a fabricated exact total');
+	assert.equal((await saveSummary(summaryAlias, 'low')).status, 200);
+
+	const beforeRace = new Set((await savedSessions()).map(row => row.id));
+	const auxBeforeRace = auxiliary.length;
+	const sendReceiptProbe = label => call('chat/completions', { model, messages: pressureHistory.map(m => m.role === 'assistant' ? { ...m, content: `${label}: ${m.content}` } : m) }, { 'x-acp-session': label });
+	holdReceipt = Promise.withResolvers();
+	const firstProbe = sendReceiptProbe('receipt-first-session');
+	try {
+		await eventually(() => auxiliary.slice(auxBeforeRace).some(b => b.messages[1].content.includes('receipt-first-session')), 'The first summary must reach the receiver before starting the second');
+		const second = await sendReceiptProbe('receipt-second-session');
+		assert.equal(second.status, 200, await second.text());
+	} finally {
+		holdReceipt.resolve();
+		holdReceipt = null;
+	}
+	const first = await firstProbe;
+	assert.equal(first.status, 200, await first.text());
+	assert.equal(auxiliary.length - auxBeforeRace, 2);
+	const concurrentRows = (await savedSessions()).filter(row => !beforeRace.has(row.id));
+	assert.equal(concurrentRows.length, 2);
+	const concurrentReceipts = await Promise.all(concurrentRows.map(async row => {
+		const detail = await (await readWebUI(`/__bili/sessions/${row.id}/detail`)).json();
+		assert.equal(detail.foldReceipts.length, 1);
+		return detail.foldReceipts[0];
+	}));
+	assert.equal(new Set(concurrentReceipts.map(r => r.id)).size, 2);
+	for (const [outcome, input, output] of [['saved', 389, 38], ['not_saved', 725, 1]]) {
+		const receipt = concurrentReceipts.find(r => r.outcome === outcome);
+		assert.deepEqual(receipt?.calls.map(call => [call.inputTokens, call.outputTokens]), [[input, output]], 'A reversed callback completion must stay with its own fold');
+		assert.equal(receipt.blockIds.length, outcome === 'saved' ? 1 : 0);
+	}
+	console.log('CPA correlated two concurrent summary calls on the same alias to their own results, including the rejected one');
+
 	dedicatedOverflow = true;
 	const splitHistory = width => [
 		{ role: 'user', content: 'Keep both reports.' },
@@ -1366,6 +1423,7 @@ try {
 		const mainStart = requests.length, auxStart = auxiliary.length;
 		batchSummaryMode = mode;
 		const messages = splitHistory(mode === 'confirmed' ? 3000 : 4990);
+		const existingSessions = new Set((await savedSessions()).map(row => row.id));
 		const result = await call('chat/completions', { model, messages }, { 'x-acp-session': 'dedicated-batch-' + mode });
 		const text = await result.text();
 		if (mode !== 'confirmed') {
@@ -1379,9 +1437,19 @@ try {
 			const projected = JSON.stringify(requests.at(-1).body.messages);
 			assert(projected.includes(summaryReceipt) && projected.includes('Keep the later decision too.') && !projected.includes(messages[1].content) && !projected.includes(messages[5].content));
 		}
+		const newSessions = (await savedSessions()).filter(row => !existingSessions.has(row.id));
+		assert.equal(newSessions.length, 1);
+		const detail = await (await readWebUI(`/__bili/sessions/${newSessions[0].id}/detail`)).json();
+		assert.equal(detail.foldReceipts.length, 1, 'One operation owns all calls even when two blocks were saved');
+		const [receipt] = detail.foldReceipts;
+		assert.match(receipt.id, /^[0-9a-f]{32}$/);
+		assert.equal(receipt.outcome, mode === 'confirmed' ? 'saved' : 'not_saved');
+		assert.equal(receipt.blockIds.length, mode === 'confirmed' ? 2 : 0);
+		assert.equal(receipt.calls.length, auxiliary.length - auxStart, 'Receipt count must match actual requests at the summary provider');
+		assert.deepEqual(receipt.calls.map(call => [call.inputTokens, call.outputTokens]), Array.from({ length: receipt.calls.length }, () => [500, 24]));
 	}
 	dedicatedOverflow = false; batchSummaryMode = '';
-	console.log('CPA two-part recovery stopped after an unusable or over-budget rendered first summary and accepted an independently valid batch');
+	console.log('CPA linked actual summary provider usage to each saved or rejected batch without double-counting its blocks');
 
 	for (const mode of ['proactive', 'overflow', 'refused']) {
 		const old = Array.from({ length: mode === 'proactive' ? 37 : 21 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${decision} Trace ${i}. ` + (`archive_${i}_ `).repeat(mode === 'proactive' ? 2700 : 260) }));

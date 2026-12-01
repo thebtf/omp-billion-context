@@ -2,6 +2,7 @@ import { displayName } from './title.mjs';
 import { sessionHandoff } from './handoff.mjs';
 import { paybackView } from './payback.mjs';
 import { cacheView, observeCache, validPassthrough } from './cache.mjs';
+import { recordFoldReceipt, foldReceiptView, syncFoldUses } from './receipts.mjs';
 import { defaultCountTokens } from 'acp-kernel';
 import { createHash, randomUUID } from 'node:crypto';
 import { open, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
@@ -235,8 +236,19 @@ export function createStore(root) {
 		if (!keyPattern.test(record.id)) throw new Error('Invalid session ID');
 		await ready();
 		if (!record.savingsCoverage) updateSavings(record);
+		// The confirmed-use count rides the same durable write as the request that
+		// proved it, so a crash cannot leave the receipt ahead of its evidence.
+		syncFoldUses(record);
 		const meta = row(record);
-		await save(join(dir, record.id + '.session'), JSON.stringify({ ...meta, cacheStats: record.cacheStats, boundary: record.replay?.version === 1 ? { count: record.blocks ? record.replay.count : 0, revision: record.replay.revision } : undefined }) + '\n' + JSON.stringify(record));
+		const header = JSON.stringify({ ...meta, cacheStats: record.cacheStats, boundary: record.replay?.version === 1 ? { count: record.blocks ? record.replay.count : 0, revision: record.replay.revision } : undefined }) + '\n';
+		let data = header + JSON.stringify(record);
+		if (record.foldReceipts?.length && data.length > maximumBytes / 3 && Buffer.byteLength(data) > maximumBytes) {
+			// Optional diagnostics must not make an otherwise writable conversation exceed the storage limit.
+			delete record.foldReceipts;
+			if (record.payback) delete record.payback.receiptId;
+			data = header + JSON.stringify(record);
+		}
+		await save(join(dir, record.id + '.session'), data);
 		rows.set(record.id, meta);
 		if (record.cacheStats) caches.set(record.id, record.cacheStats);
 	}
@@ -257,9 +269,14 @@ export function createStore(root) {
 		});
 		configWrites = pending.catch(() => { }); return pending;
 	}
-	async function summaryAttempt(record, model, outcome) {
-		const entry = summaryView({ model, outcome, at: new Date().toISOString() });
+	async function summaryAttempt(record, model, outcome, receipt, at) {
+		const stamp = new Date().toISOString();
+		const entry = summaryView({ model, outcome, at: stamp });
 		if (!entry) throw new Error('Invalid summary attempt');
+		// A saved operation owns its rows already: the commit that applied the
+		// blocks wrote them in the same durable step. This report adds only what
+		// the commit could not know, so it can never duplicate or move a row.
+		if (receipt && outcome !== 'saved') recordFoldReceipt(record, receipt, { outcome: 'not_saved', at: typeof at === 'string' ? at : stamp });
 		record.lastSummary = entry;
 		await put(record);
 		return {};
@@ -284,7 +301,10 @@ export function createStore(root) {
 			const record = await get(id);
 			if (!record) return null;
 			if (detail[2] === 'handoff') return sessionHandoff(record);
-			return { session: row(record), payback: paybackView(record), cache: cacheView([record.cacheStats], [passthrough.get(id)]), blocks: record.blockList ?? [], events: record.events ?? [] };
+			// An older record has no operations at all, so the field is omitted
+			// rather than sent as an empty claim of measured receipts.
+			const receipts = foldReceiptView(record);
+			return { session: row(record), payback: paybackView(record), cache: cacheView([record.cacheStats], [passthrough.get(id)]), blocks: record.blockList ?? [], events: record.events ?? [], ...(receipts.length ? { foldReceipts: receipts } : {}) };
 		}
 		const list = [...rows.values()].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '') || a.id.localeCompare(b.id));
 		if (url.pathname === '/__bili/overview') {

@@ -7,6 +7,7 @@ import { openaiToCore, coreToOpenai, responsesToCore, patchResponsesInput, anthr
 import { applyRequestTitle, cleanTitle, taskSegment, wantsModelTitle } from './title.mjs';
 import { summarySegments, evidenceRefs, maxSummarySegments } from './summary.mjs';
 import { createStore, updateSavings, foldSavings } from './store.mjs';
+import { recordFoldReceipt, bindFoldUses, finalizeFoldUses } from './receipts.mjs';
 
 const core = createCore();
 // CPA handles a genuine context refusal. The worker must not silently shorten untouched messages.
@@ -356,16 +357,18 @@ export function createHost(directory) {
 		if (request.op === 'summaryAttempt') {
 			const record = await store.get(request.session);
 			if (!ownsReplay(record, request.revision)) return {};
+			const at = new Date().toISOString();
 			if (request.rejection !== undefined) {
 				const reason = summaryRejections.get(request.rejection);
 				if (!reason || (request.model ? request.outcome !== 'failed' : request.outcome !== undefined)) throw new Error('Invalid summary attempt');
 				addRejection(record, reason);
-				if (!request.model) {
-					await store.put(record);
-					return {};
-				}
 			}
-			return store.summaryAttempt(record, request.model, request.outcome);
+			if (!request.model && (request.rejection !== undefined || request.foldReceipt)) {
+				const added = recordFoldReceipt(record, request.foldReceipt, { outcome: 'not_saved', at });
+				if (added || request.rejection !== undefined) await store.put(record);
+				return {};
+			}
+			return store.summaryAttempt(record, request.model, request.outcome, request.foldReceipt, at);
 		}
 		if (request.op === 'validateSummaryPart') {
 			const record = await store.get(request.session);
@@ -519,7 +522,12 @@ export function createHost(directory) {
 			const report = core.status(record.state, tokens, config);
 			return { ok: true, feedback: JSON.stringify(report).slice(0, 6000) };
 		}
-		const reject = reason => rejectFold(record, reason);
+		const reject = reason => {
+			// A rejected operation still spent its calls. The row is written only
+			// when the worker supplies its id, and it can never name a block.
+			if (request.foldReceipt) recordFoldReceipt(record, request.foldReceipt, { outcome: 'not_saved', at: now });
+			return rejectFold(record, reason);
+		};
 		let parsed = parseCompressArgs(request.args);
 		if (parsed.diagnostics.kind === 'content-not-array' && typeof request.args?.content === 'string' && request.args.content.trimStart().startsWith('{')) {
 			let entry;
@@ -564,7 +572,14 @@ export function createHost(directory) {
 		}
 		const proposedTitle = dedicated && wantsModelTitle(record) ? cleanTitle(request.sessionTitle) : '';
 		if (proposedTitle) { record.title = proposedTitle; record.titleSource = 'model'; }
+		// The receipt and the blocks it names enter the record as one unit, so a
+		// saved row can never survive without the fold it claims to have kept.
+		finalizeFoldUses(record, folded.state.blocks);
 		startPayback(record, additions, auxiliary);
+		if (request.foldReceipt) {
+			const kept = additions.filter(block => block && typeof block.blockId === 'string').map(block => block.blockId);
+			if (recordFoldReceipt(record, request.foldReceipt, { outcome: 'saved', at: now, blockIds: kept, estimatedTokensSaved: delta })) bindFoldUses(record, request.foldReceipt.id);
+		}
 		markFold(record);
 		record.lastFoldAt = now;
 		// Kernel 0.0.101 clones compression state without the preceding replay identity.
