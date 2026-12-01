@@ -369,7 +369,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 				receipt.Boundary = firstReplayBoundary(t.req.Format, t.original, bound)
 			}
 		}
-		call, settleUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, phase, prepared.Projection, receipt, t.p.call)
+		call, settleUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, phase, prepared.Projection, receipt, nil, t.p.call)
 		unsentTicket = ""
 		req := t.request(bound, stream)
 		var res hostModelResponse

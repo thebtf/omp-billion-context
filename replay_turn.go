@@ -56,7 +56,7 @@ func (t *kernelTurn) forwardReplay(ctx context.Context, emit func([]byte) error,
 	if transport.Stream {
 		method = hostModelExecuteStream
 	}
-	call, settle := t.p.cacheObserved(ctx, t.session, t.req.Format, "passthrough", "", nil, t.p.call)
+	call, settle := t.p.cacheObserved(ctx, t.session, t.req.Format, "passthrough", "", nil, nil, t.p.call)
 	completed := false
 	defer func() { settle(completed) }()
 	if failure := call(method, t.request(t.original, transport.Stream), &res); failure != nil {

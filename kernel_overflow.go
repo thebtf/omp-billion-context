@@ -94,16 +94,30 @@ func (t *kernelTurn) auxiliary(model string, body []byte, stream bool) hostModel
 
 // This bounded acknowledgement is only diagnostic. Losing it cannot change
 // a known refusal into an uncertain fold or prevent the caller's main request.
-func (t *kernelTurn) reportSummary(ctx context.Context, outcome string, rejection summaryRejection) {
-	if t.p == nil || t.session == "" || t.summaryModel == "" && rejection == "" {
+func (t *kernelTurn) reportSummary(ctx context.Context, outcome string, rejection summaryRejection, op *foldOperation) {
+	if t.p == nil || t.session == "" {
+		return
+	}
+	// A receipt is reported even when the conversation's own model wrote the
+	// summary: the operator asked who paid for the fold, not who was configured.
+	receipt := op.receipt()
+	if t.summaryModel == "" && rejection == "" && receipt == nil {
 		return
 	}
 	fields := map[string]any{"session": t.session, "revision": t.revision}
+	if receipt != nil {
+		fields["foldReceipt"] = receipt
+	}
 	if t.summaryModel != "" {
 		fields["model"], fields["outcome"] = t.summaryModel, outcome
+	} else if receipt != nil {
+		fields["model"], fields["outcome"] = t.req.Model, outcome
 	}
 	if rejection != "" {
 		fields["rejection"] = rejection
+	}
+	if receipt != nil {
+		fields["foldReceipt"] = receipt
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), handoffReportTimeout)
 	defer cancel()
@@ -114,14 +128,14 @@ func (t *kernelTurn) reportSummary(ctx context.Context, outcome string, rejectio
 // visible text. Claude occasionally answers a non-streaming request with an
 // empty body, so that one refusal is retried in stream form; every other
 // refusal is returned as it came.
-func (t *kernelTurn) summarize(ctx context.Context, model, content string, preferStream *bool, wantTitle bool) (string, *rpcError) {
+func (t *kernelTurn) summarize(ctx context.Context, model, content string, preferStream *bool, wantTitle bool, op *foldOperation) (string, *rpcError) {
 	if err := ctx.Err(); err != nil {
 		return "", sidecarFailure(err)
 	}
 	if !*preferStream {
 		body := t.summaryBody(model, content, false, wantTitle)
 		var reply hostModelResponse
-		call, settleUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", "", nil, t.p.call)
+		call, settleUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", "", nil, op, t.p.call)
 		f := call(hostModelExecute, t.auxiliary(model, body, false), &reply)
 		settleUsage(f == nil && reply.StatusCode >= 200 && reply.StatusCode < 300)
 		if err := ctx.Err(); err != nil {
@@ -140,7 +154,7 @@ func (t *kernelTurn) summarize(ctx context.Context, model, content string, prefe
 	}
 	body := t.summaryBody(model, content, true, wantTitle)
 	var reply hostModelResponse
-	call, finishStreamUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", "", nil, t.p.call)
+	call, finishStreamUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", "", nil, op, t.p.call)
 	if f := call(hostModelExecuteStream, t.auxiliary(model, body, true), &reply); f != nil {
 		return "", f
 	}
@@ -283,7 +297,7 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleRespon
 		// Nothing safe to fold is not a summarizer failure. A dedicated choice is
 		// still recorded as skipped, because the operator asked who writes it, and
 		// the caller decides what a missing range means for this attempt.
-		t.reportSummary(ctx, "skipped", "")
+		t.reportSummary(ctx, "skipped", "", nil)
 		return foldEmpty, nil
 	}
 	if plan.MaxSummaryLength <= 0 || len(plan.Segments) > 1 && plan.SourceTokens <= 0 {
@@ -293,12 +307,13 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleRespon
 		plan.Segments = plan.Segments[:1]
 	}
 	ranges := make([]map[string]string, 0, len(plan.Segments))
+	op := newFoldOperation()
 	preferStream := false
 	for i, s := range plan.Segments {
 		wantTitle := t.summaryModel != "" && plan.TitleSegment != "" && s.StartID == plan.TitleSegment
-		text, failure := t.summarize(ctx, model, s.Content, &preferStream, wantTitle)
+		text, failure := t.summarize(ctx, model, s.Content, &preferStream, wantTitle, op)
 		if failure != nil {
-			return foldRejected, t.summaryFailure(ctx, required, failure, "")
+			return foldRejected, t.summaryFailure(ctx, op, required, failure, "")
 		}
 		if wantTitle {
 			var title string
@@ -308,7 +323,7 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleRespon
 			}
 		}
 		if rejection, failure := localSummaryRefusal(text, plan.MaxSummaryLength); failure != nil {
-			return foldRejected, t.summaryFailure(ctx, required, failure, rejection)
+			return foldRejected, t.summaryFailure(ctx, op, required, failure, rejection)
 		}
 		if pendingParts := len(plan.Segments) - i - 1; pendingParts > 0 {
 			var validation struct {
@@ -318,10 +333,11 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleRespon
 			}
 			part := map[string]any{"session": t.session, "revision": t.revision, "summary": text, "requiredRefs": plan.RequiredRefs[s.StartID], "remainingTokens": plan.SourceTokens, "pendingParts": pendingParts}
 			if err := t.p.kernelCall(ctx, "validateSummaryPart", part, &validation); err != nil {
+				t.reportSummary(ctx, "failed", "", op)
 				return foldUndecided, engineFailure(err)
 			}
 			if !validation.OK {
-				return foldRejected, t.summaryFailure(ctx, required, kernelError("compression_refused", validation.Feedback, 422), "")
+				return foldRejected, t.summaryFailure(ctx, op, required, kernelError("compression_refused", validation.Feedback, 422), "")
 			}
 			plan.SourceTokens -= validation.UsedTokens
 		}
@@ -329,6 +345,9 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleRespon
 	}
 	fields["name"] = "compress"
 	fields["auxiliarySummary"] = true
+	if receipt := op.receipt(); receipt != nil {
+		fields["foldReceipt"] = receipt
+	}
 	fields["args"] = map[string]any{"content": ranges}
 	var result struct {
 		OK       bool
@@ -339,9 +358,9 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleRespon
 		return foldUndecided, engineFailure(e)
 	}
 	if !result.OK {
-		return foldRejected, t.summaryFailure(ctx, required, kernelError("compression_refused", result.Feedback, 422), "")
+		return foldRejected, t.summaryFailure(ctx, op, required, kernelError("compression_refused", result.Feedback, 422), "")
 	}
-	t.reportSummary(ctx, "saved", "")
+	t.reportSummary(ctx, "saved", "", nil)
 	// The worker's own marker confirms the fold it just applied; the next visible
 	// answer carries it and nothing is invented when the worker sends none.
 	t.marker = result.Marker
@@ -352,8 +371,8 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleRespon
 // reported as failed and is never replaced by the conversation model: a
 // proactive attempt leaves an ordinary request behind, a real overflow ends with
 // a bounded refusal.
-func (t *kernelTurn) summaryFailure(ctx context.Context, required bool, failure *rpcError, rejection summaryRejection) *rpcError {
-	t.reportSummary(ctx, "failed", rejection)
+func (t *kernelTurn) summaryFailure(ctx context.Context, op *foldOperation, required bool, failure *rpcError, rejection summaryRejection) *rpcError {
+	t.reportSummary(ctx, "failed", rejection, op)
 	if !required && (t.summaryModel != "" || failure.Code == "compression_refused") {
 		return nil
 	}

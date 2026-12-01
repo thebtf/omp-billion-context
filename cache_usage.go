@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -21,6 +23,83 @@ type providerCacheUsage struct {
 	// the provider's own hit/miss counters, or a positive cached count next to
 	// the total it belongs to. An absent Miss means "not measured", never zero.
 	Miss *int64 `json:"missTokens,omitempty"`
+}
+
+// maxFoldReceiptCalls bounds one operation's receipt. A batch of at most eight
+// segments with one JSON attempt and one stream retry each fits inside it.
+const maxFoldReceiptCalls = 16
+
+// foldReceiptCall is what one auxiliary call reported about itself. A field the
+// provider left out stays absent: silence is not a measured zero.
+type foldReceiptCall struct {
+	InputTokens     *int64 `json:"inputTokens,omitempty"`
+	OutputTokens    *int64 `json:"outputTokens,omitempty"`
+	InputLowerBound *int64 `json:"inputLowerBound,omitempty"`
+}
+
+// foldReceipt names one bili summary operation and the calls it actually sent.
+// The id is local to the operation: a child model call carries no CPA or tracer
+// request id that could be tied back to the caller's own request.
+type foldReceipt struct {
+	ID    string            `json:"id"`
+	Calls []foldReceiptCall `json:"calls"`
+}
+
+// foldOperation collects the receipts of one summary operation. A slot is
+// reserved before its call is sent, so the order follows the sends even when two
+// callbacks finish in the other order.
+type foldOperation struct {
+	id     string
+	mu     sync.Mutex
+	calls  []foldReceiptCall
+	broken bool
+}
+
+func newFoldOperation() *foldOperation {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil
+	}
+	return &foldOperation{id: hex.EncodeToString(id[:])}
+}
+
+func (o *foldOperation) reserve() int {
+	if o == nil {
+		return -1
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.calls) >= maxFoldReceiptCalls {
+		// A truncated list would claim the operation sent fewer calls than it did.
+		o.broken = true
+		return -1
+	}
+	o.calls = append(o.calls, foldReceiptCall{})
+	return len(o.calls) - 1
+}
+
+func (o *foldOperation) set(index int, call foldReceiptCall) {
+	if o == nil || index < 0 {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if index < len(o.calls) {
+		o.calls[index] = call
+	}
+}
+
+// receipt reports the operation only after it sent at least one call.
+func (o *foldOperation) receipt() *foldReceipt {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.broken || len(o.calls) == 0 {
+		return nil
+	}
+	return &foldReceipt{ID: o.id, Calls: slices.Clone(o.calls)}
 }
 
 // usageCount keeps the difference between a field the provider left out and one
@@ -102,8 +181,9 @@ func (s *jsonScan) feed(b []byte) bool {
 }
 
 type wireUsage struct {
+	fold                                bool
 	chatReceipt, responseReceipt        providerCacheUsage
-	input, read, write                  usageCount
+	input, read, write, output          usageCount
 	frame                               sseFrame
 	pending, body                       []byte
 	bodyScan                            jsonScan
@@ -176,7 +256,7 @@ func detailCounts(raw json.RawMessage) (usageCount, usageCount) {
 
 func (u *wireUsage) clearReceipt() {
 	u.chatReceipt, u.responseReceipt = providerCacheUsage{}, providerCacheUsage{}
-	u.input, u.read, u.write = usageCount{}, usageCount{}, usageCount{}
+	u.input, u.read, u.write, u.output = usageCount{}, usageCount{}, usageCount{}, usageCount{}
 }
 
 func (u *wireUsage) packet(data []byte) {
@@ -219,6 +299,15 @@ func (u *wireUsage) packet(data []byte) {
 		return
 	}
 	input := cacheCount(fields["input_tokens"])
+	var output usageCount
+	if u.fold {
+		counts, unique := receiptObject(raw, "output_tokens", "completion_tokens")
+		if unique {
+			output = combine(cacheCount(counts["output_tokens"]), cacheCount(counts["completion_tokens"]))
+		} else {
+			output = usageCount{seen: true}
+		}
+	}
 	read := cacheCount(fields["cache_read_input_tokens"])
 	write := combine(cacheCount(fields["cache_creation_input_tokens"]), cacheCount(fields["cache_write_tokens"]))
 	hit, miss := cacheCount(fields["prompt_cache_hit_tokens"]), cacheCount(fields["prompt_cache_miss_tokens"])
@@ -229,6 +318,10 @@ func (u *wireUsage) packet(data []byte) {
 	// Messages deltas update a subset of the start event. Chat and Responses usage objects are snapshots instead.
 	if !bytes.Equal(root["type"], []byte(`"message_delta"`)) {
 		u.input, u.read, u.write = input, read, write
+		u.output = output
+		if bytes.Equal(root["type"], []byte(`"message_start"`)) {
+			u.output = usageCount{}
+		}
 		return
 	}
 	if input.seen {
@@ -239,6 +332,9 @@ func (u *wireUsage) packet(data []byte) {
 	}
 	if write.seen {
 		u.write = write
+	}
+	if output.seen {
+		u.output = output
 	}
 }
 
@@ -252,6 +348,38 @@ func (u *wireUsage) sample(format protocol) providerCacheUsage {
 		return anthropicSample(u.input, u.read, u.write)
 	}
 	return providerCacheUsage{}
+}
+
+// receiptCall reports what one sent call measured. A part the record left out
+// stays absent. Claude's input_tokens counts only the uncached input, so on its
+// own it proves a lower bound of the input and never a total.
+//
+// A zero is dropped from every field. Upstream translators synthesize
+// input_tokens: 0 and output_tokens: 0 when the provider reported no usage, so a
+// zero here cannot be told apart from that placeholder; a lower bound of zero
+// carries no information either. Dropping it leaves the count unknown instead of
+// asserting a measurement nobody made.
+func (u *wireUsage) receiptCall(format protocol) foldReceiptCall {
+	positive := func(value *int64) *int64 {
+		if value == nil || *value <= 0 {
+			return nil
+		}
+		return value
+	}
+	call := foldReceiptCall{InputTokens: positive(u.sample(format).Input), OutputTokens: positive(u.output.known())}
+	if format == claude && call.InputTokens == nil && !u.input.broken() && !u.read.broken() && !u.write.broken() {
+		var bound int64
+		for _, part := range []usageCount{u.input, u.read, u.write} {
+			if n := part.known(); n != nil {
+				if *n > maxCacheToken-bound {
+					return call
+				}
+				bound += *n
+			}
+		}
+		call.InputLowerBound = positive(&bound)
+	}
+	return call
 }
 
 // openaiSample reports an OpenAI-shaped record. The total is kept whenever the
@@ -461,20 +589,24 @@ type firstReplayReceipt struct {
 	Boundary *replayBoundary `json:"boundary"`
 }
 
-func (p *plugin) cacheObserved(ctx context.Context, session string, format protocol, phase, projection string, receipt *firstReplayReceipt, base hostCall) (hostCall, func(bool)) {
+func (p *plugin) cacheObserved(ctx context.Context, session string, format protocol, phase, projection string, receipt *firstReplayReceipt, op *foldOperation, base hostCall) (hostCall, func(bool)) {
 	// A relay with no accounting target has nothing to report: without a session
 	// there is no engine to start, and starting one would fail every call.
 	if session == "" {
 		return base, func(bool) {}
 	}
 	var mu sync.Mutex
-	var usage wireUsage
+	usage := wireUsage{fold: op != nil}
+	slot := -1
 	var once sync.Once
 	commit := func(completed bool) {
 		once.Do(func() {
 			mu.Lock()
 			usage.finish()
 			sample := usage.sample(format)
+			if slot >= 0 && completed {
+				op.set(slot, usage.receiptCall(format))
+			}
 			mu.Unlock()
 			reportParent := ctx
 			if receipt != nil {
@@ -486,6 +618,9 @@ func (p *plugin) cacheObserved(ctx context.Context, session string, format proto
 		})
 	}
 	return func(method string, payload, into any) *rpcError {
+		if op != nil && (method == hostModelExecute || method == hostModelExecuteStream) {
+			slot = op.reserve()
+		}
 		failure := base(method, payload, into)
 		switch method {
 		case hostModelExecute:
