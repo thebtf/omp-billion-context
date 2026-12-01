@@ -80,7 +80,8 @@ func TestRejectedStreamOpenRecordsOneCacheObservation(t *testing.T) {
 			}), nil
 		}
 		t.Cleanup(p.shutdown)
-		observe, _ := p.cacheObserved(context.Background(), strings.Repeat("a", 64), chat, "turn", "base", nil, nil, func(method string, _ any, into any) *rpcError {
+		op := newFoldOperation()
+		observe, _ := p.cacheObserved(context.Background(), strings.Repeat("a", 64), chat, "auxiliary", "", nil, op, func(method string, _ any, into any) *rpcError {
 			if method == hostModelExecuteStream {
 				*into.(*hostModelResponse) = hostModelResponse{StatusCode: tc.status, StreamID: tc.id, Body: []byte(tc.body)}
 			}
@@ -90,6 +91,12 @@ func TestRejectedStreamOpenRecordsOneCacheObservation(t *testing.T) {
 		observe(hostModelExecuteStream, nil, &reply)
 		if len(observations) != 1 {
 			t.Fatalf("status %d: no immediate observation", tc.status)
+		}
+		if tc.status == http.StatusBadGateway {
+			receipt := op.receipt()
+			if receipt == nil || len(receipt.Calls) != 1 || receipt.Calls[0].InputTokens == nil || *receipt.Calls[0].InputTokens != 4 {
+				t.Fatal("the rejected stream open lost the usage in its HTTP response", receipt)
+			}
 		}
 		read := observations[0].Read
 		if (read != nil) != tc.zero || (read != nil && *read != 0) {

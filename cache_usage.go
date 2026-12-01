@@ -637,7 +637,7 @@ func (p *plugin) cacheObserved(ctx context.Context, session string, format proto
 				if ok && response != nil {
 					mu.Lock()
 					usage.packet(response.Body)
-					terminalReceipt = failure == nil && response.StatusCode != 0 && response.StreamID == ""
+					terminalReceipt = failure == nil && response.StatusCode != 0
 					mu.Unlock()
 				}
 				commit(false)
