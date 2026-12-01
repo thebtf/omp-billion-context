@@ -41,6 +41,46 @@ function matchesSummaryPlan(before, after, planned) {
 	});
 }
 
+// summarySegments supplies at most 32 disjoint ranges. Find an affordable
+// batch before paying for any of its kernel previews.
+function shortProposal(pool, minimum, remaining, verified) {
+	if (pool.reduce((n, s) => n + s.rawChars, 0) < minimum) return null;
+	const costs = new Float64Array(maxSummarySegments * minimum).fill(Infinity);
+	const picks = new Uint32Array(costs.length);
+	costs[0] = 0;
+	let best, seenChars = 0;
+	for (let i = 0; i < pool.length; i++) {
+		const segment = pool[i], bit = 1 << i;
+		const charge = segment.work * (verified.has(segment) ? 1 : 2);
+		for (let count = Math.min(i, (best?.count ?? maxSummarySegments) - 1); count >= 0; count--) {
+			const slot = count * minimum;
+			for (let raw = count ? 1 : 0, end = count ? seenChars : 0; raw <= end; raw++) {
+				const work = costs[slot + raw] + charge;
+				if (work > remaining) continue;
+				const chars = raw + segment.rawChars;
+				if (chars >= minimum) {
+					const size = count + 1;
+					if (!best || size < best.count || size === best.count && (chars > best.chars || chars === best.chars && work < best.work)) {
+						best = { count: size, chars, work, pick: picks[slot + raw] | bit };
+					}
+				} else if (count + 1 < maxSummarySegments) {
+					const next = slot + minimum + chars;
+					if (work < costs[next]) {
+						costs[next] = work;
+						picks[next] = picks[slot + raw] | bit;
+					}
+				}
+			}
+		}
+		seenChars = Math.min(minimum - 1, seenChars + segment.rawChars);
+		// Ranges at the same cost get the same chance to contribute.
+		if (best && pool[i + 1]?.work !== segment.work) {
+			return { work: best.work, segments: pool.filter((_, n) => best.pick & (1 << n)) };
+		}
+	}
+	return null;
+}
+
 function planSummaries(record, messages, config, protectedMessageIds, proactive) {
 	const { state } = record;
 	const minimum = config.compress.minCompressRange;
@@ -49,10 +89,9 @@ function planSummaries(record, messages, config, protectedMessageIds, proactive)
 		...segment,
 		work: messages.length * (segment.end - segment.start + state.blocks.length + 2) + retainedIds,
 	}));
-	const shortPossible = !proactive && candidates.reduce((n, segment) => n + (segment.rawChars < minimum ? segment.rawChars : 0), 0) >= minimum;
 	// Required recovery considers both standalone ranges and batches. Keep the
 	// ordinary advisory path in conversation order to preserve its fold boundary.
-	if (!proactive) candidates.sort((a, b) => a.work - b.work || Number(a.rawChars < minimum) - Number(b.rawChars < minimum) || a.start - b.start);
+	if (!proactive) candidates.sort((a, b) => a.work - b.work || a.start - b.start);
 
 	// The pinned core scans the history per covered item and clones its state per probe.
 	let remaining = 8_000_000;
@@ -67,25 +106,51 @@ function planSummaries(record, messages, config, protectedMessageIds, proactive)
 		const folded = core.applyCompression({ messages, state, config, ranges, protectedMessageIds });
 		return !folded.result.errors.length && matchesSummaryPlan(state, folded.state, planned);
 	};
-	const structural = { ...config, compress: { ...config.compress, minCompressRange: 0 } };
-	const within = (segment, batch) => batch.some(other => segment.start <= other.end && other.start <= segment.end);
-	const byStart = (a, b) => a.start - b.start;
-	const strong = [], short = [];
-	let shortChars = 0, fallback = [];
-	for (const segment of candidates) {
-		if (segment.rawChars >= minimum) {
-			if (within(segment, strong) || !fits([segment], config)) continue;
-			if (proactive) return [segment];
-			strong.push(segment);
-			if (strong.length === maxSummarySegments) break;
-		} else if (shortPossible && !strong.length && shortChars < minimum && short.length < maxSummarySegments
-			&& !within(segment, short) && fits([segment], structural)) {
-			short.push(segment);
-			shortChars += segment.rawChars;
-			if (shortChars >= minimum && fits(short.sort(byStart), config)) fallback = short;
-		}
+	if (proactive) {
+		const segment = candidates.find(s => s.rawChars >= minimum && fits([s], config));
+		return segment ? [segment] : [];
 	}
-	if (!strong.length) return fallback;
+
+	const structural = { ...config, compress: { ...config.compress, minCompressRange: 0 } };
+	const byStart = (a, b) => a.start - b.start;
+	const short = candidates.filter(s => s.rawChars < minimum), verified = new Set();
+	const propose = () => shortProposal(short, minimum, remaining, verified);
+	let proposal = propose(), fallback = [];
+	const verifyFallback = beforeWork => {
+		while (proposal) {
+			if (proposal.work > remaining) {
+				proposal = propose();
+				continue;
+			}
+			if (proposal.work >= beforeWork) return;
+			const rejected = proposal.segments.find(segment => {
+				if (verified.has(segment)) return false;
+				if (!fits([segment], structural)) return true;
+				verified.add(segment);
+				return false;
+			});
+			if (rejected) {
+				short.splice(short.indexOf(rejected), 1);
+				proposal = propose();
+				continue;
+			}
+			const batch = proposal.segments.sort(byStart);
+			if (fits(batch, config)) fallback = batch;
+			proposal = null;
+		}
+	};
+	const strong = [];
+	for (const segment of candidates) {
+		if (segment.rawChars < minimum) continue;
+		if (!strong.length) verifyFallback(segment.work);
+		if (!fits([segment], config)) continue;
+		strong.push(segment);
+		if (strong.length === maxSummarySegments) break;
+	}
+	if (!strong.length) {
+		verifyFallback(Infinity);
+		return fallback;
+	}
 	strong.sort(byStart);
 	return strong.length === 1 || fits(strong, config) ? strong : strong.slice(0, 1);
 }

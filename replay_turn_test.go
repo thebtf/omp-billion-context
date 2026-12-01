@@ -102,11 +102,24 @@ func TestLateModelResultCannotCommitToolFold(t *testing.T) {
 }
 
 func TestUntrackedChatKeepsTheConfirmedHandoffWithoutRewritingStream(t *testing.T) {
-	for _, complete := range []bool{false, true} {
-		t.Run(map[bool]string{false: "unfinished", true: "confirmed"}[complete], func(t *testing.T) {
+	const stop = "data: {\"choices\":[{\"index\":0,\"finish_reason\":\"stop\"}]}\n\n"
+	const done = "data: [DONE]\n\n"
+	for _, tc := range []struct {
+		name     string
+		tail     []string
+		recorded string
+	}{
+		{name: "unfinished"},
+		{name: "confirmed", tail: []string{stop + done}, recorded: "Visible refusal"},
+		{name: "late error envelope", tail: []string{stop + "data: {\"err", "or\":{\"message\":\"provider failed\"}}\n\n"}},
+		{name: "named error after done", tail: []string{stop, done, "event: error\n", "data: {}"}},
+		{name: "usage trailer", tail: []string{stop, `{"choices":[],"usage":{"prompt_tokens":12}}`, done}, recorded: "Visible refusal"},
+		{name: "oversized terminal trailer", tail: []string{stop, "data: " + strings.Repeat("x", maxSSEFrameBytes)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			frames := [][]byte{[]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"Visible refusal\"}}]}\n\n")}
-			if complete {
-				frames = append(frames, []byte("data: {\"choices\":[{\"index\":0,\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+			for _, frame := range tc.tail {
+				frames = append(frames, []byte(frame))
 			}
 			var sent [][]byte
 			var recorded string
@@ -146,8 +159,8 @@ func TestUntrackedChatKeepsTheConfirmedHandoffWithoutRewritingStream(t *testing.
 			if calls != 1 || !reflect.DeepEqual(sent, frames) {
 				t.Fatalf("calls=%d, altered raw stream: %q", calls, sent)
 			}
-			if complete && (failure != nil || recorded != "Visible refusal") || !complete && (failure == nil || recorded != "") {
-				t.Fatalf("complete=%v, recorded=%q, failure=%+v", complete, recorded, failure)
+			if (failure == nil) != (len(tc.tail) > 0) || recorded != tc.recorded {
+				t.Fatalf("recorded=%q want=%q failure=%+v", recorded, tc.recorded, failure)
 			}
 		})
 	}

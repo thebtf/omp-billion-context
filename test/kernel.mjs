@@ -986,6 +986,46 @@ for (const shortFallback of [false, true]) test(shortFallback ? 'an expensive re
 	assert.equal((await detail()).blocks.length, segments.length);
 });
 
+test('eight cheap short ranges cannot displace a qualifying recovery batch', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-batch-slots-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '9e'.repeat(32);
+	const messages = [{ role: 'user', content: 'Keep both reports and all user turns.' }];
+	const separate = i => messages.push({ role: 'user', content: `Boundary ${i}` }, { role: 'assistant', content: String(i).repeat(129000) }, { role: 'user', content: `Next ${i}` });
+	for (const [i, char] of ['A', 'B'].entries()) {
+		messages.push({ role: 'assistant', content: char.repeat(2495) });
+		messages.push(...Array.from({ length: 63 }, (_, j) => ({ role: 'user', content: `Preserve ${i} prompt ${j}` })));
+		messages.push({ role: 'assistant', content: char.repeat(2495) });
+		separate(i);
+	}
+	const name = 'lookup'.padEnd(64, '_');
+	for (let batch = 0; batch < 8; batch++) {
+		const calls = Array.from({ length: 30 }, (_, i) => ({ id: `c${batch}_${i}`, type: 'function', function: { name, arguments: '{}' } }));
+		messages.push({ role: 'assistant', content: null, tool_calls: calls });
+		messages.push(...calls.map(call => ({ role: 'tool', tool_call_id: call.id, content: 'ok' })));
+		separate(batch + 2);
+	}
+	messages.push(...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `Recent ${i}` })));
+	const req = { session, format: 'openai', body: { model: 'main', messages } };
+	await api({ op: 'configure', summaryModel: 'small' });
+	await api({ ...req, op: 'prepare' });
+	const detail = () => api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
+	const before = await detail();
+	const plan = () => api({ ...req, op: 'overflow', proactive: false });
+	const { segments } = await plan();
+	assert.equal(segments.length, 2);
+	assert.match(segments[0].content, /A{2495}/);
+	assert.match(segments[1].content, /B{2495}/);
+	assert.deepEqual((await plan()).segments, segments);
+	assert.deepEqual(await detail(), before);
+	const ranges = segments.map(({ startId, endId }) => ({ startId, endId, summary: auxSummary }));
+	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: ranges } });
+	assert.equal(fold.ok, true, fold.feedback);
+	assert.equal((await detail()).blocks.length, 2);
+	const projected = (await api({ ...req, op: 'prepare' })).body.messages;
+	assert.deepEqual(projected.filter(m => typeof m.content === 'string' && m.content.startsWith('Preserve ')), messages.filter(m => typeof m.content === 'string' && m.content.startsWith('Preserve ')));
+	assert.doesNotMatch(JSON.stringify(projected), /A{2495}|B{2495}/);
+});
+
 for (const standalone of [true, false]) test(standalone ? 'required recovery does not delegate a short range when a strong standalone range exists' : 'structural filtering leaves a qualifying batch even when its parts cannot fold alone', async t => {
 	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-aggregate-range-')); t.after(() => rm(dir, { recursive: true, force: true }));
 	const api = createHost(dir), session = '8b'.repeat(32);
