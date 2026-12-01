@@ -822,23 +822,50 @@ for (const format of ['openai', 'claude', 'openai-response']) test(`${format}: a
 	if (format !== 'claude') assert.equal(next.prompt_cache_key, 'explicit');
 });
 
-test('a dedicated fold that does not shrink the context is refused and records no block', async t => {
+test('a caller-owned compress leaves no automatic plan even with a separate model', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-owned-compress-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir);
+	const tool = name => ({ type: 'function', function: { name, parameters: { type: 'object' } } });
+	const body = auxBody('openai');
+	for (const [i, summaryModel, names] of [[1, '', ['compress']], [2, 'small', ['compress']], [3, 'small', ['compress', 'acp_status']]]) {
+		const req = { session: ('2' + i).repeat(32), format: 'openai', summaryModel, body: { ...body, tools: names.map(tool) } };
+		assert.notEqual((await api({ ...req, op: 'prepare' })).foldRecommended, true);
+		for (const proactive of [false, true]) assert.deepEqual((await api({ ...req, op: 'overflow', proactive })).segments, []);
+		await assert.rejects(api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: [{ startId: 'm00002', endId: 'm00008', summary: auxSummary }] } }), /Tool belongs to the calling client/);
+	}
+	const control = { session: '24'.repeat(32), format: 'openai', body: { ...body, tools: [tool('acp_status')] } };
+	await api({ ...control, op: 'prepare' });
+	assert((await api({ ...control, op: 'overflow' })).segments.length > 0);
+});
+
+for (const dedicated of [true, false]) test(`${dedicated ? 'dedicated' : 'automatic'} auxiliary folds must reduce context`, async t => {
 	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-gain-')); t.after(() => rm(dir, { recursive: true, force: true }));
 	const api = createHost(dir); const body = auxBody('openai'); const req = { session: 'd2'.repeat(32), format: 'openai', body };
-	await api({ op: 'configure', summaryModel: 'vendor/aux' });
+	const summaryModel = dedicated ? 'vendor/aux' : '';
+	await api({ op: 'configure', summaryModel });
 	await api({ op: 'prepare', ...req });
 	const plan = await api({ ...req, op: 'overflow' }); const { startId, endId } = plan.segments[0];
 	// A summary that costs more tokens than the range it replaces must not become a fold.
-	const heavy = await api({ ...req, op: 'tool', name: 'compress', dedicated: true, summaryModel: 'vendor/aux', args: { content: [{ startId, endId, summary: '決'.repeat(19900) }] } });
+	const args = { content: [{ startId, endId, summary: '決'.repeat(19900) }] };
+	const heavy = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, summaryModel, args });
 	assert.equal(heavy.ok, false); assert.equal(heavy.marker, undefined);
 	assert.match(heavy.feedback, /did not reduce the measured context/);
 	assert.equal((await api({ op: 'dashboard', target: `/__bili/sessions/${req.session}/detail` })).blocks.length, 0, 'A refused fold leaves nothing behind');
-	const kept = await api({ ...req, op: 'tool', name: 'compress', dedicated: true, summaryModel: 'vendor/aux', args: { content: [{ startId, endId, summary: auxSummary }] } });
+	if (!dedicated) {
+		const messages = [{ role: 'user', content: 'Save the decisions' }, { role: 'assistant', content: 'Earlier decision '.repeat(400) }, ...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `keep ${i}` })), { role: 'user', content: auxAsk }];
+		const manual = { ...req, session: '25'.repeat(32), body: { ...req.body, messages } };
+		await api({ ...manual, op: 'prepare' });
+		const { segments: [range] } = await api({ ...manual, op: 'overflow' });
+		const result = await api({ ...manual, op: 'tool', name: 'compress', args: { content: [{ startId: range.startId, endId: range.endId, summary: args.content[0].summary }] } });
+		assert.equal(result.ok, true, result.feedback);
+		assert.match(result.feedback, /tokens added/);
+	}
+	const kept = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, summaryModel, args: { content: [{ startId, endId, summary: auxSummary }] } });
 	assert.equal(kept.ok, true, kept.feedback);
 	const detail = await api({ op: 'dashboard', target: `/__bili/sessions/${req.session}/detail` });
 	assert.equal(detail.blocks.length, 1); assert(detail.session.tokensSaved > 0);
 	// A range the worker did not plan is refused even when it would be positive.
-	const offPlan = await api({ ...req, op: 'tool', name: 'compress', dedicated: true, summaryModel: 'vendor/aux', args: { content: [{ startId: 'm00013', endId: 'm00014', summary: auxSummary }] } });
+	const offPlan = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, summaryModel, args: { content: [{ startId: 'm00013', endId: 'm00014', summary: auxSummary }] } });
 	assert.equal(offPlan.ok, false);
 });
 
@@ -1040,6 +1067,7 @@ test('eight cheap short ranges cannot displace a qualifying recovery batch', asy
 		messages.push(...calls.map(call => ({ role: 'tool', tool_call_id: call.id, content: 'ok' })));
 		separate(batch + 2);
 	}
+	messages[1].content = 'Build failed with E_BUILD_FAILED. '.padEnd(2495, 'A');
 	messages.push(...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `Recent ${i}` })));
 	const req = { session, format: 'openai', body: { model: 'main', messages } };
 	await api({ op: 'configure', summaryModel: 'small' });
@@ -1047,13 +1075,19 @@ test('eight cheap short ranges cannot displace a qualifying recovery batch', asy
 	const detail = () => api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
 	const before = await detail();
 	const plan = () => api({ ...req, op: 'overflow', proactive: false });
-	const { segments } = await plan();
+	const { segments, requiredRefs } = await plan();
 	assert.equal(segments.length, 2);
-	assert.match(segments[0].content, /A{2495}/);
+	assert.match(segments[0].content, /A{2450}/);
 	assert.match(segments[1].content, /B{2495}/);
 	assert.deepEqual((await plan()).segments, segments);
+	assert.deepEqual(requiredRefs[segments[0].startId], ['E_BUILD_FAILED']);
+	const check = summary => api({ op: 'validateSummaryPart', session, summary, requiredRefs: requiredRefs[segments[0].startId] });
+	const evidence = 'Build failed with E_BUILD_FAILED. ';
+	assert.match((await check(evidence.padEnd(49, 'x'))).feedback, /too short/);
+	assert.match((await check(auxSummary + ' E_BUILD_FAILED2')).feedback, /omitted a concrete identifier/);
+	assert.equal((await check(evidence.padEnd(48, 'x') + '😀')).ok, true);
 	assert.deepEqual(await detail(), before);
-	const ranges = segments.map(({ startId, endId }) => ({ startId, endId, summary: auxSummary }));
+	const ranges = segments.map(({ startId, endId }, i) => ({ startId, endId, summary: i === 0 ? auxSummary + ' ' + evidence : auxSummary }));
 	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: ranges } });
 	assert.equal(fold.ok, true, fold.feedback);
 	assert.equal((await detail()).blocks.length, 2);

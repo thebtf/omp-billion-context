@@ -29,12 +29,15 @@ func (s *replayStreamEnd) event(name string, data []byte) {
 	var e struct {
 		Type    string
 		Error   *json.RawMessage
-		Usage   *json.RawMessage
 		Choices []struct {
 			Finish string `json:"finish_reason"`
 		}
 	}
+	if len(data) == 0 {
+		return
+	}
 	if json.Unmarshal(data, &e) != nil {
+		s.answer = nil
 		return
 	}
 	if e.Type == "error" || e.Error != nil {
@@ -46,8 +49,8 @@ func (s *replayStreamEnd) event(name string, data []byte) {
 	case claude:
 		s.terminal = s.terminal || e.Type == "message_stop"
 	case chat:
-		if s.answer != nil && len(e.Choices) > 0 {
-			s.captureChatAnswer(data, e.Usage != nil)
+		if s.answer != nil {
+			s.captureChatAnswer(data)
 		}
 		for _, c := range e.Choices {
 			if c.Finish != "" {
@@ -58,44 +61,71 @@ func (s *replayStreamEnd) event(name string, data []byte) {
 	}
 }
 
-func (s *replayStreamEnd) captureChatAnswer(data []byte, hasUsage bool) {
-	var frame struct {
-		Choices []struct {
-			Index  int             `json:"index"`
-			Finish string          `json:"finish_reason"`
-			Delta  json.RawMessage `json:"delta"`
-		}
-	}
-	if json.Unmarshal(data, &frame) != nil || len(frame.Choices) != 1 || frame.Choices[0].Index != 0 {
+func (s *replayStreamEnd) captureChatAnswer(data []byte) {
+	frame, ok := exactReplayObject(data)
+	if !ok {
 		s.answer = nil
 		return
 	}
-	choice := frame.Choices[0]
+	var choices []json.RawMessage
+	if raw := frame["choices"]; raw != nil && json.Unmarshal(raw, &choices) != nil || len(choices) > 1 {
+		s.answer = nil
+		return
+	}
+	if len(choices) == 0 {
+		return
+	}
+	choice, ok := exactReplayObject(choices[0])
+	if !ok {
+		s.answer = nil
+		return
+	}
+	var index int
+	var finish string
+	if raw := choice["index"]; raw != nil && (json.Unmarshal(raw, &index) != nil || index != 0) {
+		s.answer = nil
+		return
+	}
+	if raw := choice["finish_reason"]; raw != nil && json.Unmarshal(raw, &finish) != nil {
+		s.answer = nil
+		return
+	}
+	rawDelta := choice["delta"]
+	var fields map[string]json.RawMessage
+	if len(rawDelta) > 0 && !bytes.Equal(rawDelta, []byte("null")) {
+		fields, ok = exactReplayObject(rawDelta)
+		if !ok {
+			s.answer = nil
+			return
+		}
+	}
 	if s.terminal {
 		// CPA can translate a provider's cumulative usage update into another
 		// choice-zero chunk with no new delta and the same stop reason.
-		var delta map[string]json.RawMessage
-		if s.chatFinish == "" || (choice.Finish != s.chatFinish && !(choice.Finish == "" && hasUsage)) ||
-			(len(choice.Delta) > 0 && (json.Unmarshal(choice.Delta, &delta) != nil || len(delta) > 0)) {
+		usage := frame["usage"]
+		hasUsage := len(usage) > 0 && !bytes.Equal(usage, []byte("null"))
+		if len(fields) > 0 || s.chatFinish == "" || (finish != s.chatFinish && !(finish == "" && hasUsage)) {
 			s.answer = nil
 		}
 		return
 	}
-	var delta struct {
-		Content string            `json:"content"`
-		Refusal string            `json:"refusal"`
-		Tools   []json.RawMessage `json:"tool_calls"`
+	if len(fields) > 0 {
+		var delta struct {
+			Content string            `json:"content"`
+			Refusal string            `json:"refusal"`
+			Tools   []json.RawMessage `json:"tool_calls"`
+		}
+		if json.Unmarshal(rawDelta, &delta) != nil {
+			s.answer = nil
+			return
+		}
+		s.answer.add(delta.Content)
+		s.answer.add(delta.Refusal)
+		s.external = s.external || len(delta.Tools) > 0
 	}
-	if len(choice.Delta) > 0 && json.Unmarshal(choice.Delta, &delta) != nil {
-		s.answer = nil
-		return
-	}
-	s.answer.add(delta.Content)
-	s.answer.add(delta.Refusal)
-	s.external = s.external || len(delta.Tools) > 0
-	if choice.Finish != "" {
-		s.chatFinish = choice.Finish
-		s.answer.finish(chat, choice.Finish, s.external)
+	if finish != "" {
+		s.chatFinish = finish
+		s.answer.finish(chat, finish, s.external)
 	}
 }
 

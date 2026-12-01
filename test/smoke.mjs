@@ -38,7 +38,7 @@ let requestedFold = false;
 let repair;
 let streamTail;
 let preambleProbe = false;
-let dedicatedOverflow = false, declineSummary = false;
+let dedicatedOverflow = false, declineSummary = false, shortSummaryPart = false;
 const summaryAlias = 'synthetic-summary-alias', summaryTarget = 'synthetic-fast-target';
 const decision = 'Release on Friday only after both required checks pass.';
 const summaryReceipt = 'SUMMARY_FROM_B: ' + decision + ' The later task is still open.';
@@ -50,10 +50,11 @@ const summaryProvider = createServer(async (req, res) => {
 	const chunks = []; for await (const chunk of req) chunks.push(chunk);
 	const body = JSON.parse(Buffer.concat(chunks)); auxiliary.push(body);
 	const titleLine = body.messages?.[0]?.content?.includes('Session title:') ? `Session title: ${modelTitle}\n` : '';
+	const text = shortSummaryPart ? 'x'.repeat(49) : JSON.stringify(body.messages).includes(decision) ? summaryReceipt : 'The older synthetic work is complete. The latest user request must still be checked separately.';
 	res.writeHead(declineSummary ? 429 : 200, { 'content-type': 'application/json' });
 	return res.end(JSON.stringify(declineSummary ? { error: { code: 'rate_limit_error', message: 'Synthetic refusal' } } : {
 		id: 'synthetic-summary', object: 'chat.completion', model: body.model,
-		choices: [{ index: 0, message: { role: 'assistant', content: titleLine + (JSON.stringify(body.messages).includes(decision) ? summaryReceipt : 'The older synthetic work is complete. The latest user request must still be checked separately.') }, finish_reason: 'stop' }],
+		choices: [{ index: 0, message: { role: 'assistant', content: titleLine + text }, finish_reason: 'stop' }],
 		usage: { prompt_tokens: 500, completion_tokens: 24, total_tokens: 524 },
 	}));
 });
@@ -1284,6 +1285,37 @@ try {
 	assert.equal(auxiliary.length, beforePressureAux + 1);
 	assert.deepEqual(requests.at(-1).body.messages, nativeChatHistory, 'Chat replay with irreversible fields must keep the original CPA path');
 	console.log('CPA replay: the saved fold avoids a second advisory call, and a named or refused Chat history stays native');
+
+	dedicatedOverflow = true;
+	const splitHistory = [
+		{ role: 'user', content: 'Keep both reports.' },
+		{ role: 'assistant', content: decision.padEnd(4990, 'A') },
+		{ role: 'user', content: 'Keep the earlier decision.' },
+		{ role: 'assistant', content: 'x'.repeat(129000) },
+		{ role: 'user', content: 'Keep the later decision too.' },
+		{ role: 'assistant', content: decision.padEnd(4990, 'B') },
+		...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `User instruction ${i}` })),
+		{ role: 'user', content: 'Keep the active turn '.repeat(4000) },
+	];
+	for (const short of [true, false]) {
+		const mainStart = requests.length, auxStart = auxiliary.length;
+		shortSummaryPart = short;
+		const result = await call('chat/completions', { model, messages: splitHistory }, { 'x-acp-session': short ? 'dedicated-batch-too-short' : 'dedicated-batch-confirmed' });
+		const text = await result.text();
+		if (short) {
+			assert.equal(result.status, 413, text);
+			assert.equal(requests.length, mainStart + 1, 'No main retry after a refused part');
+			assert.equal(auxiliary.length, auxStart + 1, 'No second paid summary after a short first part');
+		} else {
+			assert.equal(result.status, 200, text);
+			assert.equal(requests.length, mainStart + 2, 'Main retry follows the saved two-part fold');
+			assert.equal(auxiliary.length, auxStart + 2);
+			const projected = JSON.stringify(requests.at(-1).body.messages);
+			assert(projected.includes(summaryReceipt) && projected.includes('Keep the later decision too.') && !/A{4000}|B{4000}/.test(projected));
+		}
+	}
+	dedicatedOverflow = false; shortSummaryPart = false;
+	console.log('CPA two-part recovery refused the first short summary before a second model call and accepted an independently valid batch');
 
 	for (const mode of ['proactive', 'overflow', 'refused']) {
 		const old = Array.from({ length: mode === 'proactive' ? 37 : 21 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${decision} Trace ${i}. ` + (`archive_${i}_ `).repeat(mode === 'proactive' ? 2700 : 260) }));

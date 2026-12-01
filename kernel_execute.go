@@ -421,7 +421,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			return nil, sidecarFailure(err)
 		}
 		if failure != nil {
-			if !summaryLost && !requiredTried && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
+			if !summaryLost && !requiredTried && !t.client["compress"] && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
 				requiredTried = true
 				applied, f := t.recoverOverflow(ctx, true)
 				if f != nil {

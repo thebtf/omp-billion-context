@@ -236,6 +236,7 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required bool) (bool, 
 		Segments         []overflowSection
 		TitleSegment     string
 		MaxSummaryLength int
+		RequiredRefs     map[string][]string
 	}
 	fields := t.overflowFields()
 	fields["proactive"] = !required
@@ -266,7 +267,7 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required bool) (bool, 
 	}
 	ranges := make([]map[string]string, 0, len(plan.Segments))
 	preferStream := false
-	for _, s := range plan.Segments {
+	for i, s := range plan.Segments {
 		wantTitle := t.summaryModel != "" && plan.TitleSegment != "" && s.StartID == plan.TitleSegment
 		text, failure := t.summarize(ctx, model, s.Content, &preferStream, wantTitle)
 		if failure == nil && wantTitle {
@@ -279,6 +280,18 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required bool) (bool, 
 		}
 		if failure == nil && exceedsSummaryLength(text, plan.MaxSummaryLength) {
 			failure = kernelError("compression_refused", "The generated summary exceeds the compression worker's length limit", 422)
+		}
+		if failure == nil && i+1 < len(plan.Segments) {
+			var validation struct {
+				OK       bool
+				Feedback string
+			}
+			part := map[string]any{"session": t.session, "summary": text, "requiredRefs": plan.RequiredRefs[s.StartID]}
+			if err := t.p.kernelCall(ctx, "validateSummaryPart", part, &validation); err != nil {
+				failure = engineFailure(err)
+			} else if !validation.OK {
+				failure = kernelError("compression_refused", validation.Feedback, 422)
+			}
 		}
 		if failure != nil {
 			return false, t.summaryFailure(ctx, required, model, failure)

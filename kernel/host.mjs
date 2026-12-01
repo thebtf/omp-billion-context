@@ -156,6 +156,16 @@ function planSummaries(record, messages, config, protectedMessageIds, proactive)
 	return strong.length === 1 || fits(strong, config) ? strong : strong.slice(0, 1);
 }
 
+function summaryPartError(text, refs, { minSummaryLength, maxSummaryLength }) {
+	if (text.length > maxSummaryLength) return `Summary has ${text.length} characters; limit ${maxSummaryLength}. Shorten it or split the range.`;
+	const length = text.trim().length;
+	if (length < minSummaryLength) return `Summary too short (${length} chars, min ${minSummaryLength}). The summary must capture the compressed range's key information.`;
+	for (const id of refs) {
+		if (!new RegExp('\\b' + id + '\\b').test(text)) return 'The summary omitted a concrete identifier from a constraint or error. No fold was saved.';
+	}
+	return '';
+}
+
 function acceptProof(record, proof) {
 	if (proof?.version !== 1 || !Number.isSafeInteger(proof.count) || proof.count <= 0 || !digest(proof.full) || !digest(proof.prefix) || !validTurn(proof.turn)) return false;
 	const saved = record.replay;
@@ -274,6 +284,12 @@ export function createHost(directory) {
 		if (!/^[0-9a-f]{64}$/.test(request.session)) throw new Error('Invalid session ID');
 		if (request.op === 'boundary') return store.boundary(request.session);
 		if (request.op === 'summaryAttempt') return store.summaryAttempt(request.session, request.model, request.outcome);
+		if (request.op === 'validateSummaryPart') {
+			const refs = request.requiredRefs ?? [];
+			if (typeof request.summary !== 'string' || !Array.isArray(refs) || refs.length > 12 || refs.some(ref => typeof ref !== 'string' || !/^[A-Z][A-Z0-9_-]{3,47}$/.test(ref))) throw new Error('Invalid summary validation input');
+			const feedback = summaryPartError(request.summary, refs, baseConfig.compress);
+			return { ok: !feedback, feedback };
+		}
 		if (request.op === 'handoffReply') {
 			const record = await store.get(request.session);
 			if (finishHandoff(record, request, store.handoffConsent)) await store.put(record);
@@ -338,13 +354,20 @@ export function createHost(directory) {
 		const summaryModel = typeof request.summaryModel === 'string' ? request.summaryModel : configuredModel;
 		const summaryEffort = typeof request.summaryModel === 'string' ? (request.summaryEffort ?? '') : configuredEffort;
 		const dedicated = request.dedicated === true || Boolean(summaryModel);
-		const tokens = messages.reduce((n, m) => n + defaultCountTokens(m.text ?? ''), 0);
 		const tools = adapter.tools.filter(t => !(request.body.tools ?? []).some(existing => nameOf(existing) === nameOf(t)));
+		const canAutoFold = tools.some(t => nameOf(t) === 'compress');
 		const protectedUserRefs = () => new Set(Array.from(users.keys(), id => record.state.messageRefs.byRaw[id]));
 		if (request.op === 'overflow') {
+			if (!canAutoFold) return { segments: [] };
 			const segments = planSummaries(record, messages, config, protectedUserRefs(), request.proactive);
-			return { segments: segments.map(({ startId, endId, content }) => ({ startId, endId, content })), maxSummaryLength: config.compress.maxSummaryLength, titleSegment: dedicated && wantsModelTitle(record) ? taskSegment(messages, segments) : '' };
+			return {
+				segments: segments.map(({ startId, endId, content }) => ({ startId, endId, content })),
+				maxSummaryLength: config.compress.maxSummaryLength,
+				titleSegment: dedicated && wantsModelTitle(record) ? taskSegment(messages, segments) : '',
+				requiredRefs: segments.length > 1 ? Object.fromEntries(segments.slice(0, -1).map(s => [s.startId, [...evidenceRefs(messages, s.ids)]])) : undefined,
+			};
 		}
+		const tokens = messages.reduce((n, m) => n + defaultCountTokens(m.text ?? ''), 0);
 		if (request.op === 'prepare') {
 			if (request.format === 'claude') {
 				decoded.toolResults = originalClaudeToolResults(request.body, messages);
@@ -391,15 +414,16 @@ export function createHost(directory) {
 			await store.put(record);
 			if (dedicated) {
 				const body = turn.state.blocks.some(b => b.active) ? dedicatedBody(request.format, request.body, decoded, projected) : request.body;
-				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), summaryModel, summaryEffort, foldRecommended: Boolean(nudge?.shouldInject && record.summaryRanges.length) };
+				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), summaryModel, summaryEffort, foldRecommended: canAutoFold && Boolean(nudge?.shouldInject && record.summaryRanges.length) };
 			}
 			if (request.singleResponse && request.format === 'openai-response') {
 				const body = turn.state.blocks.some(b => b.active) ? { ...request.body, input: patchResponsesInput(decoded, projected) } : request.body;
-				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), foldRecommended: nudge?.shouldInject === true && record.summaryRanges.length > 0 };
+				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), foldRecommended: canAutoFold && nudge?.shouldInject === true && record.summaryRanges.length > 0 };
 			}
 			return { body: encode(request.format, request.body, decoded, projected, request.feedback, tools), ...tracking, ...(handoffTurn ? { handoffTurn } : {}) };
 		}
-		if (!dedicated && !tools.some(t => nameOf(t) === request.name)) throw new Error('Tool belongs to the calling client');
+		const auxiliary = request.auxiliarySummary === true;
+		if (auxiliary && !canAutoFold || !dedicated && !tools.some(t => nameOf(t) === request.name)) throw new Error('Tool belongs to the calling client');
 		if (request.name === 'acp_status') {
 			const report = core.status(record.state, tokens, config);
 			return { ok: true, feedback: JSON.stringify(report).slice(0, 6000) };
@@ -419,11 +443,8 @@ export function createHost(directory) {
 		}
 		const { ranges, diagnostics } = parsed;
 		if (!diagnostics.ok || diagnostics.invalidItems || diagnostics.kind !== 'ok' || !ranges.length) return reject('Invalid range. Use content: [{startId:"m00001", endId:"m00006", summary:"..."}] with refs from this conversation.');
-		for (const range of ranges) {
-			if (range.summary.length > config.compress.maxSummaryLength) return reject(`Summary has ${range.summary.length} characters; limit ${config.compress.maxSummaryLength}. Shorten it or split the range.`);
-		}
 		let planned, protectedMessageIds;
-		if (dedicated || request.auxiliarySummary === true) {
+		if (dedicated || auxiliary) {
 			const candidates = new Map(summarySegments(record, messages, config).map(s => [s.startId + ':' + s.endId, s.ids]));
 			planned = new Map();
 			protectedMessageIds = protectedUserRefs();
@@ -432,8 +453,12 @@ export function createHost(directory) {
 				const ids = candidates.get(key);
 				if (!ids || planned.has(key)) return reject('The proposed fold no longer matches the safe segments for this turn.');
 				planned.set(key, ids);
-				const refs = evidenceRefs(messages, ids);
-				if ([...refs].some(id => !new RegExp('\\b' + id + '\\b').test(r.summary))) return reject('The summary omitted a concrete identifier from a constraint or error. No fold was saved.');
+				const feedback = summaryPartError(r.summary, evidenceRefs(messages, ids), config.compress);
+				if (feedback) return reject(feedback);
+			}
+		} else {
+			for (const range of ranges) {
+				if (range.summary.length > config.compress.maxSummaryLength) return reject(`Summary has ${range.summary.length} characters; limit ${config.compress.maxSummaryLength}. Shorten it or split the range.`);
 			}
 		}
 		const folded = core.applyCompression({ messages, state: structuredClone(record.state), config, ranges, protectedMessageIds });
@@ -447,10 +472,10 @@ export function createHost(directory) {
 		}
 		const before = foldSavings(record.state.blocks), after = foldSavings(folded.state.blocks);
 		const delta = before.complete && after.complete ? after.coverage.knownTokens - before.coverage.knownTokens : null;
-		if (dedicated && (delta === null || delta <= 0)) return reject('The proposed summary did not reduce the measured context. No fold was saved.');
+		if ((dedicated || auxiliary) && (delta === null || delta <= 0)) return reject('The proposed summary did not reduce the measured context. No fold was saved.');
 		const proposedTitle = dedicated && wantsModelTitle(record) ? cleanTitle(request.sessionTitle) : '';
 		if (proposedTitle) { record.title = proposedTitle; record.titleSource = 'model'; }
-		startPayback(record, additions, request.auxiliarySummary === true);
+		startPayback(record, additions, auxiliary);
 		markFold(record);
 		record.lastFoldAt = now;
 		// Kernel 0.0.101 clones compression state without the preceding replay identity.

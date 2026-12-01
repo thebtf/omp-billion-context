@@ -15,6 +15,8 @@ import (
 type hostTrace struct {
 	requests     []hostModelRequest
 	titleSegment string
+	requiredRefs map[string][]string
+	partFeedback func(summary string, refs []string) string
 	answer       func(req hostModelRequest) hostModelResponse
 }
 
@@ -64,7 +66,14 @@ func planTurn(t *testing.T, host *hostTrace, ops map[string]int, summaries *[]ma
 			case "overflow":
 				var proactive bool
 				_ = json.Unmarshal(request["proactive"], &proactive)
-				return map[string]any{"segments": plan(proactive), "titleSegment": host.titleSegment, "maxSummaryLength": 20_000}, ""
+				return map[string]any{"segments": plan(proactive), "titleSegment": host.titleSegment, "maxSummaryLength": 20_000, "requiredRefs": host.requiredRefs}, ""
+			case "validateSummaryPart":
+				var text string
+				var refs []string
+				_ = json.Unmarshal(request["summary"], &text)
+				_ = json.Unmarshal(request["requiredRefs"], &refs)
+				feedback := host.partFeedback(text, refs)
+				return map[string]any{"ok": feedback == "", "feedback": feedback}, ""
 			case "tool":
 				return map[string]any{"ok": true, "feedback": "Compressed m00001-m00002 into 1 block(s).", "marker": "[ACP] Compressed m00001-m00002 into 1 block(s)."}, ""
 			case "summaryAttempt":
@@ -399,20 +408,24 @@ func TestFilteredSegmentPlanKeepsEveryRepeatOnTheWorkingModel(t *testing.T) {
 	}
 }
 
-func TestOversizedSummaryStopsBeforeSecondPaidPart(t *testing.T) {
+func TestInvalidSummaryStopsBeforeSecondPaidPart(t *testing.T) {
 	const prepared = `{"model":"conversation-model","messages":[{"role":"user","content":"resume"}]}`
 	for _, tc := range []struct {
-		name string
-		text string
-		ok   bool
+		name     string
+		text     string
+		feedback string
+		ok       bool
+		local    bool
 	}{
-		{name: "UTF-16 exact bound plus a separate title", text: strings.Repeat("😀", 10_000), ok: true},
+		{name: "UTF-16 exact bound plus a separate title", text: strings.Repeat("😀", 10_000), ok: true, local: true},
 		{name: "UTF-16 one unit over", text: strings.Repeat("😀", 10_000) + "a"},
-		{name: "escaped BMP text at bound", text: `"` + strings.Repeat("界\\", 9_999) + `"`, ok: true},
+		{name: "escaped BMP text at bound", text: `"` + strings.Repeat("界\\", 9_999) + `"`, ok: true, local: true},
+		{name: "first part below minimum after title extraction", text: strings.Repeat("x", 49), feedback: "Summary too short", local: true},
+		{name: "first part loses required identifier", text: "Facts: the build failed under the same previous configuration.", feedback: "The summary omitted a concrete identifier", local: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			aux, main := 0, 0
-			host := &hostTrace{titleSegment: "m00001", answer: func(req hostModelRequest) hostModelResponse {
+			host := &hostTrace{titleSegment: "m00001", requiredRefs: map[string][]string{"m00001": {"E_BUILD_FAILED"}}, answer: func(req hostModelRequest) hostModelResponse {
 				if req.Model == "summary-alias" {
 					aux++
 					if aux == 1 {
@@ -426,9 +439,18 @@ func TestOversizedSummaryStopsBeforeSecondPaidPart(t *testing.T) {
 				}
 				return chatAnswer("Continue using the confirmed fold.")
 			}}
+			host.partFeedback = func(text string, refs []string) string {
+				if text != tc.text || strings.Join(refs, ",") != "E_BUILD_FAILED" {
+					t.Errorf("the validator did not receive the original part after title extraction and the plan's literals")
+				}
+				return tc.feedback
+			}
 			ops, summaries := map[string]int{}, []map[string]any{}
 			turn := summaryTurn(t, host, ops, &summaries, map[string]any{"body": json.RawMessage(prepared), "summaryModel": "summary-alias"}, []overflowSection{{"m00001", "m00002", "first segment"}, {"m00003", "m00004", "second segment"}})
 			body, failure := turn.run(context.Background(), nil)
+			if (ops["validateSummaryPart"] == 1) != tc.local || ops["validateSummaryPart"] > 1 {
+				t.Fatalf("unexpected local checks: %v", ops)
+			}
 			if tc.ok {
 				if failure != nil || aux != 2 || main != 2 || ops["tool"] != 1 || !bytes.Contains(body, []byte("confirmed fold")) {
 					t.Fatalf("valid plan did not replay: failure=%+v calls=%v ops=%v body=%s", failure, host.models(), ops, body)
@@ -439,6 +461,25 @@ func TestOversizedSummaryStopsBeforeSecondPaidPart(t *testing.T) {
 				t.Fatalf("unusable part spent extra quota or wrote a fold: failure=%+v calls=%v ops=%v outcomes=%v", failure, host.models(), ops, summaries)
 			}
 		})
+	}
+}
+
+func TestCallerOwnedCompressPreservesTheOriginalOverflow(t *testing.T) {
+	const body = `{"model":"conversation-model","messages":[{"role":"user","content":"resume"}],"tools":[{"type":"function","function":{"name":"compress","parameters":{"type":"object"}}}]}`
+	for _, model := range []string{"", "summary-alias"} {
+		for _, recommended := range []bool{false, true} {
+			provider := hostModelResponse{StatusCode: http.StatusBadRequest, Body: []byte(`{"error":{"code":"context_length_exceeded","message":"prompt is too long"}}`)}
+			host := &hostTrace{answer: func(req hostModelRequest) hostModelResponse { return provider }}
+			ops, summaries := map[string]int{}, []map[string]any{}
+			turn := summaryTurn(t, host, ops, &summaries, map[string]any{"body": json.RawMessage(body), "summaryModel": model, "foldRecommended": recommended}, []overflowSection{{"m00001", "m00002", "old history"}})
+			turn.original = []byte(body)
+			turn.client = toolNames(turn.original)
+			_, failure := turn.run(context.Background(), nil)
+			expected := providerFailure(provider)
+			if failure == nil || failure.Code != expected.Code || failure.HTTPStatus != expected.HTTPStatus || failure.Message != expected.Message || len(host.requests) != 1 || ops["overflow"] != 0 || ops["tool"] != 0 {
+				t.Fatalf("caller-owned compress changed the original failure: summaryModel=%q recommendation=%v failure=%+v calls=%v ops=%v", model, recommended, failure, host.models(), ops)
+			}
+		}
 	}
 }
 
