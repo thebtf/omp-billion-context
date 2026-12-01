@@ -1469,3 +1469,225 @@ test('three settings written together all persist and a rejected alias changes n
 	await api({ op: 'configure', summaryModel: '' });
 	assert.equal((await api({ op: 'dashboard', target: '/__bili/settings' })).summaryModel, '', 'An empty alias returns to the conversation model');
 });
+
+// A fold receipt is bili's own evidence: the id is local to one summary
+// operation, so these tests never let two ids share a row or take each other's
+// numbers, and never let a row claim a block the commit did not create.
+const receiptId = byte => byte.repeat(16);
+async function receiptDir(t, tag) {
+	await mkdir(root, { recursive: true });
+	const dir = await mkdtemp(join(root, `kernel-receipt-${tag}-`));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	return dir;
+}
+const detailOf = (api, id) => api({ op: 'dashboard', target: `/__bili/sessions/${id}/detail` });
+const foldOf = (id, body, ref, receipt) => ({ session: id, format: 'openai', body, op: 'tool', name: 'compress', args: { content: [{ startId: ref, endId: ref, summary }] }, foldReceipt: receipt });
+
+test('a saved operation keeps its own block, calls and estimate through a restart', async t => {
+	const dir = await receiptDir(t, 'saved');
+	const api = createHost(dir), body = makeBody('openai');
+	await api({ op: 'prepare', session, format: 'openai', body });
+	const calls = [{ inputTokens: 1200, outputTokens: 300 }, { inputTokens: 900 }, {}];
+	const fold = await api(foldOf(session, body, 'm00002', { id: receiptId('a1'), calls }));
+	assert.equal(fold.ok, true, fold.feedback);
+	const first = await detailOf(api, session);
+	assert.equal(first.foldReceipts.length, 1);
+	const [row] = first.foldReceipts;
+	assert.deepEqual(row.calls, calls, 'Reported numbers are kept as sent and a call that reported nothing stays an empty entry');
+	assert.deepEqual(row.blockIds, first.blocks.map(block => block.id), 'The row names exactly the blocks this commit created');
+	assert.equal(row.estimatedTokensSaved, first.blocks.reduce((n, block) => n + block.tokensSaved, 0));
+	assert.equal(row.observedUses, null, 'A batch nobody has replayed yet has proven nothing, which is unknown and not zero');
+	const revision = api.revision(session);
+	const restarted = createHost(dir);
+	assert.deepEqual((await detailOf(restarted, session)).foldReceipts, first.foldReceipts, 'The operation survives a restart unchanged');
+	await restarted({ op: 'summaryAttempt', session, revision, model: 'vendor/aux', outcome: 'saved', foldReceipt: { id: receiptId('a1'), calls } });
+	assert.deepEqual((await detailOf(restarted, session)).foldReceipts, first.foldReceipts, 'A later saved report neither duplicates nor moves the row the commit wrote');
+	await restarted({ op: 'summaryAttempt', session, revision, model: 'vendor/aux', outcome: 'saved', foldReceipt: { id: receiptId('a2'), calls } });
+	assert.equal((await detailOf(restarted, session)).foldReceipts.length, 1, 'Only the commit names blocks, so a saved report cannot invent a second saved row');
+	assert.equal((await detailOf(restarted, session)).session.lastSummary.outcome, 'saved', 'The alias outcome is still recorded');
+});
+
+test('two operations that finish in the reverse order of their sends keep their own telemetry', async t => {
+	const dir = await receiptDir(t, 'reversed');
+	const api = createHost(dir), body = makeBody('openai');
+	const firstSession = '5a'.repeat(32), secondSession = '5b'.repeat(32);
+	await api({ op: 'prepare', session: firstSession, format: 'openai', body });
+	await api({ op: 'prepare', session: secondSession, format: 'openai', body });
+	const first = api(foldOf(firstSession, body, 'm00002', { id: receiptId('b1'), calls: [{ inputTokens: 11, outputTokens: 1 }] }));
+	const second = await api(foldOf(secondSession, body, 'm00002', { id: receiptId('c1'), calls: [{ inputTokens: 22, outputTokens: 2 }] }));
+	assert.equal((await first).ok, true, 'The operation sent first still commits after the one that answered first');
+	assert.equal(second.ok, true, second.feedback);
+	const [earlier, later] = await Promise.all([detailOf(api, firstSession), detailOf(api, secondSession)]);
+	for (const [detail, id, tokens] of [[earlier, receiptId('b1'), [11, 1]], [later, receiptId('c1'), [22, 2]]]) {
+		assert.equal(detail.foldReceipts.length, 1, 'One operation owns one row, however the callbacks interleave');
+		const [row] = detail.foldReceipts;
+		assert.equal(row.id, id);
+		assert.deepEqual(row.calls, [{ inputTokens: tokens[0], outputTokens: tokens[1] }], 'A reversed answer keeps the numbers of its own operation');
+		assert.deepEqual(row.blockIds, detail.blocks.map(block => block.id), 'Each row names only its own session’s block');
+	}
+});
+
+test('a refused operation owns its row and never takes the blocks of the batch saved next', async t => {
+	const dir = await receiptDir(t, 'refused');
+	const api = createHost(dir), body = makeBody('openai');
+	await api({ op: 'prepare', session, format: 'openai', body });
+	const refused = await api(foldOf(session, body, 'm00999', { id: receiptId('d1'), calls: [{ inputTokens: 30, outputTokens: 4 }] }));
+	assert.equal(refused.ok, false, 'An unknown ref still refuses the fold');
+	const saved = await api(foldOf(session, body, 'm00002', { id: receiptId('d2'), calls: [{ inputTokens: 40 }] }));
+	assert.equal(saved.ok, true, saved.feedback);
+	const detail = await detailOf(api, session);
+	assert.equal(detail.foldReceipts.length, 2, 'A refusal and a save are two operations, not one row rewritten');
+	const [latest, earlier] = detail.foldReceipts;
+	assert.deepEqual([latest.id, latest.outcome], [receiptId('d2'), 'saved'], 'The saved batch is the newest row');
+	assert.deepEqual(latest.blockIds, detail.blocks.map(block => block.id));
+	assert.equal(latest.estimatedTokensSaved, detail.blocks[0].tokensSaved);
+	// A batch that saved nothing cannot appear in any request, so its zero uses
+	// are proven; an estimate would be a figure no commit measured.
+	assert.deepEqual([earlier.id, earlier.outcome, earlier.blockIds, earlier.estimatedTokensSaved, earlier.observedUses], [receiptId('d1'), 'not_saved', [], null, 0]);
+	assert.deepEqual(earlier.calls, [{ inputTokens: 30, outputTokens: 4 }], 'The refusal keeps what its own calls reported');
+	assert.deepEqual(detail.blocks.map(block => block.id), [latest.blockIds[0]], 'The refused operation added no block');
+	const reverse = '5c'.repeat(32);
+	await api({ op: 'prepare', session: reverse, format: 'openai', body });
+	const kept = await api(foldOf(reverse, body, 'm00002', { id: receiptId('e1'), calls: [{ inputTokens: 50 }] }));
+	assert.equal(kept.ok, true, kept.feedback);
+	await api(foldOf(reverse, body, 'm00999', { id: receiptId('e2'), calls: [{ inputTokens: 60 }] }));
+	const [refusedRow, savedRow] = (await detailOf(api, reverse)).foldReceipts;
+	assert.deepEqual([savedRow.id, savedRow.outcome, savedRow.blockIds.length], [receiptId('e1'), 'saved', 1], 'A later refusal leaves the saved row exactly as the commit wrote it');
+	assert.deepEqual([refusedRow.id, refusedRow.outcome, refusedRow.observedUses], [receiptId('e2'), 'not_saved', 0]);
+});
+
+test('a redelivered callback never duplicates the row it already wrote', async t => {
+	const dir = await receiptDir(t, 'redelivered');
+	const api = createHost(dir), body = makeBody('openai');
+	await api({ op: 'prepare', session, format: 'openai', body });
+	const revision = api.revision(session);
+	const attempt = { op: 'summaryAttempt', session, revision, model: 'vendor/aux', outcome: 'failed', rejection: 'no_visible_text', foldReceipt: { id: receiptId('f1'), calls: [{ inputLowerBound: 9038, outputTokens: 961 }] } };
+	await api(attempt);
+	const first = await detailOf(api, session);
+	assert.equal(first.foldReceipts.length, 1);
+	assert.deepEqual(first.foldReceipts[0].calls, [{ outputTokens: 961, inputLowerBound: 9038 }], 'A partial Claude report keeps the lower bound it proved and invents no total');
+	await createHost(dir)(attempt);
+	assert.deepEqual((await detailOf(createHost(dir), session)).foldReceipts, first.foldReceipts, 'A relaunched worker redelivering the same attempt finds its row and leaves it alone');
+});
+
+test('no summary alias still records the refused operation without rewriting the last alias outcome', async t => {
+	const dir = await receiptDir(t, 'no-alias');
+	const api = createHost(dir), body = makeBody('openai');
+	await api({ op: 'prepare', session, format: 'openai', body });
+	const revision = api.revision(session);
+	await api({ op: 'summaryAttempt', session, revision, model: 'vendor/aux', outcome: 'failed' });
+	const before = (await detailOf(api, session)).session.lastSummary;
+	assert.equal(before.model, 'vendor/aux');
+	await api({ op: 'summaryAttempt', session, revision, rejection: 'no_visible_text', foldReceipt: { id: receiptId('a3'), calls: [{ inputTokens: 7, outputTokens: 1 }] } });
+	const detail = await detailOf(api, session);
+	assert.deepEqual(detail.session.lastSummary, before, 'The conversation model’s refusal is not an attempt of the saved alias');
+	assert.deepEqual([detail.foldReceipts.length, detail.foldReceipts[0].outcome, detail.foldReceipts[0].observedUses], [1, 'not_saved', 0], 'The failed operation is still visible as its own row');
+	assert.equal(detail.events.at(-1).kind, 'rejected');
+});
+
+test('unusable telemetry is dropped without refusing the fold and without storing raw fields', async t => {
+	const dir = await receiptDir(t, 'sanitized');
+	const api = createHost(dir), body = makeBody('openai');
+	await api({ op: 'prepare', session, format: 'openai', body });
+	const poison = 'private-sentinel-value';
+	const calls = [
+		{ inputTokens: 1000, outputTokens: 400, [poison]: poison },
+		{ inputLowerBound: 600 },
+		{},
+		{ inputTokens: 5, inputLowerBound: 900 },
+		{ inputTokens: -1, outputTokens: 2.5 },
+		{ inputTokens: '700', outputTokens: Number.MAX_SAFE_INTEGER + 2 },
+	];
+	const fold = await api(foldOf(session, body, 'm00002', { id: receiptId('b3'), model: poison, usage: { [poison]: poison }, calls }));
+	assert.equal(fold.ok, true, fold.feedback);
+	const detail = await detailOf(api, session);
+	assert.deepEqual(detail.foldReceipts[0].calls, [{ inputTokens: 1000, outputTokens: 400 }, { inputLowerBound: 600 }, {}, { inputTokens: 5 }, {}, {}], 'Only a nonnegative safe integer survives; a broken number becomes unknown, never zero, and a call that ran is still counted');
+	assert.doesNotMatch(JSON.stringify(detail), new RegExp(poison), 'Nothing outside the canonical numbers reaches the record');
+	const badReceipts = [
+		['b4', { id: 'not-a-receipt-id', calls: [{ inputTokens: 1 }] }],
+		['b5', { id: receiptId('b5'), calls: Array.from({ length: 17 }, () => ({ inputTokens: 1 })) }],
+		['b6', { id: receiptId('b6'), calls: [{ inputTokens: 1 }, 7] }],
+		['b7', { id: receiptId('b7'), calls: [] }],
+		['b8', { id: receiptId('b8') }],
+	];
+	for (const [n, [id, bad]] of badReceipts.entries()) {
+		const refusedTelemetry = await api(foldOf(session, body, `m0000${4 + n * 4}`, bad));
+		assert.equal(refusedTelemetry.ok, true, `${id}: unusable telemetry never refuses a valid fold`);
+	}
+	assert.equal((await detailOf(api, session)).foldReceipts.length, 1, 'An id the record cannot tie to an operation is dropped instead of guessed');
+	const many = await api(foldOf(session, body, 'm00024', { id: receiptId('b9'), calls: Array.from({ length: 16 }, () => ({})) }));
+	assert.equal(many.ok, true, many.feedback);
+	const last = (await detailOf(api, session)).foldReceipts[0];
+	assert.equal(last.calls.length, 16, 'A full sixteen-call operation is the limit, not a reason to drop it');
+});
+
+test('confirmed uses count only requests the tracker saw and return to unknown when a new fold takes over', async t => {
+	const dir = await receiptDir(t, 'uses');
+	const api = createHost(dir), body = makeBody('openai');
+	await api({ op: 'prepare', session, format: 'openai', body });
+	await api(foldOf(session, body, 'm00002', { id: receiptId('c2'), calls: [{ inputTokens: 1, outputTokens: 1 }] }));
+	const observed = () => detailOf(api, session).then(detail => detail.foldReceipts[0].observedUses);
+	const projection = (await detailOf(api, session)).blocks.at(-1).id;
+	await api({ op: 'cache', phase: 'turn', session, projection: 'base', completed: true, usage: { inputTokens: 9000, readTokens: 0, missTokens: 9000 } });
+	assert.equal(await observed(), null, 'A request that did not carry the block proves nothing about it');
+	const usage = readTokens => ({ op: 'cache', phase: 'turn', session, projection, completed: true, usage: { inputTokens: 9000, readTokens, missTokens: 9000 - readTokens } });
+	await api(usage(1000));
+	assert.equal(await observed(), 1, 'One outgoing request carrying the block is one confirmed use');
+	await api(usage(8900));
+	await api(usage(8900));
+	assert.equal(await observed(), 3);
+	const second = await api(foldOf(session, body, 'm00004', { id: receiptId('c3'), calls: [{ inputTokens: 2 }] }));
+	assert.equal(second.ok, true, second.feedback);
+	const detail = await detailOf(api, session);
+	assert.deepEqual(detail.blocks.map(block => block.id), [detail.foldReceipts[1].blockIds[0], detail.foldReceipts[0].blockIds[0]], 'The earlier block stays active beside the new one');
+	assert.equal(detail.foldReceipts[1].observedUses, null, 'Later requests are counted by the new tracker, so the old number returns to unknown instead of standing for the block’s whole life');
+	assert.equal(detail.foldReceipts[0].observedUses, null);
+});
+
+test('a two-part batch is one operation with one row and both blocks', async t => {
+	const dir = await receiptDir(t, 'batch');
+	const api = createHost(dir), batch = '6d'.repeat(32);
+	const messages = [
+		{ role: 'user', content: 'Keep both reports.' },
+		{ role: 'assistant', content: 'A'.repeat(3000) },
+		{ role: 'assistant', content: 'x'.repeat(129000) },
+		{ role: 'assistant', content: 'B'.repeat(3000) },
+		...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `Keep prompt ${i}` })),
+		{ role: 'user', content: 'Keep the active turn '.repeat(4000) },
+	];
+	const req = { session: batch, format: 'claude', body: { model: 'main', messages } };
+	await api({ op: 'configure', summaryModel: 'small' });
+	await api({ ...req, op: 'prepare' });
+	const { segments } = await api({ ...req, op: 'overflow', proactive: false });
+	assert.equal(segments.length, 2, 'Two ranges reach the threshold together');
+	const calls = [{ inputTokens: 500, outputTokens: 24 }, { inputTokens: 510, outputTokens: 25 }];
+	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: segments.map(({ startId, endId }) => ({ startId, endId, summary })) }, foldReceipt: { id: receiptId('d3'), calls } });
+	assert.equal(fold.ok, true, fold.feedback);
+	const detail = await detailOf(api, batch);
+	assert.equal(detail.foldReceipts.length, 1, 'A batch counts once, however many blocks it saved');
+	const [row] = detail.foldReceipts;
+	assert.deepEqual(row.blockIds, detail.blocks.map(block => block.id));
+	assert.equal(row.blockIds.length, 2);
+	assert.deepEqual(row.calls, calls, 'Both summary calls stay in the order they were sent');
+	assert.equal(row.estimatedTokensSaved, detail.blocks.reduce((n, block) => n + block.tokensSaved, 0));
+});
+
+test('the receipt list is bounded and a record without receipts claims none', async t => {
+	const dir = await receiptDir(t, 'bounded');
+	const api = createHost(dir), body = makeBody('openai');
+	await api({ op: 'prepare', session, format: 'openai', body });
+	assert.equal((await detailOf(api, session)).foldReceipts, undefined, 'An operation that reported nothing gets no field at all');
+	const revision = api.revision(session);
+	const ids = [];
+	for (let n = 0; n < 40; n++) {
+		const id = String(n).padStart(4, '0').repeat(8);
+		ids.push(id);
+		await api({ op: 'summaryAttempt', session, revision, model: 'vendor/aux', outcome: 'failed', rejection: 'over_limit', foldReceipt: { id, calls: [{ inputTokens: n, outputTokens: 1 }] } });
+	}
+	const rows = (await detailOf(createHost(dir), session)).foldReceipts;
+	assert.equal(rows.length, 32, 'A long history cannot grow the session detail without limit');
+	assert.deepEqual(rows.map(row => row.id), ids.slice(-32).reverse(), 'The newest operation is first and the oldest surviving row is the 33rd');
+	assert.equal(rows[0].calls[0].inputTokens, 39);
+	const stored = JSON.parse((await readFile(join(dir, 'kernel-v1', session + '.session'), 'utf8')).split('\n').slice(-1)[0]);
+	assert.equal(stored.foldReceipts.length, 32, 'The bound is applied to the durable record, not only to what the dashboard shows');
+});
