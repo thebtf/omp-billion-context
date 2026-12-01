@@ -822,6 +822,25 @@ for (const format of ['openai', 'claude', 'openai-response']) test(`${format}: a
 	if (format !== 'claude') assert.equal(next.prompt_cache_key, 'explicit');
 });
 
+test('an automatic fold must save context after rendering the summary header', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-rendered-gain-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '26'.repeat(32);
+	const original = 'x'.repeat(5000), sameSize = 'x'.repeat(4996);
+	const messages = [{ role: 'user', content: 'Keep my work.' }, { role: 'assistant', content: original }, ...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `keep ${i}` })), { role: 'user', content: auxAsk }];
+	const req = { session, format: 'openai', body: { model: 'main', messages } };
+	assert.equal(defaultCountTokens(original) - defaultCountTokens(sameSize), 1);
+	await api({ ...req, op: 'prepare' });
+	const { segments: [{ startId, endId }] } = await api({ ...req, op: 'overflow' });
+	const apply = summary => api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: [{ startId, endId, summary }] } });
+	const rejected = await apply(sameSize);
+	assert.equal(rejected.ok, false);
+	assert.match(rejected.feedback, /did not reduce the measured context/);
+	const detail = await api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
+	assert.equal(detail.blocks.length, 0);
+	const accepted = await apply(auxSummary);
+	assert.equal(accepted.ok, true, accepted.feedback);
+});
+
 test('a caller-owned compress leaves no automatic plan even with a separate model', async t => {
 	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-owned-compress-')); t.after(() => rm(dir, { recursive: true, force: true }));
 	const api = createHost(dir);
@@ -1075,18 +1094,28 @@ test('eight cheap short ranges cannot displace a qualifying recovery batch', asy
 	const detail = () => api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
 	const before = await detail();
 	const plan = () => api({ ...req, op: 'overflow', proactive: false });
-	const { segments, requiredRefs } = await plan();
+	const { segments, requiredRefs, sourceTokens } = await plan();
 	assert.equal(segments.length, 2);
 	assert.match(segments[0].content, /A{2450}/);
 	assert.match(segments[1].content, /B{2495}/);
 	assert.deepEqual((await plan()).segments, segments);
 	assert.deepEqual(requiredRefs[segments[0].startId], ['E_BUILD_FAILED']);
-	const check = summary => api({ op: 'validateSummaryPart', session, summary, requiredRefs: requiredRefs[segments[0].startId] });
+	const revision = api.revision(session);
+	const check = summary => api({ op: 'validateSummaryPart', session, revision, summary, remainingTokens: sourceTokens, requiredRefs: requiredRefs[segments[0].startId] });
 	const evidence = 'Build failed with E_BUILD_FAILED. ';
 	assert.match((await check(evidence.padEnd(49, 'x'))).feedback, /too short/);
 	assert.match((await check(auxSummary + ' E_BUILD_FAILED2')).feedback, /omitted a concrete identifier/);
+	const equalUse = evidence + '決'.repeat(sourceTokens - defaultCountTokens(evidence));
+	assert.equal(defaultCountTokens(equalUse), sourceTokens);
+	for (const part of [equalUse, equalUse + '決']) assert.match((await check(part)).feedback, /already use at least as much context/);
+	const after = await detail();
+	assert.equal(after.events.length, before.events.length + 4);
+	assert.equal(after.events.at(-1).kind, 'rejected');
+	assert.deepEqual(after.blocks, before.blocks);
+	assert.deepEqual(after.payback, before.payback);
+	assert.deepEqual((await createHost(dir)({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` })).events, after.events);
 	assert.equal((await check(evidence.padEnd(48, 'x') + '😀')).ok, true);
-	assert.deepEqual(await detail(), before);
+	assert.deepEqual(await detail(), after);
 	const ranges = segments.map(({ startId, endId }, i) => ({ startId, endId, summary: i === 0 ? auxSummary + ' ' + evidence : auxSummary }));
 	const fold = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: ranges } });
 	assert.equal(fold.ok, true, fold.feedback);
@@ -1094,6 +1123,10 @@ test('eight cheap short ranges cannot displace a qualifying recovery batch', asy
 	const projected = (await api({ ...req, op: 'prepare' })).body.messages;
 	assert.deepEqual(projected.filter(m => typeof m.content === 'string' && m.content.startsWith('Preserve ')), messages.filter(m => typeof m.content === 'string' && m.content.startsWith('Preserve ')));
 	assert.doesNotMatch(JSON.stringify(projected), /A{2495}|B{2495}/);
+	const beforeLate = await detail();
+	await assert.rejects(check('stale part'), /no longer owns this replay revision/);
+	await api({ op: 'summaryAttempt', session, revision, model: 'stale-alias', outcome: 'failed' });
+	assert.deepEqual(await detail(), beforeLate);
 });
 
 for (const standalone of [true, false]) test(standalone ? 'required recovery does not delegate a short range when a strong standalone range exists' : 'structural filtering leaves a qualifying batch even when its parts cannot fold alone', async t => {
@@ -1302,15 +1335,15 @@ test('summary attempts are bounded per-session metrics, separate from the cache 
 	const first = 'd3'.repeat(32), second = 'e3'.repeat(32);
 	const api = createHost(dir);
 	for (const id of [first, second]) await api({ op: 'prepare', session: id, format: 'openai', body: { model: 'test', messages: [{ role: 'user', content: 'A short opening turn' }] } });
-	await api({ op: 'summaryAttempt', session: first, model: 'vendor/aux', outcome: 'failed' });
+	await api({ op: 'summaryAttempt', session: first, revision: api.revision(first), model: 'vendor/aux', outcome: 'failed' });
 	await new Promise(resolve => setTimeout(resolve, 5));
-	await api({ op: 'summaryAttempt', session: second, model: 'vendor/other', outcome: 'saved' });
+	await api({ op: 'summaryAttempt', session: second, revision: api.revision(second), model: 'vendor/other', outcome: 'saved' });
 	const overview = await createHost(dir)({ op: 'dashboard', target: '/__bili/overview' });
 	assert.deepEqual(Object.keys(overview.lastSummary).sort(), ['at', 'model', 'outcome'], 'The newest attempt is reported with exactly its three fields');
 	assert.equal(overview.lastSummary.model, 'vendor/other'); assert.equal(overview.lastSummary.outcome, 'saved');
 	assert.equal(overview.cache.requests, 0, 'An auxiliary attempt is not a cache observation');
 	assert.equal((await api({ op: 'dashboard', target: `/__bili/sessions/${first}/detail` })).session.lastSummary.outcome, 'failed', 'Each session keeps its own last attempt');
-	assert.equal(await api({ op: 'summaryAttempt', session: first, model: 'vendor/aux', outcome: 'maybe' }).then(() => null, error => error.message), 'Invalid summary attempt');
+	assert.equal(await api({ op: 'summaryAttempt', session: first, revision: api.revision(first), model: 'vendor/aux', outcome: 'maybe' }).then(() => null, error => error.message), 'Invalid summary attempt');
 	assert.equal((await api({ op: 'dashboard', target: '/__bili/overview' })).lastSummary.outcome, 'saved', 'A rejected attempt leaves the record alone');
 });
 

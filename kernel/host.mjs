@@ -2,7 +2,7 @@ import { prepareHandoff, finishHandoff } from './handoff.mjs';
 import { startPayback, paybackProjection, observePayback, reserveFirstReplay, settleFirstReplay } from './payback.mjs';
 import { markFold, observeCache } from './cache.mjs';
 import { isDeepStrictEqual } from 'node:util';
-import { createCore, createInitialState, defaultConfig, defaultCountTokens, coveredMessageIds, createContentStore, createRenderRefsNode, makeIO, runPipeline, parseCompressArgs, COMPRESS_TOOL, COMPRESS_TOOL_OPENAI, COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL, ACP_STATUS_TOOL_OPENAI, ACP_STATUS_TOOL_RESPONSES } from 'acp-kernel';
+import { createCore, createInitialState, defaultConfig, defaultCountTokens, countMessageTokens, coveredMessageIds, prune, createContentStore, createRenderRefsNode, makeIO, runPipeline, parseCompressArgs, COMPRESS_TOOL, COMPRESS_TOOL_OPENAI, COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL, ACP_STATUS_TOOL_OPENAI, ACP_STATUS_TOOL_RESPONSES } from 'acp-kernel';
 import { openaiToCore, coreToOpenai, responsesToCore, patchResponsesInput, anthropicToCore, coreToAnthropic } from 'acp-kernel/wire';
 import { applyRequestTitle, cleanTitle, taskSegment, wantsModelTitle } from './title.mjs';
 import { summarySegments, evidenceRefs, maxSummarySegments } from './summary.mjs';
@@ -166,6 +166,21 @@ function summaryPartError(text, refs, { minSummaryLength, maxSummaryLength }) {
 	return '';
 }
 
+function sourceTokens(messages, segments) {
+	const covered = new Set(segments.flatMap(segment => [...segment.ids]));
+	let tokens = 0;
+	for (const message of messages) if (covered.has(message.id)) tokens += countMessageTokens(message);
+	return tokens;
+}
+
+function reducesRenderedContext(state, additions, feedback) {
+	const summaries = prune([], { ...state, blocks: additions });
+	if (summaries.length !== additions.length) return false;
+	const removed = additions.reduce((n, block) => n + block.compressedTokens, 0);
+	const shown = summaries.reduce((n, message) => n + countMessageTokens(message), feedback ? defaultCountTokens(feedbackText(feedback)) : 0);
+	return Number.isFinite(removed) && removed > shown;
+}
+
 function acceptProof(record, proof) {
 	if (proof?.version !== 1 || !Number.isSafeInteger(proof.count) || proof.count <= 0 || !digest(proof.full) || !digest(proof.prefix) || !validTurn(proof.turn)) return false;
 	const saved = record.replay;
@@ -249,9 +264,11 @@ function chatPrefix(messages) {
 	return first < 0 ? messages : messages.slice(0, first);
 }
 
+const feedbackText = feedback => 'Context tool result:\n' + feedback;
+
 function encode(format, original, decoded, messages, feedback, tools) {
 	const body = { ...original, tools: [...(original.tools ?? []), ...tools] };
-	const reminder = feedback ? [{ role: 'user', content: 'Context tool result:\n' + feedback }] : [];
+	const reminder = feedback ? [{ role: 'user', content: feedbackText(feedback) }] : [];
 	if (format === 'openai') {
 		body.messages = [...chatPrefix(original.messages), { role: 'system', content: guidance }, ...encodeChatMessages(messages, decoded), ...reminder];
 	} else if (format === 'claude') {
@@ -275,6 +292,13 @@ function dedicatedBody(format, original, decoded, projected) {
 
 export function createHost(directory) {
 	const store = createStore(directory);
+	const ownsReplay = (record, revision) => validReplay(record?.replay) && record.replay.revision === revision;
+	async function rejectFold(record, reason) {
+		const feedback = reason.slice(0, 280);
+		record.events = [...record.events.slice(-63), { kind: 'rejected', message: feedback, at: new Date().toISOString() }];
+		await store.put(record);
+		return { ok: false, feedback };
+	}
 	async function perform(request) {
 		if (request.op === 'dashboard') return store.dashboard(request.target);
 		if (request.op === 'configure') {
@@ -283,12 +307,23 @@ export function createHost(directory) {
 		}
 		if (!/^[0-9a-f]{64}$/.test(request.session)) throw new Error('Invalid session ID');
 		if (request.op === 'boundary') return store.boundary(request.session);
-		if (request.op === 'summaryAttempt') return store.summaryAttempt(request.session, request.model, request.outcome);
+		if (request.op === 'summaryAttempt') {
+			const record = await store.get(request.session);
+			if (ownsReplay(record, request.revision)) return store.summaryAttempt(record, request.model, request.outcome);
+			return {};
+		}
 		if (request.op === 'validateSummaryPart') {
+			const record = await store.get(request.session);
+			if (!ownsReplay(record, request.revision)) throw new Error('The request no longer owns this replay revision');
+			if (request.overLimit === true) return rejectFold(record, 'The generated summary exceeds the compression worker’s length limit.');
+			const { summary, remainingTokens } = request;
 			const refs = request.requiredRefs ?? [];
-			if (typeof request.summary !== 'string' || !Array.isArray(refs) || refs.length > 12 || refs.some(ref => typeof ref !== 'string' || !/^[A-Z][A-Z0-9_-]{3,47}$/.test(ref))) throw new Error('Invalid summary validation input');
-			const feedback = summaryPartError(request.summary, refs, baseConfig.compress);
-			return { ok: !feedback, feedback };
+			if (typeof summary !== 'string' || !Number.isSafeInteger(remainingTokens) || remainingTokens <= 0 || !Array.isArray(refs) || refs.length > 12 || refs.some(ref => typeof ref !== 'string' || !/^[A-Z][A-Z0-9_-]{3,47}$/.test(ref))) throw new Error('Invalid summary validation input');
+			const feedback = summaryPartError(summary, refs, baseConfig.compress);
+			if (feedback) return rejectFold(record, feedback);
+			const usedTokens = defaultCountTokens(summary.trim());
+			if (usedTokens >= remainingTokens) return rejectFold(record, 'The summaries already use at least as much context as the selected ranges. No fold was saved.');
+			return { ok: true, usedTokens };
 		}
 		if (request.op === 'handoffReply') {
 			const record = await store.get(request.session);
@@ -319,7 +354,7 @@ export function createHost(directory) {
 		const record = await store.get(request.session) ?? { id: request.session, title: '', titleSource: 'none', model: request.body.model, protocol: request.format, blocks: 0, tokensSaved: 0, blockList: [], events: [], state: createInitialState() };
 		if (request.op === 'prepare' && Object.hasOwn(request, 'proof')) {
 			if (Object.hasOwn(request, 'revision') || !acceptProof(record, request.proof)) return { untrackedReplay: true, body: request.body };
-		} else if (Object.hasOwn(request, 'proof') || !validReplay(record.replay) || request.revision !== record.replay.revision) {
+		} else if (Object.hasOwn(request, 'proof') || !ownsReplay(record, request.revision)) {
 			if (request.op === 'prepare') return { untrackedReplay: true, body: request.body };
 			throw new Error('The request no longer owns this replay revision');
 		}
@@ -365,6 +400,7 @@ export function createHost(directory) {
 				maxSummaryLength: config.compress.maxSummaryLength,
 				titleSegment: dedicated && wantsModelTitle(record) ? taskSegment(messages, segments) : '',
 				requiredRefs: segments.length > 1 ? Object.fromEntries(segments.slice(0, -1).map(s => [s.startId, [...evidenceRefs(messages, s.ids)]])) : undefined,
+				sourceTokens: segments.length > 1 ? sourceTokens(messages, segments) : undefined,
 			};
 		}
 		const tokens = messages.reduce((n, m) => n + defaultCountTokens(m.text ?? ''), 0);
@@ -428,11 +464,7 @@ export function createHost(directory) {
 			const report = core.status(record.state, tokens, config);
 			return { ok: true, feedback: JSON.stringify(report).slice(0, 6000) };
 		}
-		async function reject(reason) {
-			const feedback = reason.slice(0, 280);
-			record.events = [...record.events.slice(-63), { kind: 'rejected', message: feedback, at: now }];
-			await store.put(record); return { ok: false, feedback };
-		}
+		const reject = reason => rejectFold(record, reason);
 		let parsed = parseCompressArgs(request.args);
 		if (parsed.diagnostics.kind === 'content-not-array' && typeof request.args?.content === 'string' && request.args.content.trimStart().startsWith('{')) {
 			let entry;
@@ -472,7 +504,10 @@ export function createHost(directory) {
 		}
 		const before = foldSavings(record.state.blocks), after = foldSavings(folded.state.blocks);
 		const delta = before.complete && after.complete ? after.coverage.knownTokens - before.coverage.knownTokens : null;
-		if ((dedicated || auxiliary) && (delta === null || delta <= 0)) return reject('The proposed summary did not reduce the measured context. No fold was saved.');
+		if (dedicated || auxiliary) {
+			const feedback = !dedicated && !request.singleResponse && typeof request.recoveryFeedback === 'string' ? request.recoveryFeedback : '';
+			if (delta === null || delta <= 0 || !reducesRenderedContext(folded.state, additions, feedback)) return reject('The proposed summary did not reduce the measured context. No fold was saved.');
+		}
 		const proposedTitle = dedicated && wantsModelTitle(record) ? cleanTitle(request.sessionTitle) : '';
 		if (proposedTitle) { record.title = proposedTitle; record.titleSource = 'model'; }
 		startPayback(record, additions, auxiliary);

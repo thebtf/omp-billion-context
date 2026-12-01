@@ -66,14 +66,20 @@ func planTurn(t *testing.T, host *hostTrace, ops map[string]int, summaries *[]ma
 			case "overflow":
 				var proactive bool
 				_ = json.Unmarshal(request["proactive"], &proactive)
-				return map[string]any{"segments": plan(proactive), "titleSegment": host.titleSegment, "maxSummaryLength": 20_000, "requiredRefs": host.requiredRefs}, ""
+				return map[string]any{"segments": plan(proactive), "titleSegment": host.titleSegment, "maxSummaryLength": 20_000, "requiredRefs": host.requiredRefs, "sourceTokens": 50_000}, ""
 			case "validateSummaryPart":
+				if string(request["overLimit"]) == "true" {
+					if _, present := request["summary"]; present {
+						t.Error("an oversized answer must not be copied to the worker")
+					}
+					return map[string]any{"ok": false, "feedback": "Summary too long"}, ""
+				}
 				var text string
 				var refs []string
 				_ = json.Unmarshal(request["summary"], &text)
 				_ = json.Unmarshal(request["requiredRefs"], &refs)
 				feedback := host.partFeedback(text, refs)
-				return map[string]any{"ok": feedback == "", "feedback": feedback}, ""
+				return map[string]any{"ok": feedback == "", "feedback": feedback, "usedTokens": 100}, ""
 			case "tool":
 				return map[string]any{"ok": true, "feedback": "Compressed m00001-m00002 into 1 block(s).", "marker": "[ACP] Compressed m00001-m00002 into 1 block(s)."}, ""
 			case "summaryAttempt":
@@ -418,10 +424,11 @@ func TestInvalidSummaryStopsBeforeSecondPaidPart(t *testing.T) {
 		local    bool
 	}{
 		{name: "UTF-16 exact bound plus a separate title", text: strings.Repeat("😀", 10_000), ok: true, local: true},
-		{name: "UTF-16 one unit over", text: strings.Repeat("😀", 10_000) + "a"},
+		{name: "UTF-16 one unit over", text: strings.Repeat("😀", 10_000) + "a", local: true},
 		{name: "escaped BMP text at bound", text: `"` + strings.Repeat("界\\", 9_999) + `"`, ok: true, local: true},
 		{name: "first part below minimum after title extraction", text: strings.Repeat("x", 49), feedback: "Summary too short", local: true},
 		{name: "first part loses required identifier", text: "Facts: the build failed under the same previous configuration.", feedback: "The summary omitted a concrete identifier", local: true},
+		{name: "first part exhausts the whole batch estimate", text: strings.Repeat("決", 3000), feedback: "The summaries already use at least as much context", local: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			aux, main := 0, 0

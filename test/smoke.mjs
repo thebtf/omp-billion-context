@@ -160,7 +160,7 @@ const upstream = createServer(async (req, res) => {
 		} else {
 			res.writeHead(200, { 'content-type': 'application/json' });
 			if (summaryMode && !body.tools?.length) {
-				return res.end(JSON.stringify({ ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: summaryMode === 'json' ? preflightSummary : null, reasoning_content: hiddenReasoning }, finish_reason: 'stop' }] }));
+				return res.end(JSON.stringify({ ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: summaryMode === 'json' ? preflightSummary : summaryMode === 'nonpositive' ? '決'.repeat(1250) : null, reasoning_content: hiddenReasoning }, finish_reason: 'stop' }] }));
 			}
 			res.end(JSON.stringify({ ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: 'smoke-ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, prompt_tokens_details: { cached_tokens: 2 }, completion_tokens: 1, total_tokens: 6 } }));
 		}
@@ -688,6 +688,49 @@ try {
 		const attempts = requests.slice(start);
 		assert.equal(attempts.length, 1); assert(attempts[0].body.messages.some(m => m.role === 'user' && m.content === onlyUser));
 		console.log('stored Responses: one visible answer for reducible history; an oversized user-only request stays intact');
+	} finally { summaryMode = undefined; }
+
+	summaryMode = 'nonpositive';
+	try {
+		for (const [mode, store, exceeds] of [['explicit', true, false], ['default', undefined, false], ['real-overflow', true, true]]) {
+			const input = [
+				{ role: 'user', content: 'Keep my work as written.' },
+				{ role: 'assistant', content: 'A'.repeat(5000) },
+				{ role: 'user', content: 'Keep this decision too.' },
+				{ role: 'assistant', content: 'B'.repeat(129000) },
+				{ role: 'user', content: 'No need to rewrite my notes.' },
+				{ role: 'assistant', content: 'C'.repeat(40000) },
+				...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `Keep instruction ${i}` })),
+				{ role: 'user', content: 'Your active work: ' + 'x'.repeat(exceeds ? 800000 : 500000) },
+			];
+			const payload = { model, input, store, stream: true, prompt_cache_key: 'advisory-keep-prefix', tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object', properties: {} } }] };
+			const start = requests.length;
+			const result = await call('responses', payload, { 'x-acp-session': 'advisory-refused-' + mode });
+			const wire = await result.text();
+			if (exceeds) assert(result.status >= 400, wire);
+			else {
+				assert.equal(result.status, 200, wire);
+				assert.equal((wire.match(/event: response\.completed\r?\n/g) ?? []).length, 1);
+				assert.match(wire, /smoke-ok/);
+			}
+			const attempts = requests.slice(start).map(r => r.body);
+			assert.equal(attempts.length, 2, 'Refused advisory followed by one main request, never another summary');
+			const [summary, main] = attempts;
+			assert.equal(summary.stream, false);
+			assert(JSON.stringify(summary.messages).includes('A'.repeat(5000)));
+			assert.equal(main.stream, true);
+			assert(main.messages.some(m => m.role === 'assistant' && m.content === input[1].content));
+			assert(main.messages.some(m => m.role === 'user' && m.content === input.at(-1).content));
+			assert.deepEqual(main.tools.map(t => t.function?.name ?? t.name), ['lookup']);
+			if (mode === 'explicit') {
+				const baselineStart = requests.length;
+				const baseline = await call('responses?alt=json', payload, { 'x-acp-session': 'native-advisory-comparison' });
+				assert.equal(baseline.status, 200, await baseline.text());
+				assert.equal(requests.length, baselineStart + 1);
+				assert.deepEqual(main, requests.at(-1).body, 'The same CPA route must translate an unchanged prepared request like the bypass route');
+			}
+		}
+		console.log('CPA stored Responses: a rejected advisory fold leaves the main request intact and never costs a second auxiliary call');
 	} finally { summaryMode = undefined; }
 
 	for (const kind of ['format', 'length']) {

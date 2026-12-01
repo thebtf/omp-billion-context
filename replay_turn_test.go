@@ -122,6 +122,9 @@ func TestUntrackedChatKeepsTheConfirmedHandoffWithoutRewritingStream(t *testing.
 		{name: "case aliases hide conflicting trailer", tail: []string{stop, `{"choices":[{"index":1,"Index":0,"delta":{"content":"late"},"Delta":{},"finish_reason":"stop"}]}`, done}},
 		{name: "duplicate canonical field hides conflicting trailer", tail: []string{stop, `{"choices":[{"index":0,"delta":{"content":"late"},"delta":{},"finish_reason":"stop"}]}`, done}},
 		{name: "case alias hides canonical choices", tail: []string{stop, `{"choices":[{"index":0,"delta":{"content":"late"}}],"Choices":[]}`, done}},
+		{name: "Unicode case alias hides conflicting finish", tail: []string{stop, `{"choices":[{"index":0,"delta":{},"finish_reason":null,"fini\u017fh_reason":"length"}],"usage":{"completion_tokens":3}}`, done}},
+		{name: "Unicode alias hides a second choice", tail: []string{stop, `{"choice\u017f":[{"index":1,"delta":{},"finish_reason":"stop"}]}`, done}},
+		{name: "irrelevant Unicode metadata", tail: []string{stop, `{"choices":[],"usage":{"completion_tokens":3},"модель":"fixture"}`, done}, recorded: "Visible refusal"},
 		{name: "oversized terminal SSE trailer", tail: []string{stop, "data: " + strings.Repeat("x", maxSSEFrameBytes)}},
 		{name: "oversized terminal JSON trailer", tail: []string{stop, `{"choices":[],"extension":"` + strings.Repeat("x", maxSSEFrameBytes) + `"}`, done}},
 	} {

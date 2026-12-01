@@ -10,7 +10,16 @@ import (
 	"unicode/utf8"
 )
 
-const noSafeRange = "no_compressible_range"
+const recoveryFeedback = "Continue the user's task using the saved context."
+
+type foldAttempt uint8
+
+const (
+	foldUndecided foldAttempt = iota
+	foldEmpty
+	foldRejected
+	foldApplied
+)
 
 // overflowSummaryTask is the whole instruction of an auxiliary summary call, so
 // the selected model sees no conversation-level system text of its own. The
@@ -86,7 +95,7 @@ func (t *kernelTurn) reportSummary(ctx context.Context, model, outcome string) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), handoffReportTimeout)
 	defer cancel()
-	_ = t.p.kernelCall(ctx, "summaryAttempt", map[string]any{"session": t.session, "model": model, "outcome": outcome}, nil)
+	_ = t.p.kernelCall(ctx, "summaryAttempt", map[string]any{"session": t.session, "revision": t.revision, "model": model, "outcome": outcome}, nil)
 }
 
 // summarize asks one model for one bounded summary and returns the provider's
@@ -228,27 +237,28 @@ func (t *kernelTurn) overflowFields() map[string]any {
 // summaries. A chosen summary model is the only writer in that mode: when it
 // fails, no other model summarizes the conversation and the caller's own model
 // is never asked to write the draft. required marks a real context rejection,
-// where a missing fold ends the request; a proactive attempt reports its
-// outcome and leaves the next step to the caller. applied reports that the
-// worker confirmed a fold.
-func (t *kernelTurn) recoverOverflow(ctx context.Context, required bool) (bool, *rpcError) {
+// where a missing fold ends the request. The caller can distinguish an empty
+// plan, a definite refusal to save, and a confirmed commit; an RPC failure is
+// not evidence that a worker did or did not commit.
+func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleResponse bool) (foldAttempt, *rpcError) {
 	var plan struct {
 		Segments         []overflowSection
 		TitleSegment     string
 		MaxSummaryLength int
 		RequiredRefs     map[string][]string
+		SourceTokens     int
 	}
 	fields := t.overflowFields()
 	fields["proactive"] = !required
 	if err := t.p.kernelCall(ctx, "overflow", fields, &plan); err != nil {
-		return false, engineFailure(err)
+		return foldUndecided, engineFailure(err)
 	}
 	model := t.req.Model
 	if t.summaryModel != "" {
 		model = t.summaryModel
 	}
 	if len(plan.Segments) > 8 {
-		return false, kernelError("invalid_projection", "The compression worker returned too many summary segments", 502)
+		return foldUndecided, kernelError("invalid_projection", "The compression worker returned too many summary segments", 502)
 	}
 	if len(plan.Segments) == 0 {
 		// Nothing safe to fold is not a summarizer failure. A dedicated choice is
@@ -257,10 +267,10 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required bool) (bool, 
 		if t.summaryModel != "" {
 			t.reportSummary(ctx, model, "skipped")
 		}
-		return false, kernelError(noSafeRange, "No safe older range is available for a bounded summary", 413)
+		return foldEmpty, nil
 	}
-	if plan.MaxSummaryLength <= 0 {
-		return false, kernelError("invalid_projection", "The compression worker returned no valid summary limit", 502)
+	if plan.MaxSummaryLength <= 0 || len(plan.Segments) > 1 && plan.SourceTokens <= 0 {
+		return foldUndecided, kernelError("invalid_projection", "The compression worker returned invalid summary limits", 502)
 	}
 	if !required && len(plan.Segments) > 1 {
 		plan.Segments = plan.Segments[:1]
@@ -278,28 +288,43 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required bool) (bool, 
 				fields["sessionTitle"] = title
 			}
 		}
-		if failure == nil && exceedsSummaryLength(text, plan.MaxSummaryLength) {
-			failure = kernelError("compression_refused", "The generated summary exceeds the compression worker's length limit", 422)
-		}
-		if failure == nil && i+1 < len(plan.Segments) {
-			var validation struct {
-				OK       bool
-				Feedback string
-			}
-			part := map[string]any{"session": t.session, "summary": text, "requiredRefs": plan.RequiredRefs[s.StartID]}
-			if err := t.p.kernelCall(ctx, "validateSummaryPart", part, &validation); err != nil {
-				failure = engineFailure(err)
-			} else if !validation.OK {
-				failure = kernelError("compression_refused", validation.Feedback, 422)
+		if failure == nil {
+			overLimit := exceedsSummaryLength(text, plan.MaxSummaryLength)
+			if overLimit || i+1 < len(plan.Segments) {
+				var validation struct {
+					OK         bool
+					Feedback   string
+					UsedTokens int
+				}
+				part := map[string]any{"session": t.session, "revision": t.revision}
+				if overLimit {
+					part["overLimit"] = true
+				} else {
+					part["summary"] = text
+					part["requiredRefs"] = plan.RequiredRefs[s.StartID]
+					part["remainingTokens"] = plan.SourceTokens
+				}
+				if err := t.p.kernelCall(ctx, "validateSummaryPart", part, &validation); err != nil {
+					return foldUndecided, engineFailure(err)
+				}
+				if !validation.OK {
+					failure = kernelError("compression_refused", validation.Feedback, 422)
+				} else {
+					plan.SourceTokens -= validation.UsedTokens
+				}
 			}
 		}
 		if failure != nil {
-			return false, t.summaryFailure(ctx, required, model, failure)
+			return foldRejected, t.summaryFailure(ctx, required, model, failure)
 		}
 		ranges = append(ranges, map[string]string{"startId": s.StartID, "endId": s.EndID, "summary": text})
 	}
 	fields["name"] = "compress"
 	fields["auxiliarySummary"] = true
+	fields["singleResponse"] = singleResponse
+	if required {
+		fields["recoveryFeedback"] = recoveryFeedback
+	}
 	fields["args"] = map[string]any{"content": ranges}
 	var result struct {
 		OK       bool
@@ -307,10 +332,10 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required bool) (bool, 
 		Marker   string
 	}
 	if e := t.p.kernelCall(ctx, "tool", fields, &result); e != nil {
-		return false, engineFailure(e)
+		return foldUndecided, engineFailure(e)
 	}
 	if !result.OK {
-		return false, t.summaryFailure(ctx, required, model, kernelError("compression_refused", result.Feedback, 422))
+		return foldRejected, t.summaryFailure(ctx, required, model, kernelError("compression_refused", result.Feedback, 422))
 	}
 	if t.summaryModel != "" {
 		t.reportSummary(ctx, model, "saved")
@@ -318,7 +343,7 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required bool) (bool, 
 	// The worker's own marker confirms the fold it just applied; the next visible
 	// answer carries it and nothing is invented when the worker sends none.
 	t.marker = result.Marker
-	return true, nil
+	return foldApplied, nil
 }
 
 // summaryFailure closes one failed auxiliary attempt. A dedicated summarizer is
@@ -326,12 +351,14 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required bool) (bool, 
 // proactive attempt leaves an ordinary request behind, a real overflow ends with
 // a bounded refusal.
 func (t *kernelTurn) summaryFailure(ctx context.Context, required bool, model string, failure *rpcError) *rpcError {
+	if t.summaryModel != "" {
+		t.reportSummary(ctx, model, "failed")
+	}
+	if !required && (t.summaryModel != "" || failure.Code == "compression_refused") {
+		return nil
+	}
 	if t.summaryModel == "" {
 		return failure
-	}
-	t.reportSummary(ctx, model, "failed")
-	if !required {
-		return nil
 	}
 	return kernelError("summary_unavailable", "The conversation did not fit and the selected summary model could not produce a usable fold; no fallback summarizer was used", 413)
 }

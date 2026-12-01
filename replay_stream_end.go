@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 )
 
 // Observe completion without changing the bytes passed to CPA. The callback may
@@ -61,8 +62,24 @@ func (s *replayStreamEnd) event(name string, data []byte) {
 	}
 }
 
+func exactChatHandoffObject(data []byte, keys ...string) (map[string]json.RawMessage, bool) {
+	fields, ok := exactReplayObject(data)
+	if !ok {
+		return nil, false
+	}
+	// Unicode simple folding can match keys that are already lowercase (ſ/s).
+	for name := range fields {
+		for _, key := range keys {
+			if name != key && strings.EqualFold(name, key) {
+				return nil, false
+			}
+		}
+	}
+	return fields, true
+}
+
 func (s *replayStreamEnd) captureChatAnswer(data []byte) {
-	frame, ok := exactReplayObject(data)
+	frame, ok := exactChatHandoffObject(data, "choices", "error", "type", "usage")
 	if !ok {
 		s.answer = nil
 		return
@@ -75,7 +92,7 @@ func (s *replayStreamEnd) captureChatAnswer(data []byte) {
 	if len(choices) == 0 {
 		return
 	}
-	choice, ok := exactReplayObject(choices[0])
+	choice, ok := exactChatHandoffObject(choices[0], "index", "finish_reason", "delta")
 	if !ok {
 		s.answer = nil
 		return
@@ -93,7 +110,7 @@ func (s *replayStreamEnd) captureChatAnswer(data []byte) {
 	rawDelta := choice["delta"]
 	var fields map[string]json.RawMessage
 	if len(rawDelta) > 0 && !bytes.Equal(rawDelta, []byte("null")) {
-		fields, ok = exactReplayObject(rawDelta)
+		fields, ok = exactChatHandoffObject(rawDelta, "content", "refusal", "tool_calls")
 		if !ok {
 			s.answer = nil
 			return

@@ -252,9 +252,9 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 	// advisoryEmpty records that the advisory plan found no safe range. A real
 	// overflow that follows still spends the required plan once.
 	advisoryEmpty := false
-	// summaryLost records that the selected summarizer produced no fold, so a
-	// later real overflow is answered without asking the conversation model.
-	summaryLost := false
+	// A paid advisory refusal consumes that opportunity. Unlike an empty plan,
+	// it must not ask the summarizer again after a later context rejection.
+	advisoryRejected := false
 	turn := ""
 	var options struct {
 		Store *bool `json:"store"`
@@ -331,30 +331,23 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		// a draft, so the expensive model never writes the summary itself.
 		if prepared.FoldRecommended && !advisoryTried && !requiredTried && len(t.groups) == 0 && !t.client["compress"] && (singleResponse || dedicated) {
 			advisoryTried = true
-			applied, f := t.recoverOverflow(ctx, false)
-			switch {
-			case applied:
+			attempt, failure := t.recoverOverflow(ctx, false, singleResponse)
+			if failure != nil {
+				return nil, failure
+			}
+			switch attempt {
+			case foldApplied:
 				phase = "after_fold"
 				if dedicated {
 					marker = t.marker
 				}
 				continue
-			case f == nil && dedicated:
-				// The selected summarizer folded nothing. The worker's own prepared
-				// body is already the safe request without private tools, so it stays
-				// as it is: restoring the original would bring back earlier folded
-				// blocks and change the conversation's cache identity. No fold is
-				// claimed and the summary is not retried.
-				summaryLost = true
-			case f != nil && f.Code == noSafeRange:
-				// Nothing safe existed to fold, so the round stays ordinary. A real
-				// overflow still spends the required plan once, and an empty plan
-				// there answers with the provider's own refusal.
+			case foldRejected:
+				// No fold committed. Keep the prepared history and its cache identity.
+				advisoryRejected = true
+			case foldEmpty:
 				advisoryEmpty = true
-			case f != nil:
-				return nil, f
 			}
-			// noSafeRange is not a summarizer failure and must not end the turn.
 		}
 		fallback := len(t.groups) > 0 && !t.groups.intact(prepared.Body)
 		if fallback {
@@ -421,29 +414,26 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			return nil, sidecarFailure(err)
 		}
 		if failure != nil {
-			if !summaryLost && !requiredTried && !t.client["compress"] && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
+			if !advisoryRejected && !requiredTried && !t.client["compress"] && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
 				requiredTried = true
-				applied, f := t.recoverOverflow(ctx, true)
+				attempt, f := t.recoverOverflow(ctx, true, singleResponse)
 				if f != nil {
-					// An empty required plan after an empty advisory one leaves the
-					// provider's own rejection as the answer, so a filtered plan that
-					// already refused once keeps its observable error.
-					if advisoryEmpty && f.Code == noSafeRange {
-						return nil, failure
-					}
 					return nil, f
 				}
-				if !applied {
+				if attempt == foldEmpty && !advisoryEmpty {
+					return nil, kernelError("no_compressible_range", "No safe older range is available for a bounded summary", 413)
+				}
+				if attempt != foldApplied {
 					return nil, failure
 				}
-				feedback = "Continue the user's task using the saved context."
+				feedback = recoveryFeedback
 				phase = "after_fold"
 				if dedicated {
 					marker = t.marker
 				}
 				continue
 			}
-			if summaryLost && isOverflow(failure) {
+			if advisoryRejected && dedicated && isOverflow(failure) {
 				return nil, kernelError("summary_unavailable", "The conversation did not fit and the selected summary model produced no fold; no fallback summarizer was used", 413)
 			}
 			return nil, failure
