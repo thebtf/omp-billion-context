@@ -9,6 +9,8 @@ import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 
 const assetsRoot = process.env.BILI_PARITY_ASSETS ? resolve(process.env.BILI_PARITY_ASSETS) : null;
 const repo = fileURLToPath(new URL('..', import.meta.url));
@@ -190,6 +192,27 @@ test('a fold with no replay on the wire is refused', async () => {
 		receipt.branches[0].turns[0].ingress[0].receiptText = [{ text: '[Compressed m00001\u2013m00020 \u2192 1 block(s)]', toolCallId: null }];
 	}));
 	assert.equal(lying.some(entry => entry.status === 'fail' && entry.kind === 'replay'), true, 'an accepted fold with no folded resend must be refused');
+});
+
+test('a Chat turn requires the actual answer and a completed event stream, not just HTTP 200', async () => {
+	const { runTurn } = await import('./parity-lib.mjs');
+	const frame = payload => `data: ${JSON.stringify(payload)}\n\n`;
+	const answer = frame({ choices: [{ delta: { content: 'Synthetic parity answer.' } }] });
+	const stop = frame({ choices: [{ delta: {}, finish_reason: 'stop' }] });
+	const done = 'data: [DONE]\n\n';
+	let stream;
+	const server = createServer((req, res) => { req.resume(); res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(stream); });
+	server.listen(0, '127.0.0.1'); await once(server, 'listening');
+	const request = () => runTurn({ endpoint: { url: `http://127.0.0.1:${server.address().port}`, model: { alias: 'fixture' } }, turn: { turn: 'turn1', messages: [] }, session: 'fixture' });
+	try {
+		for (const [body, reason] of [
+			[frame({ error: { message: 'failure' } }), /error payload/], [answer + 'event: error\ndata: {}\n\n', /error event/],
+			[answer + stop, /without \[DONE\]/], [answer + done, /did not finish/], [stop + done, /did not reach/],
+			[answer + stop + done + done, /after \[DONE\]/], ['data: broken\n\n' + done, /malformed/],
+		]) { stream = body; await assert.rejects(request, reason); }
+		stream = (answer + stop + done).replaceAll('\n', '\r\n');
+		assert.equal((await request()).finalContent, 'Synthetic parity answer.');
+	} finally { await new Promise(resolve => server.close(resolve)); }
 });
 
 test('a private operation reaching the client fails the branch', async () => {

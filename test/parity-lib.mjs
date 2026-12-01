@@ -605,19 +605,28 @@ export const PRIVATE_TOOLS = new Set(['compress', 'decompress', 'search_context'
 
 function parseSse(text) {
 	const chunks = [];
-	for (const line of text.split('\n')) {
-		const trimmed = line.trim();
-		if (!trimmed.startsWith('data:')) continue;
-		const payload = trimmed.slice(5).trim();
-		if (!payload || payload === '[DONE]') continue;
-		try { chunks.push(JSON.parse(payload)); } catch { }
+	let done = false;
+	for (const event of text.replace(/\r\n/g, '\n').split(/\n\n+/)) {
+		const lines = event.split('\n');
+		if (lines.some(line => /^event:\s*error\s*$/i.test(line))) throw new ParityError('Client stream reported an error event');
+		const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart());
+		if (!data.length) continue;
+		if (done) throw new ParityError('Client stream contained data after [DONE]');
+		const payload = data.join('\n').trim();
+		if (payload === '[DONE]') { done = true; continue; }
+		let chunk;
+		try { chunk = JSON.parse(payload); } catch { throw new ParityError('Client stream contained malformed JSON'); }
+		if (!chunk || typeof chunk !== 'object' || chunk.error != null) throw new ParityError('Client stream reported an error payload');
+		chunks.push(chunk);
 	}
+	if (!done) throw new ParityError('Client stream ended without [DONE]');
 	const content = [];
 	const toolCalls = [];
-	let usage = null;
+	let usage = null, finishReason = null;
 	for (const chunk of chunks) {
 		if (chunk.usage) usage = chunk.usage;
 		for (const choice of chunk.choices ?? []) {
+			if (choice.finish_reason != null) finishReason = choice.finish_reason;
 			const delta = choice.delta ?? choice.message ?? {};
 			if (typeof delta.content === 'string') content.push(delta.content);
 			for (const call of delta.tool_calls ?? []) {
@@ -629,7 +638,10 @@ function parseSse(text) {
 			}
 		}
 	}
-	return { content: content.join(''), toolCalls: toolCalls.filter(Boolean), usage, chunks: chunks.length };
+	if (finishReason !== 'stop') throw new ParityError('Client stream did not finish the scripted answer');
+	const answer = content.join('');
+	if (!answer.trimEnd().endsWith('Synthetic parity answer.')) throw new ParityError('Scripted answer did not reach the client');
+	return { content: answer, toolCalls: toolCalls.filter(Boolean), usage, chunks: chunks.length };
 }
 
 async function postJson(url, body, headers) {
@@ -657,6 +669,7 @@ export async function runTurn({ endpoint, scenario, turn, session }) {
 	// so a private call that reaches it is recorded as a leak and is never
 	// executed. The stand supplies no receipt text of its own.
 	const { status, text } = await postJson(url, { model: endpoint.model.alias, stream: true, messages }, headers);
+	if (status !== 200) throw new ParityError(`${endpoint.kind}/${turn.turn}: client received HTTP ${status}`);
 	const parsed = parseSse(text);
 	rounds.push({ round: 0, status, content: parsed.content, toolCalls: parsed.toolCalls, usage: parsed.usage, chunks: parsed.chunks });
 	const leakedCalls = parsed.toolCalls.filter(call => PRIVATE_TOOLS.has(call.name));
