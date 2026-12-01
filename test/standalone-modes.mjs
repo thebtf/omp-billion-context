@@ -174,7 +174,7 @@ function checkLocators(text, inventory) {
 }
 
 const inventory = JSON.parse(await readFile(fixturePath, 'utf8'));
-const doc = await readFile(docPath, 'utf8');
+const doc = (await readFile(docPath, 'utf8')).replace(/\r\n?/g, '\n');
 
 test('the fixture declares the compression modes and the package exports', () => {
 	const modes = inventory.declarations.filter(entry => entry.source === 'upstream-mode');

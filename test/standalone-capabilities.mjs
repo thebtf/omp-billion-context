@@ -216,7 +216,7 @@ function checkAbi(text, inventory) {
 }
 
 const inventory = JSON.parse(await readFile(fixturePath, 'utf8'));
-const matrix = await readFile(matrixPath, 'utf8');
+const matrix = (await readFile(matrixPath, 'utf8')).replace(/\r\n?/g, '\n');
 
 function validateSnapshot(inventory) {
 	assert.ok(inventory.declarations.length > 100, 'inventory looks truncated');
@@ -418,6 +418,7 @@ test('a link or partial Chat record cannot attest whole-route parity', () => {
 	const line = matrix.split('\n').find(s => s.startsWith('| 1 |'));
 	for (const link of ['./COMPRESSION-MODES.md', '../test/fixtures/capabilities/chat-example.json']) {
 		const changed = line.replace(/\| not-verified .+$/, `| matched | — | receiver-receipt: [evidence](${link}) |`);
+		assert.notEqual(changed, line, 'the mutation must actually change the claimed status');
 		assert.ok(checkMatrix(matrix.replace(line, changed), inventory).some(p => p.includes('matched without')));
 	}
 });
