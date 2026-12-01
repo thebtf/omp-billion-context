@@ -8,12 +8,13 @@ import (
 // Observe completion without changing the bytes passed to CPA. The callback may
 // return bare JSON events, or arbitrary chunks of an SSE stream.
 type replayStreamEnd struct {
-	format   protocol
-	terminal bool
-	line     []byte
-	frame    sseFrame
-	answer   *handoffAnswer
-	external bool
+	format     protocol
+	terminal   bool
+	line       []byte
+	frame      sseFrame
+	answer     *handoffAnswer
+	external   bool
+	chatFinish string
 }
 
 func (s *replayStreamEnd) event(name string, data []byte) {
@@ -28,6 +29,7 @@ func (s *replayStreamEnd) event(name string, data []byte) {
 	var e struct {
 		Type    string
 		Error   *json.RawMessage
+		Usage   *json.RawMessage
 		Choices []struct {
 			Finish string `json:"finish_reason"`
 		}
@@ -45,11 +47,7 @@ func (s *replayStreamEnd) event(name string, data []byte) {
 		s.terminal = s.terminal || e.Type == "message_stop"
 	case chat:
 		if s.answer != nil && len(e.Choices) > 0 {
-			if s.terminal {
-				s.answer = nil
-			} else {
-				s.captureChatAnswer(data)
-			}
+			s.captureChatAnswer(data, e.Usage != nil)
 		}
 		for _, c := range e.Choices {
 			if c.Finish != "" {
@@ -60,27 +58,43 @@ func (s *replayStreamEnd) event(name string, data []byte) {
 	}
 }
 
-func (s *replayStreamEnd) captureChatAnswer(data []byte) {
+func (s *replayStreamEnd) captureChatAnswer(data []byte, hasUsage bool) {
 	var frame struct {
 		Choices []struct {
-			Index  int    `json:"index"`
-			Finish string `json:"finish_reason"`
-			Delta  struct {
-				Content string            `json:"content"`
-				Refusal string            `json:"refusal"`
-				Tools   []json.RawMessage `json:"tool_calls"`
-			} `json:"delta"`
+			Index  int             `json:"index"`
+			Finish string          `json:"finish_reason"`
+			Delta  json.RawMessage `json:"delta"`
 		}
 	}
 	if json.Unmarshal(data, &frame) != nil || len(frame.Choices) != 1 || frame.Choices[0].Index != 0 {
-		s.answer.mixed = true
+		s.answer = nil
 		return
 	}
 	choice := frame.Choices[0]
-	s.answer.add(choice.Delta.Content)
-	s.answer.add(choice.Delta.Refusal)
-	s.external = s.external || len(choice.Delta.Tools) > 0
+	if s.terminal {
+		// CPA can translate a provider's cumulative usage update into another
+		// choice-zero chunk with no new delta and the same stop reason.
+		var delta map[string]json.RawMessage
+		if s.chatFinish == "" || (choice.Finish != s.chatFinish && !(choice.Finish == "" && hasUsage)) ||
+			(len(choice.Delta) > 0 && (json.Unmarshal(choice.Delta, &delta) != nil || len(delta) > 0)) {
+			s.answer = nil
+		}
+		return
+	}
+	var delta struct {
+		Content string            `json:"content"`
+		Refusal string            `json:"refusal"`
+		Tools   []json.RawMessage `json:"tool_calls"`
+	}
+	if len(choice.Delta) > 0 && json.Unmarshal(choice.Delta, &delta) != nil {
+		s.answer = nil
+		return
+	}
+	s.answer.add(delta.Content)
+	s.answer.add(delta.Refusal)
+	s.external = s.external || len(delta.Tools) > 0
 	if choice.Finish != "" {
+		s.chatFinish = choice.Finish
 		s.answer.finish(chat, choice.Finish, s.external)
 	}
 }
@@ -106,9 +120,15 @@ func (s *replayStreamEnd) observe(raw []byte) bool {
 		return true
 	}
 	trim := bytes.TrimSpace(raw)
-	if len(s.line) == 0 && s.frame.event == "" && len(s.frame.data) == 0 && (bytes.Equal(trim, []byte("[DONE]")) || (len(trim) > 0 && trim[0] == '{' && json.Valid(trim))) {
-		s.event("", trim)
-		return true
+	if len(s.line) == 0 && s.frame.event == "" && len(s.frame.data) == 0 {
+		if len(trim) > maxSSEFrameBytes && trim[0] == '{' {
+			s.answer = nil
+			return s.terminal
+		}
+		if bytes.Equal(trim, []byte("[DONE]")) || len(trim) > 0 && trim[0] == '{' && json.Valid(trim) {
+			s.event("", trim)
+			return true
+		}
 	}
 	for len(raw) > 0 && s.watching() {
 		line, tail, more := bytes.Cut(raw, []byte("\n"))

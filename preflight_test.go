@@ -62,7 +62,7 @@ func TestModelRefusalsDoNotRetryOrSaveAFold(t *testing.T) {
 						case "prepare":
 							return map[string]any{"body": request["body"], "foldRecommended": tc.nudge}, ""
 						case "overflow":
-							return map[string]any{"segments": []overflowSection{{"m00001", "m00003", "synthetic old history"}}}, ""
+							return map[string]any{"segments": []overflowSection{{"m00001", "m00003", "synthetic old history"}}, "maxSummaryLength": 20_000}, ""
 						default:
 							return nil, ""
 						}

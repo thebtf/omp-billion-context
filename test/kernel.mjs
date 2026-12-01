@@ -986,6 +986,42 @@ for (const shortFallback of [false, true]) test(shortFallback ? 'an expensive re
 	assert.equal((await detail()).blocks.length, segments.length);
 });
 
+test('a rejected standalone probe cannot spend the reserved short-batch budget', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-reserved-batch-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir), session = '9f'.repeat(32);
+	const messages = [{ role: 'user', content: 'Keep both reports and all user turns.' }];
+	for (const [i, char] of ['A', 'B'].entries()) {
+		messages.push({ role: 'assistant', content: char.repeat(2495) });
+		messages.push(...Array.from({ length: 397 }, (_, j) => ({ role: 'user', content: `Preserve ${i} prompt ${j}` })));
+		messages.push({ role: 'assistant', content: char.repeat(2495) });
+		messages.push({ role: 'assistant', content: String(i).repeat(129000) });
+	}
+	messages.push({ role: 'assistant', content: [{ type: 'thinking', thinking: 'Private boundary' }, { type: 'text', text: 'abcd' }] });
+	messages.push(...Array.from({ length: 1398 }, () => ({ role: 'assistant', content: 'abcd' })));
+	messages.push(...Array.from({ length: 2998 - messages.length }, (_, i) => ({ role: 'user', content: `Recent ${i}` })), { role: 'user', content: 'Keep the active turn '.repeat(4000) });
+	const req = { session, format: 'claude', body: { model: 'main', messages } };
+	await api({ op: 'configure', summaryModel: 'small' });
+	await api({ ...req, op: 'prepare' });
+	const detail = () => api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
+	const before = await detail();
+	const { segments, maxSummaryLength } = await api({ ...req, op: 'overflow', proactive: false });
+	assert.equal(segments.length, 2);
+	assert.match(segments[0].content, /A{2495}/);
+	assert.match(segments[1].content, /B{2495}/);
+	assert.deepEqual(await detail(), before);
+	const ranges = segments.map(({ startId, endId }) => ({ startId, endId, summary: auxSummary }));
+	const apply = ranges => api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: ranges } });
+	assert.equal(await apply([{ ...ranges[0], summary: '😀'.repeat(maxSummaryLength / 2) + 'a' }, ranges[1]]).then(r => r.ok), false);
+	assert.equal((await detail()).blocks.length, 0, 'Worker must reject the entire batch from any caller');
+	const fold = await apply(ranges);
+	assert.equal(fold.ok, true, fold.feedback);
+	assert.equal((await detail()).blocks.length, 2);
+	const projected = (await api({ ...req, op: 'prepare' })).body.messages;
+	const userTurns = history => history.filter(m => m.role === 'user').flatMap(m => typeof m.content === 'string' ? [m.content] : m.content.filter(p => p.type === 'text').map(p => p.text)).filter(text => text.startsWith('Preserve '));
+	assert.deepEqual(userTurns(projected), userTurns(messages));
+	assert.doesNotMatch(JSON.stringify(projected), /A{2495}|B{2495}/);
+});
+
 test('eight cheap short ranges cannot displace a qualifying recovery batch', async t => {
 	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-batch-slots-')); t.after(() => rm(dir, { recursive: true, force: true }));
 	const api = createHost(dir), session = '9e'.repeat(32);

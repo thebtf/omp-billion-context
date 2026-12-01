@@ -116,13 +116,14 @@ function planSummaries(record, messages, config, protectedMessageIds, proactive)
 	const short = candidates.filter(s => s.rawChars < minimum), verified = new Set();
 	const propose = () => shortProposal(short, minimum, remaining, verified);
 	let proposal = propose(), fallback = [];
-	const verifyFallback = beforeWork => {
+	const verifyFallback = nextWork => {
 		while (proposal) {
 			if (proposal.work > remaining) {
 				proposal = propose();
 				continue;
 			}
-			if (proposal.work >= beforeWork) return;
+			// A standalone may go first only if a rejection would leave the batch affordable.
+			if (nextWork <= remaining - proposal.work) return;
 			const rejected = proposal.segments.find(segment => {
 				if (verified.has(segment)) return false;
 				if (!fits([segment], structural)) return true;
@@ -342,7 +343,7 @@ export function createHost(directory) {
 		const protectedUserRefs = () => new Set(Array.from(users.keys(), id => record.state.messageRefs.byRaw[id]));
 		if (request.op === 'overflow') {
 			const segments = planSummaries(record, messages, config, protectedUserRefs(), request.proactive);
-			return { segments: segments.map(({ startId, endId, content }) => ({ startId, endId, content })), titleSegment: dedicated && wantsModelTitle(record) ? taskSegment(messages, segments) : '' };
+			return { segments: segments.map(({ startId, endId, content }) => ({ startId, endId, content })), maxSummaryLength: config.compress.maxSummaryLength, titleSegment: dedicated && wantsModelTitle(record) ? taskSegment(messages, segments) : '' };
 		}
 		if (request.op === 'prepare') {
 			if (request.format === 'claude') {

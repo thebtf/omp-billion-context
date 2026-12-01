@@ -196,6 +196,23 @@ func summaryText(text string) (string, *rpcError) {
 	return text, nil
 }
 
+// The worker checks JS string length, which counts UTF-16 code units.
+func exceedsSummaryLength(text string, limit int) bool {
+	if len(text) <= limit {
+		return false
+	}
+	for _, r := range text {
+		limit--
+		if r > '\uFFFF' {
+			limit--
+		}
+		if limit < 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // overflowFields builds the frame shared by the planning and fold calls. A
 // dedicated summarizer names itself so the worker can apply the stricter fold
 // rule to a block that another model wrote.
@@ -216,8 +233,9 @@ func (t *kernelTurn) overflowFields() map[string]any {
 // worker confirmed a fold.
 func (t *kernelTurn) recoverOverflow(ctx context.Context, required bool) (bool, *rpcError) {
 	var plan struct {
-		Segments     []overflowSection
-		TitleSegment string
+		Segments         []overflowSection
+		TitleSegment     string
+		MaxSummaryLength int
 	}
 	fields := t.overflowFields()
 	fields["proactive"] = !required
@@ -240,6 +258,9 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required bool) (bool, 
 		}
 		return false, kernelError(noSafeRange, "No safe older range is available for a bounded summary", 413)
 	}
+	if plan.MaxSummaryLength <= 0 {
+		return false, kernelError("invalid_projection", "The compression worker returned no valid summary limit", 502)
+	}
 	if !required && len(plan.Segments) > 1 {
 		plan.Segments = plan.Segments[:1]
 	}
@@ -255,6 +276,9 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required bool) (bool, 
 			if title != "" {
 				fields["sessionTitle"] = title
 			}
+		}
+		if failure == nil && exceedsSummaryLength(text, plan.MaxSummaryLength) {
+			failure = kernelError("compression_refused", "The generated summary exceeds the compression worker's length limit", 422)
 		}
 		if failure != nil {
 			return false, t.summaryFailure(ctx, required, model, failure)

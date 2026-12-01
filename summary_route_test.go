@@ -64,7 +64,7 @@ func planTurn(t *testing.T, host *hostTrace, ops map[string]int, summaries *[]ma
 			case "overflow":
 				var proactive bool
 				_ = json.Unmarshal(request["proactive"], &proactive)
-				return map[string]any{"segments": plan(proactive), "titleSegment": host.titleSegment}, ""
+				return map[string]any{"segments": plan(proactive), "titleSegment": host.titleSegment, "maxSummaryLength": 20_000}, ""
 			case "tool":
 				return map[string]any{"ok": true, "feedback": "Compressed m00001-m00002 into 1 block(s).", "marker": "[ACP] Compressed m00001-m00002 into 1 block(s)."}, ""
 			case "summaryAttempt":
@@ -396,6 +396,49 @@ func TestFilteredSegmentPlanKeepsEveryRepeatOnTheWorkingModel(t *testing.T) {
 		if record["outcome"] == "saved" {
 			t.Fatalf("an overflow after a filtered plan claimed a fold: %v", record)
 		}
+	}
+}
+
+func TestOversizedSummaryStopsBeforeSecondPaidPart(t *testing.T) {
+	const prepared = `{"model":"conversation-model","messages":[{"role":"user","content":"resume"}]}`
+	for _, tc := range []struct {
+		name string
+		text string
+		ok   bool
+	}{
+		{name: "UTF-16 exact bound plus a separate title", text: strings.Repeat("😀", 10_000), ok: true},
+		{name: "UTF-16 one unit over", text: strings.Repeat("😀", 10_000) + "a"},
+		{name: "escaped BMP text at bound", text: `"` + strings.Repeat("界\\", 9_999) + `"`, ok: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			aux, main := 0, 0
+			host := &hostTrace{titleSegment: "m00001", answer: func(req hostModelRequest) hostModelResponse {
+				if req.Model == "summary-alias" {
+					aux++
+					if aux == 1 {
+						return chatAnswer("Session title: Check published artifacts\n" + tc.text)
+					}
+					return chatAnswer("Facts: the second segment retained the relevant decisions.")
+				}
+				main++
+				if main == 1 {
+					return hostModelResponse{StatusCode: http.StatusBadRequest, Body: []byte(`{"error":{"code":"context_length_exceeded","message":"prompt is too long"}}`)}
+				}
+				return chatAnswer("Continue using the confirmed fold.")
+			}}
+			ops, summaries := map[string]int{}, []map[string]any{}
+			turn := summaryTurn(t, host, ops, &summaries, map[string]any{"body": json.RawMessage(prepared), "summaryModel": "summary-alias"}, []overflowSection{{"m00001", "m00002", "first segment"}, {"m00003", "m00004", "second segment"}})
+			body, failure := turn.run(context.Background(), nil)
+			if tc.ok {
+				if failure != nil || aux != 2 || main != 2 || ops["tool"] != 1 || !bytes.Contains(body, []byte("confirmed fold")) {
+					t.Fatalf("valid plan did not replay: failure=%+v calls=%v ops=%v body=%s", failure, host.models(), ops, body)
+				}
+				return
+			}
+			if failure == nil || failure.Code != "summary_unavailable" || aux != 1 || main != 1 || ops["tool"] != 0 || len(summaries) != 1 || summaries[0]["outcome"] != "failed" {
+				t.Fatalf("unusable part spent extra quota or wrote a fold: failure=%+v calls=%v ops=%v outcomes=%v", failure, host.models(), ops, summaries)
+			}
+		})
 	}
 }
 

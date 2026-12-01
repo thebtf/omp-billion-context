@@ -114,7 +114,13 @@ func TestUntrackedChatKeepsTheConfirmedHandoffWithoutRewritingStream(t *testing.
 		{name: "late error envelope", tail: []string{stop + "data: {\"err", "or\":{\"message\":\"provider failed\"}}\n\n"}},
 		{name: "named error after done", tail: []string{stop, done, "event: error\n", "data: {}"}},
 		{name: "usage trailer", tail: []string{stop, `{"choices":[],"usage":{"prompt_tokens":12}}`, done}, recorded: "Visible refusal"},
-		{name: "oversized terminal trailer", tail: []string{stop, "data: " + strings.Repeat("x", maxSSEFrameBytes)}},
+		{name: "same-choice cumulative usage", tail: []string{stop, `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"completion_tokens":3}}`, done}, recorded: "Visible refusal"},
+		{name: "same-choice usage without restated reason", tail: []string{stop, `{"choices":[{"index":0,"delta":{},"finish_reason":null}],"usage":{"completion_tokens":3}}`, done}, recorded: "Visible refusal"},
+		{name: "conflicting stop", tail: []string{stop, `{"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}`, done}},
+		{name: "new output after stop", tail: []string{stop, `{"choices":[{"index":0,"delta":{"content":"late"},"finish_reason":"stop"}]}`, done}},
+		{name: "different choice after stop", tail: []string{stop, `{"choices":[{"index":1,"delta":{},"finish_reason":"stop"}]}`, done}},
+		{name: "oversized terminal SSE trailer", tail: []string{stop, "data: " + strings.Repeat("x", maxSSEFrameBytes)}},
+		{name: "oversized terminal JSON trailer", tail: []string{stop, `{"choices":[],"extension":"` + strings.Repeat("x", maxSSEFrameBytes) + `"}`, done}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			frames := [][]byte{[]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"Visible refusal\"}}]}\n\n")}
