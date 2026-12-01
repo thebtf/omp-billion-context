@@ -1138,6 +1138,59 @@
 			margin-top: .5rem;
 		}
 
+		/* One bili summary operation and what its own calls reported. The rows
+		   reuse the diagnostics rhythm so the evidence reads as part of the
+		   journal: one ruled list, one named outcome per operation. */
+		.fold-receipts {
+			margin: 1.25rem 0 1rem;
+		}
+
+		.fold-receipts h3 {
+			margin: 0;
+			font-size: 1rem;
+		}
+
+		.fold-receipts .cache-readings {
+			margin: .2rem 0 0;
+		}
+
+		.fold-receipts .event-time {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: baseline;
+			justify-content: flex-end;
+			gap: .15rem .6rem;
+			white-space: normal;
+		}
+
+		.receipt-id {
+			font: .8125rem/1.4 var(--mono);
+			color: var(--ink-2);
+			overflow-wrap: anywhere;
+		}
+
+		.receipt-blocks {
+			margin: .2rem 0 0;
+			font-size: .8125rem;
+			color: var(--ink-2);
+		}
+
+		.receipt-calls,
+		.receipts-earlier {
+			margin-top: .35rem;
+		}
+
+		.receipt-calls>summary,
+		.receipts-earlier>summary {
+			color: var(--accent);
+			font-size: .8125rem;
+			cursor: pointer;
+		}
+
+		.receipts-earlier .events {
+			margin-top: .3rem;
+		}
+
 		.cache-readings dt {
 			font-size: .8rem;
 			color: var(--ink-2);
@@ -2475,6 +2528,25 @@
 					'detail.blocksCount': '{n} saved blocks',
 					'detail.unknown': 'Not reported',
 					'detail.disclosure': 'Expanded diagnostics may repeat conversation text. They are shown only when opened here.',
+					'foldReceipts.title': 'Fold operations',
+					'foldReceipts.note': 'Each row is one bili summary operation and what its own calls reported. A batch counts once, however many blocks it saved.',
+					'foldReceipts.saved': 'Saved',
+					'foldReceipts.notSaved': 'Not saved',
+					'foldReceipts.bili': 'bili ID',
+					'foldReceipts.estimated': 'Estimated saved, gross',
+					'foldReceipts.input': 'Input tokens',
+					'foldReceipts.output': 'Output tokens',
+					'foldReceipts.uses': 'Confirmed requests',
+					'foldReceipts.atLeast': 'at least',
+					'foldReceipts.blocks': 'Saved blocks: {n}',
+					'foldReceipts.spent': 'No block was saved, so these calls only spent tokens.',
+					'foldReceipts.calls': 'Calls reported ({n})',
+					'foldReceipts.earlier': 'Earlier operations ({n})',
+					'foldReceipts.callsNote': 'Usage per call, in the order the calls ran',
+					'foldReceipts.call': 'Call',
+					'foldReceipts.unknownNote': 'Some calls did not report every count. Only the reported part is given, as a lower bound; a missing count is not a zero.',
+					'foldReceipts.usesNote': 'Confirmed requests are attempts seen inside the tracking window, not a quota. An older operation may not report them.',
+					'foldReceipts.grossNote': 'The estimate is gross: it does not subtract the input and output these calls spent. These are token counts from bili callbacks, not billing.',
 					'handoff.heading': 'Continue in a new chat',
 					'handoff.help': 'Preview the saved context, then paste it into a new chat. No model call is needed.',
 					'handoff.prepare': 'Prepare text',
@@ -2755,6 +2827,25 @@
 					'detail.blocksCount': 'Сохранённых блоков: {n}',
 					'detail.unknown': 'Нет данных',
 					'detail.disclosure': 'Развёрнутая диагностика может повторять текст разговора. Она показывается только когда вы её раскрыли.',
+					'foldReceipts.title': 'Операции свёртки',
+					'foldReceipts.note': 'Каждая строка — одна операция свёртки bili и то, что сообщили её собственные вызовы. Пакет считается один раз, сколько бы блоков он ни сохранил.',
+					'foldReceipts.saved': 'Сохранено',
+					'foldReceipts.notSaved': 'Не сохранено',
+					'foldReceipts.bili': 'ID bili',
+					'foldReceipts.estimated': 'Оценка экономии, до вычета',
+					'foldReceipts.input': 'Входные токены',
+					'foldReceipts.output': 'Выходные токены',
+					'foldReceipts.uses': 'Подтверждённые запросы',
+					'foldReceipts.atLeast': 'не менее',
+					'foldReceipts.blocks': 'Сохранённых блоков: {n}',
+					'foldReceipts.spent': 'Блок не сохранён, поэтому эти вызовы только потратили токены.',
+					'foldReceipts.calls': 'Сообщено вызовов: {n}',
+					'foldReceipts.earlier': 'Более ранние операции: {n}',
+					'foldReceipts.callsNote': 'Расход по вызовам в порядке их выполнения',
+					'foldReceipts.call': 'Вызов',
+					'foldReceipts.unknownNote': 'Часть вызовов сообщила не все счётчики. Показана только известная часть — как нижняя граница; пропущенный счётчик не равен нулю.',
+					'foldReceipts.usesNote': 'Подтверждённые запросы — это попытки, увиденные в пределах окна наблюдения, а не квота. У старой операции их может не быть.',
+					'foldReceipts.grossNote': 'Оценка до вычета: вход и выход этих вызовов из неё не вычтены. Это счётчики токенов из колбэков bili, а не счёт за использование.',
 					'handoff.heading': 'Продолжить в новом чате',
 					'handoff.help': 'Проверьте сохранённый контекст и вставьте его в новый чат. Запрос к модели не нужен.',
 					'handoff.prepare': 'Подготовить текст',
@@ -3035,6 +3126,25 @@
 					'detail.blocksCount': '已保存的块：{n}',
 					'detail.unknown': '无数据',
 					'detail.disclosure': '展开的诊断可能包含对话文本。只有在这里展开时才会显示。',
+					'foldReceipts.title': '折叠操作',
+					'foldReceipts.note': '每一行是一次 bili 摘要操作，以及它自己的调用所报告的内容。一个批次只计一次，无论它保存了多少个块。',
+					'foldReceipts.saved': '已保存',
+					'foldReceipts.notSaved': '未保存',
+					'foldReceipts.bili': 'bili ID',
+					'foldReceipts.estimated': '估计节省（未扣除）',
+					'foldReceipts.input': '输入 token',
+					'foldReceipts.output': '输出 token',
+					'foldReceipts.uses': '已确认的请求',
+					'foldReceipts.atLeast': '至少',
+					'foldReceipts.blocks': '已保存的块：{n}',
+					'foldReceipts.spent': '没有保存任何块，因此这些调用只消耗了 token。',
+					'foldReceipts.calls': '已报告的调用（{n}）',
+					'foldReceipts.earlier': '较早的操作（{n}）',
+					'foldReceipts.callsNote': '按调用顺序列出的用量',
+					'foldReceipts.call': '调用',
+					'foldReceipts.unknownNote': '部分调用没有报告全部计数。这里只给出已报告的部分，作为下限；缺失的计数不等于零。',
+					'foldReceipts.usesNote': '已确认的请求是在统计窗口内看到的尝试，不是配额。较早的操作可能没有这项数据。',
+					'foldReceipts.grossNote': '该估计未扣除：没有减去这些调用花掉的输入和输出。这是 bili 回调中的 token 计数，不是账单。',
 					'handoff.heading': '在新对话中继续',
 					'handoff.help': '预览已保存的上下文，再将文本粘贴到新对话中。无需调用模型。',
 					'handoff.prepare': '生成文本',
@@ -3933,18 +4043,133 @@
 
 			function foldPaybackView(value) {
 				const c = {
-					en: {title: 'Fold payback', paid: 'Paid back', pending: 'Not yet paid back', measuring: 'Measuring the cache refill', no_gain: 'No saving per request', waiting: 'Waiting for replay', unknown: 'Insufficient measurements', observed: 'Working requests', threshold: 'Requests to break even', reread: 'Estimated input tokens re-read', details: 'How this is estimated', profile: 'Standalone reference rates: cache read 0.1×, cache write 1×, output 4× the input rate. This is an estimate for the latest fold operation, not a bill.', extra: 'The separate summarizer’s input is not included in this estimate.'},
-					ru: {title: 'Окупаемость свёртки', paid: 'Окупилась', pending: 'Пока не окупилась', measuring: 'Измеряем повторное чтение', no_gain: 'Нет экономии на запросе', waiting: 'Ожидаем повторный запрос', unknown: 'Недостаточно замеров', observed: 'Прошло рабочих запросов', threshold: 'Запросов до окупаемости, всего', reread: 'Оценка перечитывания, токены', details: 'Как считается', profile: 'Базовые коэффициенты standalone: чтение кеша — 0,1×, запись — 1×, выход — 4× от цены входа. Это оценка последней операции, не счёт за использование.', extra: 'Вход отдельного запроса суммаризации в эту оценку не входит.'},
-					zh: {title: '折叠回本', paid: '已回本', pending: '尚未回本', measuring: '正在测量缓存重建', no_gain: '每次请求无节省', waiting: '等待重放', unknown: '测量不足', observed: '已观察到的工作请求', threshold: '回本所需请求总数', reread: '估计重读的输入 token', details: '估算方法', profile: '独立版参考倍率：缓存读 0.1×、写 1×、输出 4× 输入价格。这是最近一次折叠的估计，不是账单。', extra: '估算不含单独摘要请求的输入。'},
+					en: {title: 'Fold payback', paid: 'Paid back', pending: 'Not yet paid back', measuring: 'Measuring the cache refill', no_gain: 'No saving per request', waiting: 'Waiting for replay', unknown: 'Insufficient measurements', observed: 'Working requests', threshold: 'Requests to break even', reread: 'Estimated input tokens re-read', gross: 'Counted before the fold’s own summary calls: their input and output are not subtracted from this verdict. Those token counts are listed as fold operations.', details: 'How this is estimated', profile: 'Standalone reference rates: cache read 0.1×, cache write 1×, output 4× the input rate. This is an estimate for the latest fold operation, not a bill.', extra: 'The separate summarizer’s input is not included in this estimate.'},
+					ru: {title: 'Окупаемость свёртки', paid: 'Окупилась', pending: 'Пока не окупилась', measuring: 'Измеряем повторное чтение', no_gain: 'Нет экономии на запросе', waiting: 'Ожидаем повторный запрос', unknown: 'Недостаточно замеров', observed: 'Прошло рабочих запросов', threshold: 'Запросов до окупаемости, всего', reread: 'Оценка перечитывания, токены', gross: 'Считается до собственных вызовов свёртки: их вход и выход из этого вывода не вычтены. Эти счётчики токенов показаны как операции свёртки.', details: 'Как считается', profile: 'Базовые коэффициенты standalone: чтение кеша — 0,1×, запись — 1×, выход — 4× от цены входа. Это оценка последней операции, не счёт за использование.', extra: 'Вход отдельного запроса суммаризации в эту оценку не входит.'},
+					zh: {title: '折叠回本', paid: '已回本', pending: '尚未回本', measuring: '正在测量缓存重建', no_gain: '每次请求无节省', waiting: '等待重放', unknown: '测量不足', observed: '已观察到的工作请求', threshold: '回本所需请求总数', reread: '估计重读的输入 token', gross: '此判断在折叠自身的摘要调用之前计算：这些调用的输入和输出没有从中扣除。它们的 token 计数列在折叠操作中。', details: '估算方法', profile: '独立版参考倍率：缓存读 0.1×、写 1×、输出 4× 输入价格。这是最近一次折叠的估计，不是账单。', extra: '估算不含单独摘要请求的输入。'},
 				}[language];
 				const state = value?.status ?? 'unknown';
 				const reading = (label, n) => finite(n) === null ? null : h('div', {}, h('dt', {text: label}), h('dd', {text: formatNumber(n)}));
 				return h('section', {class: 'fold-payback', 'aria-labelledby': 'payback-heading'},
 					h('h3', {id: 'payback-heading', text: c.title}),
 					h('p', {id: 'payback-state', text: c[state] ?? c.unknown}),
+					value ? h('p', {class: 'muted', id: 'payback-gross', text: c.gross}) : null,
 					value ? h('dl', {class: 'cache-readings'}, reading(c.observed, value.requests), reading(c.threshold, value.breakEvenRequests), reading(c.reread, value.rereadTokens)) : null,
 					value?.auxiliary ? h('p', {class: 'muted', text: c.extra}) : null,
 					h('details', {}, h('summary', {text: c.details}), h('p', {class: 'muted', text: c.profile})));
+			}
+
+			// A fold receipt belongs to the bili operation that sent these calls and
+			// is counted once per accepted batch. Input and output keep their own
+			// rows because a partial input is only a lower bound: a total is exact
+			// only while every call reported that count, a known subset is shown as
+			// at least that much, and a missing count is never a zero. Sums use
+			// BigInt, so a full batch of safe integers cannot lose precision.
+			const receiptHex = /^[0-9a-f]{32}$/i;
+			const receiptBlock = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+			function receiptInput(call) {
+				const exact = exactCount(call?.inputTokens);
+				if (exact !== null) return {state: 'exact', value: exact};
+				const bound = exactCount(call?.inputLowerBound);
+				return bound === null ? {state: 'unknown', value: null} : {state: 'atLeast', value: bound};
+			}
+
+			function receiptOutput(call) {
+				const exact = exactCount(call?.outputTokens);
+				return exact === null ? {state: 'unknown', value: null} : {state: 'exact', value: exact};
+			}
+
+			function receiptTotal(parts) {
+				let sum = 0n, known = false, exact = true;
+				for (const part of parts) {
+					if (part.value === null) {exact = false; continue;}
+					sum += part.value;
+					known = true;
+					if (part.state !== 'exact') exact = false;
+				}
+				if (!known) return {state: 'unknown', value: null};
+				return {state: exact ? 'exact' : 'atLeast', value: sum};
+			}
+
+			// One reading per figure: a known count is printed whole, a known
+			// subset is named a lower bound, and an absent count says so.
+			function receiptReading(part) {
+				const state = part.state ?? 'exact';
+				if (state === 'unknown') return t('detail.unknown');
+				return (state === 'atLeast' ? t('foldReceipts.atLeast') + ' ' : '') + formatNumber(part.value);
+			}
+
+			function receiptRead(id, label, part) {
+				const state = part.state ?? 'exact';
+				return h('div', {},
+					h('dt', {text: label}),
+					h('dd', {id, class: state === 'unknown' ? 'cache-unknown' : 'cache-exact', 'data-state': state, text: receiptReading(part)}));
+			}
+
+			function receiptCallsTable(calls, index) {
+				const cell = part => h('td', {class: 'num', 'data-state': part.state ?? 'exact', text: receiptReading(part)});
+				return h('details', {class: 'receipts-earlier', id: 'receipt-' + index + '-calls'},
+					h('summary', {text: fill(t('foldReceipts.calls'), {n: formatNumber(calls.length)})}),
+					h('table', {class: 'table'},
+						h('caption', {class: 'sr-only', text: t('foldReceipts.callsNote')}),
+						h('thead', {}, h('tr', {},
+							h('th', {scope: 'col', text: t('foldReceipts.call')}),
+							h('th', {scope: 'col', class: 'num', text: t('foldReceipts.input')}),
+							h('th', {scope: 'col', class: 'num', text: t('foldReceipts.output')}))),
+						h('tbody', {}, calls.map((call, order) => h('tr', {},
+							h('td', {class: 'num', text: formatNumber(order + 1)}),
+							cell(receiptInput(call)),
+							cell(receiptOutput(call)))))));
+			}
+
+			function receiptRow(receipt, index, blocks, nested) {
+				const calls = Array.isArray(receipt.calls) ? receipt.calls.filter(call => call && typeof call === 'object') : [];
+				const input = receiptTotal(calls.map(receiptInput));
+				const output = receiptTotal(calls.map(receiptOutput));
+				const saved = receipt.outcome === 'saved';
+				const unsaved = receipt.outcome === 'not_saved';
+				const at = formatDate(receipt.at);
+				const operation = receiptHex.test(text(receipt.id).trim()) ? text(receipt.id).trim() : '';
+				const estimate = exactCount(receipt.estimatedTokensSaved);
+				const uses = exactCount(receipt.observedUses);
+				const partial = input.state !== 'exact' || output.state !== 'exact';
+				const figure = (name, label, part) => receiptRead('receipt-' + index + '-' + name, label, part);
+				return h('li', {id: 'receipt-' + index, class: nested ? 'receipt-earlier' : null},
+					h('div', {class: 'event-head'},
+						saved || unsaved ? h('span', {id: 'receipt-' + index + '-outcome', class: 'event-kind', 'data-tone': saved ? 'ok' : 'warn', text: t(saved ? 'foldReceipts.saved' : 'foldReceipts.notSaved')}) : null,
+						h('span', {class: 'event-time'},
+							at ? h('time', {datetime: receipt.at, text: at}) : null,
+							operation ? h('span', {class: 'receipt-id', id: 'receipt-' + index + '-operation', title: operation, text: t('foldReceipts.bili') + ' ' + operation.slice(0, 8)}) : null)),
+					h('dl', {class: 'cache-readings'},
+						figure('estimated', t('foldReceipts.estimated'), estimate === null ? {state: 'unknown'} : {state: 'exact', value: estimate}),
+						figure('input', t('foldReceipts.input'), input),
+						figure('output', t('foldReceipts.output'), output),
+						figure('uses', t('foldReceipts.uses'), uses === null ? {state: 'unknown'} : {state: 'exact', value: uses})),
+					blocks.length ? h('p', {class: 'receipt-blocks', id: 'receipt-' + index + '-blocks', text: fill(t('foldReceipts.blocks'), {n: formatNumber(blocks.length)})}) : null,
+					unsaved ? h('p', {class: 'receipt-blocks', id: 'receipt-' + index + '-spent', text: t('foldReceipts.spent')}) : null,
+					calls.length ? receiptCallsTable(calls, index) : null,
+					partial ? h('p', {class: 'muted', id: 'receipt-' + index + '-unknown', text: t('foldReceipts.unknownNote')}) : null);
+			}
+
+			function receiptView(value) {
+				const receipts = Array.isArray(value) ? value.filter(item => item && typeof item === 'object') : [];
+				if (!receipts.length) return null;
+				// Only a canonical identifier is counted, so a missing or malformed
+				// entry cannot inflate what the batch claims to have kept.
+				const blocksOf = receipt => Array.isArray(receipt.blockIds) ? receipt.blockIds.filter(id => typeof id === 'string' && receiptBlock.test(id)) : [];
+				const rows = receipts.map((receipt, index) => receiptRow(receipt, index, blocksOf(receipt), index > 0));
+				// Only the newest operation is open by default; earlier ones stay
+				// one native disclosure away so a long history is not one wall.
+				const [latest, ...earlier] = rows;
+				return h('section', {class: 'fold-receipts', id: 'fold-receipts', 'aria-labelledby': 'fold-receipts-heading'},
+					h('h3', {id: 'fold-receipts-heading', text: t('foldReceipts.title')}),
+					h('p', {class: 'totals-note', text: t('foldReceipts.note')}),
+					earlier.length ? h('ul', {class: 'events'}, latest) : null,
+					earlier.length ? h('details', {class: 'receipts-earlier', id: 'fold-receipts-earlier'},
+						h('summary', {text: fill(t('foldReceipts.earlier'), {n: formatNumber(earlier.length)})}),
+						h('ul', {class: 'events', id: 'fold-receipts-earlier-list'}, earlier)) : h('ul', {class: 'events'}, latest),
+					h('p', {class: 'totals-note', id: 'fold-receipts-uses-note', text: t('foldReceipts.usesNote')}),
+					h('p', {class: 'totals-note', id: 'fold-receipts-gross-note', text: t('foldReceipts.grossNote')}));
 			}
 
 			function latestFoldView(fold) {
@@ -4546,6 +4771,7 @@
 					facts,
 					handoffView(view.id),
 					providerCacheView(data),
+					receiptView(data.foldReceipts),
 					blocks.length || data.payback ? foldPaybackView(data.payback) : null,
 					blocks.length || data.payback ? firstReplayView(data.payback?.firstReplay) : null,
 					h('section', {class: 'section', 'aria-labelledby': 'blocks-heading'},
