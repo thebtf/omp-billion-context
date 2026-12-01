@@ -34,7 +34,7 @@ function line({ turn, seq, append = false, receipt = [], pairs = [], fact = true
 			nudge: true,
 			recipeMarkers: 0,
 			append,
-			presentPairs: pairs,
+			presentPairs: pairs, commentaryPairs: pairs, resultPairs: pairs,
 			pairCount: pairs.length,
 			rejection: null,
 		},
@@ -44,6 +44,7 @@ function line({ turn, seq, append = false, receipt = [], pairs = [], fact = true
 		compressionOffered: offered,
 		foldOffered: offered,
 		foldRange: range,
+		targetParts: range && pairRefs ? { commentary: Object.keys(pairRefs).filter(k => pairRefs[k].some(ref => ref >= range[0] && ref <= range[1])).map(Number), results: Object.keys(pairRefs).filter(k => pairRefs[k].some(ref => ref >= range[0] && ref <= range[1])).map(Number) } : null,
 		receiptText: receipt,
 	};
 }
@@ -153,12 +154,39 @@ test('a post-fold send of turn2 that drops the fact and both recent pairs fails'
 	assert.ok(kindsFound.includes('fold-retain'), `the fold that destroyed retained content must be reported: ${kindsFound}`);
 });
 
+test('a range ending on a call includes its commentary but not the following result', async () => {
+	const { compareBranches } = await lib();
+	const trace = healthyTurn1();
+	trace[0].targetParts.results = [1, 2, 3, 4, 5, 6, 7];
+	trace[1].facts.resultPairs = [8]; trace[1].facts.presentPairs = [8];
+	assert.deepEqual(kinds(compareBranches(receiptWith(trace, healthyTurn2()))), []);
+	trace[1].facts.resultPairs = [2, 8];
+	assert.ok(kinds(compareBranches(receiptWith(trace, healthyTurn2()))).includes('fold-range'));
+});
+
 test('the newest question is required even when every older fact survives', async () => {
 	const { compareBranches } = await lib();
 	const stale = line({ turn: 'turn2', seq: 3, append: false });
 	for (const ingress of [[stale], [...healthyTurn2(), { ...stale, seq: 4, receiptText: [FOLD_RECEIPT] }]]) {
 		assert.ok(kinds(compareBranches(receiptWith(healthyTurn1(), ingress))).includes('append'));
 	}
+});
+
+test('either surviving half is evidence that an old tool pair did not disappear', async () => {
+	const { createReceiver, FACTS, pairCommentaryMarker, pairResultMarker } = await lib();
+	const receiver = await createReceiver({ branch: 'standalone', scenario: SCENARIO, facts: FACTS });
+	try {
+		receiver.beginTurn('turn2');
+		const messages = [
+			{ role: 'assistant', content: pairCommentaryMarker(11) + ': commentary retained' },
+			{ role: 'tool', tool_call_id: 'call_pair_02', content: pairResultMarker(2) + ': result retained' },
+		];
+		const response = await fetch(receiver.origin + '/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: 'fixture', messages }) });
+		await response.arrayBuffer(); assert.equal(response.status, 200);
+		const evidence = receiver.ingress[0].facts;
+		assert.deepEqual(evidence.commentaryPairs, [11]); assert.deepEqual(evidence.resultPairs, [2]);
+		assert.deepEqual(evidence.presentPairs, [2, 11]);
+	} finally { await receiver.close(); }
 });
 
 test('the post-fold send losing only the retained fact fails', async () => {

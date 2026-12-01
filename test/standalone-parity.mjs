@@ -140,7 +140,7 @@ try {
 								seq: line.seq, phase: line.phase, model: line.model, stream: line.stream, messages: line.messages,
 								requestBytes: line.requestBytes, promptChars: line.promptChars, promptSha256: line.promptSha256, systemChars: line.systemChars,
 								tools: line.tools, facts: line.facts, refs: line.refs, pairRefs: line.pairRefs, toolCallIds: line.toolCallIds,
-								compressionOffered: line.compressionOffered, foldOffered: line.foldOffered ?? false, foldRange: line.foldRange ?? null,
+								compressionOffered: line.compressionOffered, foldOffered: line.foldOffered ?? false, foldRange: line.foldRange ?? null, targetParts: line.targetParts ?? null,
 								receiptText: line.receiptText ?? [],
 							})),
 							counts: {

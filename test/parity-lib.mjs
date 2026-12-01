@@ -192,18 +192,23 @@ export async function createReceiver({ branch, facts, scenario }) {
 		const tools = (body.tools ?? []).map(tool => tool.function?.name ?? tool.name).filter(Boolean);
 		const prompt = JSON.stringify(messages);
 		const system = typeof messages[0]?.content === 'string' && messages[0].role === 'system' ? messages[0].content : '';
-		const manifestRefs = advertisedRefs(messages).map(entry => entry.ref);
+		const addresses = advertisedRefs(messages);
+		const manifestRefs = addresses.map(entry => entry.ref);
 		// Which closed pairs still carry their own text, and which survive only as
 		// a ref. A fold that keeps a stale reference while dropping the text is a
 		// loss, so the two are measured apart.
-		const presentPairs = [];
+		const presentPairs = [], commentaryPairs = [], resultPairs = [];
 		for (let index = 1; index <= PAIR_COUNT; index++) {
-			if (prompt.includes(pairCommentaryMarker(index)) && prompt.includes(pairResultMarker(index))) presentPairs.push(index);
+			const commentary = prompt.includes(pairCommentaryMarker(index) + ':');
+			const result = prompt.includes(pairResultMarker(index) + ':');
+			if (commentary) commentaryPairs.push(index);
+			if (result) resultPairs.push(index);
+			if (commentary || result) presentPairs.push(index);
 		}
 		// The ref each pair's assistant message carries in THIS request, so a fold
 		// range can be resolved to the pairs it actually covers.
 		const pairRefs = {};
-		for (const { ref, index } of advertisedRefs(messages)) {
+		for (const { ref, index } of addresses) {
 			for (const call of messages[index].tool_calls ?? []) {
 				const pair = FIXTURE_CALL.exec(call.id ?? '');
 				if (pair) (pairRefs[pair[1]] ??= []).push(ref);
@@ -235,7 +240,7 @@ export async function createReceiver({ branch, facts, scenario }) {
 				recipeMarkers: manifestRefs.length,
 				// The newest user content the client appended for this turn.
 				append: appendText ? messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(appendText)) : null,
-				presentPairs,
+				presentPairs, commentaryPairs, resultPairs,
 				pairCount: presentPairs.length,
 				// An endpoint that refused a fold says so in its own words; the receipt
 				// keeps that reason so a "no fold" result is explained, not asserted.
@@ -255,12 +260,16 @@ export async function createReceiver({ branch, facts, scenario }) {
 		// A scripted receiver never initiates a fold on the short scenario, and it
 		// needs a span the endpoint actually advertised before it can propose one.
 		const offer = tools.includes('compress');
-		const span = scenario === 'long-tool-turn' ? foldSpan(messages) : null;
+		const span = scenario === 'long-tool-turn' ? foldSpan(messages, addresses) : null;
 		entry.compressionOffered = offer;
 		if (offer && span && !foldOffered) {
 			foldOffered = true;
 			entry.foldOffered = true;
 			entry.foldRange = span;
+			const from = addresses.find(item => item.ref === span[0]).index;
+			const until = addresses.find(item => item.ref === span[1]).index;
+			const selected = JSON.stringify(messages.slice(from, until + 1));
+			entry.targetParts = { commentary: commentaryPairs.filter(i => selected.includes(pairCommentaryMarker(i) + ':')), results: resultPairs.filter(i => selected.includes(pairResultMarker(i) + ':')) };
 			ingress.push(entry);
 			assert(entry.facts.fixtureDecision, 'The scripted summary may only carry a fact observed in the request');
 			return respondFold(res, body, span);
@@ -314,8 +323,7 @@ function advertisedRefs(messages) {
 // targets. The most recent pairs are left outside the cut so the endpoint keeps
 // its unprotected tail, and folding them would be refused as recent-zone
 // content. Family boundary: only refs the endpoint itself rendered count.
-function foldSpan(messages) {
-	const refs = advertisedRefs(messages);
+function foldSpan(messages, refs) {
 	if (refs.length < 6) return null;
 	const first = refs.find(({ index }) => messages[index].tool_calls?.some(call => call.id === 'call_pair_01'))?.ref;
 	const last = refs.find(({ index }) => messages[index].tool_calls?.some(call => call.id === 'call_pair_08'))?.ref;
@@ -740,7 +748,12 @@ export async function runTurn({ endpoint, scenario, turn, session }) {
 	// so a private call that reaches it is recorded as a leak and is never
 	// executed. The stand supplies no receipt text of its own.
 	const { status, text } = await postJson(url, { model: endpoint.model.alias, stream: true, messages }, headers);
-	if (status !== 200) throw new ParityError(`${endpoint.kind}/${turn.turn}: client received HTTP ${status}`);
+	if (status !== 200) {
+		let reason = '';
+		try { const payload = JSON.parse(text); reason = String(payload.error?.message ?? payload.error?.code ?? '').slice(0, 240); } catch { /* non-JSON response */ }
+		for (const token of SECRETS) reason = reason.replaceAll(token, '[redacted]');
+		throw new ParityError(`${endpoint.kind}/${turn.turn}: client received HTTP ${status}${reason ? `: ${reason}` : ''}`);
+	}
 	const parsed = parseSse(text, turn.turn === 'turn2' ? APPEND_ANSWER : FIRST_ANSWER);
 	rounds.push({ round: 0, status, content: parsed.content, toolCalls: parsed.toolCalls, usage: parsed.usage, chunks: parsed.chunks });
 	const leakedCalls = parsed.toolCalls.filter(call => PRIVATE_TOOLS.has(call.name));
@@ -891,20 +904,7 @@ export function validateReceipt(receipt, expectations = {}) {
 	return { ok: problems.length === 0, problems };
 }
 
-// Which fixture pairs the endpoint's own advertised range actually covers. The
-// range is expressed in the endpoint's refs, and this request maps each pair to
-// the ref its assistant message carried, so the answer is measured rather than
-// assumed to be the eight pairs the probe proposed.
-function foldTargets(proposal) {
-	const range = proposal.foldRange;
-	if (!Array.isArray(range) || range.length !== 2 || !proposal.pairRefs) return [];
-	const [start, end] = range;
-	const pairs = [];
-	for (const [key, refs] of Object.entries(proposal.pairRefs)) {
-		if ((refs ?? []).some(ref => ref >= start && ref <= end)) pairs.push(Number(key));
-	}
-	return pairs.sort((a, b) => a - b);
-}
+
 
 export function compareBranches(receipt) {
 	const groups = {};
@@ -947,8 +947,10 @@ export function compareBranches(receipt) {
 				for (const receiptLine of turn.ingress.filter(line => (line.receiptText ?? []).length > 0)) {
 					const proposal = turn.ingress.filter(line => line.foldOffered && line.seq < receiptLine.seq).at(-1) ?? null;
 					if (!acceptedReceipt(receiptTextOf(receiptLine))) continue;
-					const targets = proposal ? foldTargets(proposal) : [];
-					const present = Array.isArray(receiptLine.facts?.presentPairs) ? receiptLine.facts.presentPairs : null;
+					const parts = proposal?.targetParts;
+					const known = Array.isArray(parts?.commentary) && Array.isArray(parts?.results) && Array.isArray(receiptLine.facts?.commentaryPairs) && Array.isArray(receiptLine.facts?.resultPairs);
+					const targets = known ? [...new Set([...parts.commentary, ...parts.results])] : [];
+					const present = known ? targets.filter(i => (parts.commentary.includes(i) && receiptLine.facts.commentaryPairs.includes(i)) || (parts.results.includes(i) && receiptLine.facts.resultPairs.includes(i))) : null;
 					// The pairs the endpoint claimed to fold are gone only when this
 					// re-send still carries none of them, by their own text. Without a
 					// measured target set or a measured pair list the claim is unproven,
@@ -959,6 +961,8 @@ export function compareBranches(receipt) {
 						seq: receiptLine.seq,
 						proposalSeq: proposal?.seq ?? null,
 						range: proposal?.foldRange ?? null,
+						targetParts: parts,
+						fullyTargetedPairs: known ? parts.commentary.filter(i => parts.results.includes(i)) : [],
 						targets,
 						targetsDropped: measurable ? targets.filter(pair => !present.includes(pair)) : null,
 						targetsStillPresent: measurable ? targets.filter(pair => present.includes(pair)) : null,
@@ -1065,7 +1069,7 @@ export function compareBranches(receipt) {
 				// its own, and losing one unrelated ref proves nothing either.
 				resend,
 				resendCoverage: resend
-					? { range: resend.range, targets: resend.targets, dropped: resend.targetsDropped, stillPresent: resend.targetsStillPresent, retained: resend.kept }
+					? { range: resend.range, targetParts: resend.targetParts, fullyTargetedPairs: resend.fullyTargetedPairs, dropped: resend.targetsDropped, stillPresent: resend.targetsStillPresent, retained: resend.kept }
 					: null,
 				resends,
 				resendLosses,
