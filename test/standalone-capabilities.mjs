@@ -31,7 +31,7 @@ const PLACEHOLDER = /(^|\|)\s*(прочее|позже|etc\.?|TBD|todo|\?+)\s*(\
 const ROUTE_FAMILIES = new Set([
 	'chat', 'dialog', 'compact', 'count-tokens', 'gemini-generate', 'gemini-stream', 'gemini-count',
 	'upgrade', 'private-lane', 'tunnel', 'connect', 'plugin-wire', 'plugin-admission',
-	'plugin-capability', 'plugin-management',
+	'plugin-capability', 'plugin-management', 'raw-chat-suffix', 'zed-envelope', 'commandcode-envelope', 'declared-endpoint',
 	'cpa-chat', 'cpa-anthropic', 'cpa-responses', 'cpa-responses-upgrade', 'cpa-compact',
 	'cpa-count-tokens', 'cpa-completions', 'cpa-gemini', 'cpa-gemini-interactions', 'cpa-decisions',
 	'cpa-codex-responses', 'cpa-media', 'cpa-models', 'cpa-realtime', 'cpa-host-ui', 'cpa-tunnel',
@@ -100,7 +100,8 @@ function checkMatrix(text, inventory) {
 		let key = entry.source === 'upstream' ? `upstream/${entry.locator}` : entry.locator;
 		const cpa = entry.source.match(/^cpa-(?:route|abi)-(cpa-\d+)$/);
 		if (cpa) key = `${cpa[1]}/${entry.locator}`;
-		if (!declaredLocators.has(key)) declaredLocators.set(key, entry.family);
+		if (!declaredLocators.has(key)) declaredLocators.set(key, new Set());
+		declaredLocators.get(key).add(entry.family);
 	}
 
 	if (routes.length === 0) problems.push('the matrix has no route rows');
@@ -128,9 +129,9 @@ function checkMatrix(text, inventory) {
 			}
 			// A line that exists is not enough: it must belong to a family this row names,
 			// otherwise a row could cite any unrelated declaration and still pass.
-			const family = declaredLocators.get(locator);
-			if (!route.families.includes(family)) {
-				problems.push(`row ${route.index} "${route.mode}": locator ${locator} belongs to family ${family}, which the row does not name`);
+			const families = declaredLocators.get(locator);
+			if (![...families].some(family => route.families.includes(family))) {
+				problems.push(`row ${route.index} "${route.mode}": locator ${locator} belongs to family ${[...families].join(', ')}, which the row does not name`);
 			}
 		}
 
@@ -150,6 +151,9 @@ function checkMatrix(text, inventory) {
 		}
 	}
 
+	for (const entry of inventory.declarations.filter(d => d.source === 'upstream' && d.wire)) {
+		if (!routes.some(row => row.families.includes(entry.family) && row.wire.includes(entry.wire) && locatorsOf(row.upstream).includes(`upstream/${entry.locator}`))) problems.push(`uncovered ingress selector ${entry.wire}`);
+	}
 	for (const family of MANDATORY) {
 		if (!covered.has(family)) problems.push(`family ${family} is declared by the sources but no row covers it`);
 	}
@@ -296,6 +300,13 @@ test('negative: deleting the Gemini generate row is rejected', () => {
 	const damaged = dropRow(matrix, parts => parts[1]?.includes('generateContent'));
 	const problems = checkMatrix(damaged, inventory);
 	assert.ok(problems.some(problem => problem.includes('gemini-generate')), `expected a gemini-generate problem, got ${problems.join('; ')}`);
+});
+
+test('a canonical route does not cover a different standalone ingress using the same decoder', () => {
+	for (const selector of ['/llm_raw_chat', '/completions', 'commandcode', 'modelEndpointPatterns']) {
+		const damaged = dropRow(matrix, parts => Number(parts[0]) >= 24 && parts[3]?.includes(selector));
+		assert.ok(checkMatrix(damaged, inventory).includes(`uncovered ingress selector ${selector}`));
+	}
 });
 
 test('negative: deleting the streamGenerateContent row is rejected', () => {

@@ -183,6 +183,24 @@ function upstream(body) {
 	];
 }
 
+// Distinct ingress selectors can share one line and one decoder. Keep their
+// identities in addition to the protocol-family declaration.
+function upstreamIngress(body) {
+	const file = 'src/server/handle.ts';
+	const entries = [];
+	for (const [i, text] of body[file].split('\n').entries()) {
+		for (const [literal, family, wire] of [
+			['zedPath.endsWith("/llm_raw_chat")', 'raw-chat-suffix', '/llm_raw_chat'],
+			['zedPath === "/completions"', 'zed-envelope', '/completions'],
+			['wireFamily = "commandcode"', 'commandcode-envelope', 'commandcode'],
+			['protocol = route.explicitProtocol;', 'declared-endpoint', 'explicitProtocol'],
+			['protocol = declaredProtocol;', 'declared-endpoint', 'declaredProtocol'],
+			['protocol = declared.wire;', 'declared-endpoint', 'modelEndpointPatterns'],
+		]) if (text.includes(literal)) entries.push({ source: 'upstream', family, wire, locator: `${file}:${i + 1}`, declaration: text.trim() });
+	}
+	return entries;
+}
+
 function cpa(label, routes, abi) {
 	return [
 		...declarationsFor(`cpa-route-${label}`, 'internal/api/server_routes.go', routes, line => /\.(GET|POST|PUT|DELETE|PATCH|Any|Handle)\(/.test(line)),
@@ -545,6 +563,7 @@ export async function derive({ upstreamDir, cpaDirs, pluginDir }) {
 
 	const declarations = [
 		...upstream(body),
+		...upstreamIngress(body),
 		...modes(body),
 		...packageExports(body),
 		...cpa('cpa-814', body['cpa-814/internal/api/server_routes.go'], body['cpa-814/sdk/pluginabi/types.go']),

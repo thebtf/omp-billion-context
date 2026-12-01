@@ -58,7 +58,7 @@
 			"management.go": "8736f8141fdeaa157d96f8a2aceb0813bbbd0039ad816201be6eb0d9e1fc6251"
 		}
 	},
-	"declarationsDigest": "40f609f6ab2fdf3fddb48bda09e24bb49c0e8cae7ebeddc52a8641d247915469",
+	"declarationsDigest": "098536727d13cad116934d40927baf572425a0b0396435ac56f484adde9f50da",
 	"declarations": [
 		{
 			"source": "upstream",
@@ -191,6 +191,48 @@
 			"family": "private-lane",
 			"locator": "src/server/admin.ts:179",
 			"declaration": "return url !== undefined && (url === \"/__bili/\" || url.startsWith(\"/__bili/\") || url === \"/__acp/\" || url.startsWith(\"/__acp/\"));"
+		},
+		{
+			"source": "upstream",
+			"family": "declared-endpoint",
+			"wire": "explicitProtocol",
+			"locator": "src/server/handle.ts:494",
+			"declaration": "protocol = route.explicitProtocol;"
+		},
+		{
+			"source": "upstream",
+			"family": "declared-endpoint",
+			"wire": "declaredProtocol",
+			"locator": "src/server/handle.ts:499",
+			"declaration": "protocol = declaredProtocol;"
+		},
+		{
+			"source": "upstream",
+			"family": "commandcode-envelope",
+			"wire": "commandcode",
+			"locator": "src/server/handle.ts:505",
+			"declaration": "wireFamily = \"commandcode\";"
+		},
+		{
+			"source": "upstream",
+			"family": "declared-endpoint",
+			"wire": "modelEndpointPatterns",
+			"locator": "src/server/handle.ts:508",
+			"declaration": "protocol = declared.wire;"
+		},
+		{
+			"source": "upstream",
+			"family": "zed-envelope",
+			"wire": "/completions",
+			"locator": "src/server/handle.ts:534",
+			"declaration": "if ((zedPath === \"/completions\" || (route?.rewrittenUrl !== undefined && urlPath === \"/completions\")) && zedPath !== \"/completions/compact\") {"
+		},
+		{
+			"source": "upstream",
+			"family": "raw-chat-suffix",
+			"wire": "/llm_raw_chat",
+			"locator": "src/server/handle.ts:554",
+			"declaration": "protocol = zedProtocol ?? (zedPath.endsWith(\"/chat/completions\") || zedPath.endsWith(\"/llm_raw_chat\")"
 		},
 		{
 			"source": "upstream-mode",
