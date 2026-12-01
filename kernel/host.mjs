@@ -315,7 +315,8 @@ export function createHost(directory) {
 	}
 	async function rejectFold(record, reason) {
 		const feedback = addRejection(record, reason);
-		await store.put(record);
+		// No fold can commit here. Failing to record the reason cannot make the decision uncertain.
+		try { await store.put(record); } catch { }
 		return { ok: false, feedback };
 	}
 	async function perform(request) {
