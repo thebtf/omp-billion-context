@@ -341,16 +341,20 @@ function respondFold(res, body, range) {
 	return res.end('data: [DONE]\n\n');
 }
 
+const FIRST_ANSWER = 'Synthetic parity answer.';
+const APPEND_ANSWER = 'Synthetic parity answer to the newest question.';
+
 function respondText(res, body, entry) {
+	const content = entry.facts.append ? APPEND_ANSWER : FIRST_ANSWER;
 	const base = { id: 'chatcmpl-parity', created: 1, model: body.model };
 	const promptTokens = Math.max(1, Math.round(entry.promptChars / 3.6));
 	const usage = { prompt_tokens: promptTokens, completion_tokens: 12, total_tokens: promptTokens + 12 };
 	if (!body.stream) {
 		res.writeHead(200, { 'content-type': 'application/json' });
-		return res.end(JSON.stringify({ ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: 'Synthetic parity answer.' }, finish_reason: 'stop' }], usage }));
+		return res.end(JSON.stringify({ ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }], usage }));
 	}
 	res.writeHead(200, { 'content-type': 'text/event-stream' });
-	res.write(`data: ${JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', content: 'Synthetic parity answer.' }, finish_reason: null }] })}\n\n`);
+	res.write(`data: ${JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }] })}\n\n`);
 	res.write(`data: ${JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
 	res.write(`data: ${JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [], usage })}\n\n`);
 	return res.end('data: [DONE]\n\n');
@@ -667,7 +671,7 @@ export function selectCase(name) {
 // a leak; the stand records it and never answers as if it had executed one.
 export const PRIVATE_TOOLS = new Set(['compress', 'decompress', 'search_context', 'acp_status', 'acp_cache', 'acp_read_original_image', 'acp_retrieve', 'absorb', 'acp_retire', 'acp_restore', 'acp_rewrite']);
 
-function parseSse(text) {
+function parseSse(text, expectedAnswer) {
 	const chunks = [];
 	let done = false;
 	const events = text.replace(/\r\n?/g, '\n').split(/\n\n+/);
@@ -707,7 +711,7 @@ function parseSse(text) {
 	}
 	if (finishReason !== 'stop') throw new ParityError('Client stream did not finish the scripted answer');
 	const answer = content.join('');
-	if (!answer.trimEnd().endsWith('Synthetic parity answer.')) throw new ParityError('Scripted answer did not reach the client');
+	if (!answer.trimEnd().endsWith(expectedAnswer)) throw new ParityError('Scripted answer did not reach the client');
 	return { content: answer, toolCalls: toolCalls.filter(Boolean), usage, chunks: chunks.length };
 }
 
@@ -737,7 +741,7 @@ export async function runTurn({ endpoint, scenario, turn, session }) {
 	// executed. The stand supplies no receipt text of its own.
 	const { status, text } = await postJson(url, { model: endpoint.model.alias, stream: true, messages }, headers);
 	if (status !== 200) throw new ParityError(`${endpoint.kind}/${turn.turn}: client received HTTP ${status}`);
-	const parsed = parseSse(text);
+	const parsed = parseSse(text, turn.turn === 'turn2' ? APPEND_ANSWER : FIRST_ANSWER);
 	rounds.push({ round: 0, status, content: parsed.content, toolCalls: parsed.toolCalls, usage: parsed.usage, chunks: parsed.chunks });
 	const leakedCalls = parsed.toolCalls.filter(call => PRIVATE_TOOLS.has(call.name));
 	const last = rounds.at(-1) ?? { status: 0, content: '', toolCalls: [], usage: null };
@@ -1078,6 +1082,7 @@ export function compareBranches(receipt) {
 			// The fact and both recent pairs must survive on every working send of
 			// turn2. A first send that was intact does not excuse a post-fold
 			// re-send that dropped all three.
+			if (!view.turn2Working.length || !view.turn2Working.every(line => line.append)) record('append', 'fail', `${key}: the newest user message did not reach every working request on turn2`, view.turn2Working);
 			if (view.expectsFact && !view.factOnTurn2) record('fact', 'fail', `${key}: the verifiable fact is missing from a working send of turn2`, view.turn2Working);
 			if (view.expectsFact && !view.recentTailOnTurn2) record('pressure', 'fail', `${key}: the newest recent pair is missing from a working send of turn2`, view.turn2Working);
 			if (view.expectsFact && !view.recentPairsDistinct) record('pressure', 'fail', `${key}: the last two pairs are not both present on the same working send of turn2`, view.turn2Working);

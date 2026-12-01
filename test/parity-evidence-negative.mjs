@@ -153,6 +153,14 @@ test('a post-fold send of turn2 that drops the fact and both recent pairs fails'
 	assert.ok(kindsFound.includes('fold-retain'), `the fold that destroyed retained content must be reported: ${kindsFound}`);
 });
 
+test('the newest question is required even when every older fact survives', async () => {
+	const { compareBranches } = await lib();
+	const stale = line({ turn: 'turn2', seq: 3, append: false });
+	for (const ingress of [[stale], [...healthyTurn2(), { ...stale, seq: 4, receiptText: [FOLD_RECEIPT] }]]) {
+		assert.ok(kinds(compareBranches(receiptWith(healthyTurn1(), ingress))).includes('append'));
+	}
+});
+
 test('the post-fold send losing only the retained fact fails', async () => {
 	const { compareBranches } = await lib();
 	const turn2 = [

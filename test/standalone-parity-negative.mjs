@@ -170,7 +170,7 @@ function syntheticReceipt(lib, mutate) {
 	const line = phase => ({
 		phase, model: 'target', stream: true, messages: 3, summaryCall: false,
 		compressionOffered: false, foldOffered: false, receiptText: [], refs: [], promptSha256: 'x',
-		facts: { recipeMarkers: 0, fixtureDecision: true, recentPair15: true, recentTail: true, oldPrefix: true, savedSummary: false },
+		facts: { append: phase === 'turn2', recipeMarkers: 0, fixtureDecision: true, recentPair15: true, recentTail: true, oldPrefix: true, savedSummary: false },
 	});
 	const receipt = {
 		schema: lib.SCHEMA,
