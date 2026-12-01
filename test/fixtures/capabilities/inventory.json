@@ -1,0 +1,2009 @@
+{
+	"pin": {
+		"upstream": {
+			"repo": "https://github.com/ranxianglei/billion-context",
+			"ref": "459b5d23a5463f280e423ca6139c651b0b2a5430",
+			"version": "0.1.218"
+		},
+		"cpa": {
+			"repo": "https://github.com/router-for-me/CLIProxyAPI",
+			"refs": {
+				"cpa-814": "v8.1.4",
+				"cpa-8111": "v8.1.11"
+			}
+		},
+		"plugin": {
+			"ref": "d870d2e71357111422b2b3aee60baa5fc4227f07",
+			"version": "0.6.4"
+		}
+	},
+	"digest": {
+		"upstream": {
+			"src/server/handle.ts": "3c34e4f32913b010a36ff31d09414d83a9b799614624453dd10646c6cbd7e769",
+			"src/server.ts": "6a5473709be5fc1b49f6acfa7ef3422063880b86e7d6e3f39407aea818f25b1e",
+			"src/responses-ws.ts": "2b6c2417f121f5a16905d1afa3db245fcfa938c24336d3f543300510374c9ba4",
+			"src/mitm.ts": "697696a386108085d2313ef9df89914b606780412802e7a5af07357dc12c5fd3",
+			"src/incremental-lane.ts": "22be0ae2971305961f8f6e9ec4c2ca8f78f8809d5352fd4c980a3621a4d8f47c",
+			"src/plugin-render.ts": "aadfa5165a664382af1b2730a9545cf4bf43012b6b6082249a310474d7326a13",
+			"src/server/admin.ts": "5c5661a2bbd5d23a0fc5d5785d7b036703536960cf476deade7f966539ce0dd2",
+			"src/compress-tool.ts": "475c3eab19bfc6db6975ad5ef9b48af2535281c7fb93b418b36ce0957d351d86",
+			"src/inline-engine.ts": "a28ba02e667eb4497eeaa0800eae9ecaef9d1cbe525fa7dc2d5fb12ff9f6a0d1",
+			"src/external-summary-settings.ts": "f1666d5c00dcb2121398fd876a10eaa56a7ddd4e1416696e59b4676271b697c1",
+			"src/image-restore.ts": "8622f326474646a11f221fa0b25c929db28c0bd0dd0997b830ea41da8bd27d9f",
+			"src/absorb.ts": "43123fe93acb3f6cd708f7ad810bfd4113678802f99fe6aa7392c158d8de08c8",
+			"src/reasoning-drop.ts": "51d2a610ef3c1be073d3051f5f9d65142f231385d913edb46149d558cb14ee81",
+			"src/acp-block-ops.ts": "ad3bb59eca299706a3bf8cce77a2bfb607a74882464a8de075aa7ece5c09ee5f",
+			"src/preflight.ts": "e112ef02a09b8600235b958a03f866bdd9a213a1b6be805699f337e5bbd51d44",
+			"src/server/prepare-anthropic.ts": "9a006a5154a3581f51557a3b39326fa461786e48547cb5665491bf4bb9dcf041",
+			"src/server/budget.ts": "234c9d38a165e969477e43c2a2ee702a6b5deeb9bff157bb18b7101b0aa3d3d5",
+			"src/server/handoff-response.ts": "58b3b201b1453208e61f398ca54b242fb406856b7118e3ee86996b111c01a10e",
+			"src/export.ts": "0d5764c5936702994b324a9acf8b9775681a43faa9a622cd1f5def2b412c799c",
+			"src/restart.ts": "486f60eedbfd9ea61e6a6462a98e841694642ae9955298084ebe42120b5f0b1b",
+			"src/config.ts": "57911e0cb817d7409beeb8684da896413b67cb23aafa24bf6d646f74aed7180c",
+			"package.json": "32dea0ec3923b56a4b6e7c332e02bab9bc12c83030ccbc1a0a8bf2972d1c1352"
+		},
+		"cpa": {
+			"cpa-814": {
+				"internal/api/server_routes.go": "8489b5c4852c24f861a6c9f2b3affd5c5bb3520c6a343b8344fc18c34b699c01",
+				"sdk/pluginabi/types.go": "bf513d7ce5bb8ad0aefd5bbb638a07929064018063461157e961af59dc575770"
+			},
+			"cpa-8111": {
+				"internal/api/server_routes.go": "34e1f539e957127e989170bb25f3146a764d86192b433ba8b556ccf9b77a359f",
+				"sdk/pluginabi/types.go": "e0bea2aa14339aec43f863a1d3b29705186b886e9bf3448b4de57e171b94f8dd"
+			}
+		},
+		"plugin": {
+			"plugin.go": "bf8ef1dcc2a55735e4bc53d9b66a5c3a8558908b32971d3a858b80510fd11e92",
+			"route_reason.go": "f4a8485082d65a7abb69f9b88f5b5e28d2678a19e2fcca418a18d30a05e8eda6",
+			"management.go": "8736f8141fdeaa157d96f8a2aceb0813bbbd0039ad816201be6eb0d9e1fc6251"
+		}
+	},
+	"declarationsDigest": "dfd6483a8ad6cca1fa1c1866e6b54b108d8d3036375d1d95771f26545efa4ea9",
+	"declarations": [
+		{
+			"source": "upstream",
+			"family": "private-lane",
+			"locator": "src/server/handle.ts:216",
+			"declaration": "if (req.method === \"POST\" && (req.url ?? \"\").split(\"?\", 2)[0] === INCREMENTAL_TURN_PATH) {"
+		},
+		{
+			"source": "upstream",
+			"family": "private-lane",
+			"locator": "src/server/handle.ts:230",
+			"declaration": "if (req.method === \"GET\" && (req.url ?? \"\").split(\"?\", 2)[0] === INCREMENTAL_TURN_PATH) {"
+		},
+		{
+			"source": "upstream",
+			"family": "private-lane",
+			"locator": "src/server/handle.ts:244",
+			"declaration": "if (req.method === \"POST\" && (req.url ?? \"\").split(\"?\", 2)[0] === PLUGIN_RENDER_PATH) {"
+		},
+		{
+			"source": "upstream",
+			"family": "private-lane",
+			"locator": "src/server/handle.ts:273",
+			"declaration": "&& !isManagementPath((req.url ?? \"\").split(\"?\", 2)[0])"
+		},
+		{
+			"source": "upstream",
+			"family": "tunnel",
+			"locator": "src/server/handle.ts:380",
+			"declaration": "const selfLocalPath = selfAddressedLocalPath(req.url ?? \"\", req.socket.localPort);"
+		},
+		{
+			"source": "upstream",
+			"family": "compact",
+			"locator": "src/server/handle.ts:430",
+			"declaration": "responsesCompact = urlPath.endsWith(\"/responses/compact\");"
+		},
+		{
+			"source": "upstream",
+			"family": "chat",
+			"locator": "src/server/handle.ts:554",
+			"declaration": "protocol = zedProtocol ?? (zedPath.endsWith(\"/chat/completions\") || zedPath.endsWith(\"/llm_raw_chat\")"
+		},
+		{
+			"source": "upstream",
+			"family": "dialog",
+			"locator": "src/server/handle.ts:556",
+			"declaration": ": zedPath.endsWith(\"/v1/messages\") || zedPath.endsWith(\"/messages\")"
+		},
+		{
+			"source": "upstream",
+			"family": "dialog",
+			"locator": "src/server/handle.ts:558",
+			"declaration": ": zedPath.endsWith(\"/responses\") || responsesCompact"
+		},
+		{
+			"source": "upstream",
+			"family": "gemini-generate",
+			"locator": "src/server/handle.ts:560",
+			"declaration": ": googlePathKind(zedPath) !== null"
+		},
+		{
+			"source": "upstream",
+			"family": "gemini-stream",
+			"locator": "src/server.ts:430",
+			"declaration": "if (urlPath.includes(\":streamGenerateContent\")) return \"stream-generate\";"
+		},
+		{
+			"source": "upstream",
+			"family": "gemini-generate",
+			"locator": "src/server.ts:431",
+			"declaration": "if (urlPath.includes(\":generateContent\")) return \"generate\";"
+		},
+		{
+			"source": "upstream",
+			"family": "gemini-count",
+			"locator": "src/server.ts:432",
+			"declaration": "if (urlPath.includes(\":countTokens\")) return \"count-tokens\";"
+		},
+		{
+			"source": "upstream",
+			"family": "upgrade",
+			"locator": "src/server.ts:894",
+			"declaration": "server.on(\"upgrade\", (req, socket, head) => {"
+		},
+		{
+			"source": "upstream",
+			"family": "count-tokens",
+			"locator": "src/server.ts:3204",
+			"declaration": "(urlPath.endsWith(\"/messages/count_tokens\") || googlePathKind(urlPath) === \"count-tokens\")"
+		},
+		{
+			"source": "upstream",
+			"family": "upgrade",
+			"locator": "src/responses-ws.ts:990",
+			"declaration": "matchUpgrade: url => /^\\/bili\\/responses\\/(https?:\\/\\/.*\\/responses(?:\\?.*)?)$/.exec(url ?? \"\")?.[1],"
+		},
+		{
+			"source": "upstream",
+			"family": "upgrade",
+			"locator": "src/responses-ws.ts:1015",
+			"declaration": "matchUpgrade: url => /^\\/bili\\/(https?:\\/\\/.*\\/responses(?:\\?.*)?)$/.exec(url ?? \"\")?.[1],"
+		},
+		{
+			"source": "upstream",
+			"family": "connect",
+			"locator": "src/mitm.ts:129",
+			"declaration": "export function setupMitm("
+		},
+		{
+			"source": "upstream",
+			"family": "connect",
+			"locator": "src/mitm.ts:137",
+			"declaration": "server.on(\"connect\", (req: http.IncomingMessage, clientSocket: net.Socket, head: Buffer) => {"
+		},
+		{
+			"source": "upstream",
+			"family": "private-lane",
+			"locator": "src/incremental-lane.ts:71",
+			"declaration": "export const INCREMENTAL_TURN_PATH = \"/__bili/plugin/turn\";"
+		},
+		{
+			"source": "upstream",
+			"family": "private-lane",
+			"locator": "src/plugin-render.ts:22",
+			"declaration": "export const PLUGIN_RENDER_PATH = \"/__bili/plugin/render\";"
+		},
+		{
+			"source": "upstream",
+			"family": "private-lane",
+			"locator": "src/server/admin.ts:179",
+			"declaration": "return url !== undefined && (url === \"/__bili/\" || url.startsWith(\"/__bili/\") || url === \"/__acp/\" || url.startsWith(\"/__acp/\"));"
+		},
+		{
+			"source": "upstream",
+			"family": "declared-endpoint",
+			"wire": "explicitProtocol",
+			"locator": "src/server/handle.ts:494",
+			"declaration": "protocol = route.explicitProtocol;"
+		},
+		{
+			"source": "upstream",
+			"family": "declared-endpoint",
+			"wire": "declaredProtocol",
+			"locator": "src/server/handle.ts:499",
+			"declaration": "protocol = declaredProtocol;"
+		},
+		{
+			"source": "upstream",
+			"family": "commandcode-envelope",
+			"wire": "commandcode",
+			"locator": "src/server/handle.ts:505",
+			"declaration": "wireFamily = \"commandcode\";"
+		},
+		{
+			"source": "upstream",
+			"family": "declared-endpoint",
+			"wire": "modelEndpointPatterns",
+			"locator": "src/server/handle.ts:508",
+			"declaration": "protocol = declared.wire;"
+		},
+		{
+			"source": "upstream",
+			"family": "zed-envelope",
+			"wire": "/completions",
+			"locator": "src/server/handle.ts:534",
+			"declaration": "if ((zedPath === \"/completions\" || (route?.rewrittenUrl !== undefined && urlPath === \"/completions\")) && zedPath !== \"/completions/compact\") {"
+		},
+		{
+			"source": "upstream",
+			"family": "raw-chat-suffix",
+			"wire": "/llm_raw_chat",
+			"locator": "src/server/handle.ts:554",
+			"declaration": "protocol = zedProtocol ?? (zedPath.endsWith(\"/chat/completions\") || zedPath.endsWith(\"/llm_raw_chat\")"
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/compress-tool.ts:238",
+			"declaration": "export const BILI_ACP_TOOLS_ANTHROPIC = ACP_TOOLS_ANTHROPIC.map((t) => (t.name === SEARCH_CONTEXT_TOOL_NAME ? BILI_SEARCH_CONTEXT_TOOL : t.name === DECOMPRESS_TOOL_NAME ? BILI_DECOMPRESS_TOOL : t));",
+			"mode": "compress-tool",
+			"title": "Model-callable fold",
+			"switch": "compress.injectTool",
+			"default": "on",
+			"defaultEvidence": "src/config.ts:1866",
+			"anchors": [
+				"src/compress-tool.ts:238",
+				"src/config.ts:1866"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/compress-tool.ts:256",
+			"declaration": "export const BILI_ACP_READONLY_TOOLS_RESPONSES = ACP_READONLY_TOOLS_RESPONSES.map((t) => (t.name === SEARCH_CONTEXT_TOOL_NAME ? BILI_SEARCH_CONTEXT_TOOL_RESPONSES : t.name === DECOMPRESS_TOOL_NAME ? BILI_DECOMPRESS_TOOL_RESPONSES : t));",
+			"mode": "acp-status-tool",
+			"title": "Read-only context report tool",
+			"switch": "compress.injectTool",
+			"default": "on",
+			"defaultEvidence": "src/config.ts:1866",
+			"anchors": [
+				"src/compress-tool.ts:256"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/config.ts:686",
+			"declaration": "*  (`acp_cache` / `/acp-cache` / `GET /__bili/cache-report`). Normalized",
+			"mode": "acp-cache-tool",
+			"title": "Read the session cache report from the conversation",
+			"switch": "compress.injectTool",
+			"default": "on",
+			"defaultEvidence": "src/config.ts:1866",
+			"anchors": [
+				"src/config.ts:686"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/server/prepare-anthropic.ts:659",
+			"declaration": "const rendered = renderNudgeText(turn.nudge, prompts, surface?.nudgeSections, \"anthropic\");",
+			"mode": "nudge",
+			"title": "Inline fold recommendation",
+			"switch": "compress.injectNudge",
+			"default": "on",
+			"defaultEvidence": "src/config.ts:1867",
+			"anchors": [
+				"src/server/prepare-anthropic.ts:659",
+				"src/config.ts:1867"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/config.ts:314",
+			"declaration": "nudgeModelDecided?: boolean;",
+			"mode": "nudge-decided-by-model",
+			"title": "Model-decided nudge timing",
+			"switch": "compress.nudgeModelDecided",
+			"default": "off",
+			"defaultEvidence": "src/config.ts:312",
+			"anchors": [
+				"src/config.ts:314"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/external-summary-settings.ts:41",
+			"declaration": "autoFold?: boolean;",
+			"mode": "auto-fold",
+			"title": "Proxy-driven fold before forwarding",
+			"switch": "compress.externalSummary.autoFold",
+			"default": "off",
+			"defaultEvidence": "src/external-summary-settings.ts:120",
+			"anchors": [
+				"src/external-summary-settings.ts:41",
+				"src/external-summary-settings.ts:91",
+				"src/server.ts:4274"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/config.ts:216",
+			"declaration": "externalSummary?: ExternalSummaryChain;",
+			"mode": "separate-summarizer",
+			"title": "Dedicated summary model chain",
+			"switch": "compress.externalSummary",
+			"default": "off",
+			"defaultEvidence": "src/external-summary-settings.ts:175",
+			"anchors": [
+				"src/config.ts:216",
+				"src/external-summary-settings.ts:48"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/inline-engine.ts:27",
+			"declaration": "export const INLINE_ORIGIN = \"http://billion-context.inline\";",
+			"mode": "inline-fold",
+			"title": "In-process compression engine",
+			"switch": "pi.inline",
+			"default": "on",
+			"defaultEvidence": "src/config.ts:2234",
+			"anchors": [
+				"src/inline-engine.ts:27"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/config.ts:337",
+			"declaration": "*  (refolds updating an existing summary) are exempt. A range carrying any",
+			"mode": "kernel-refold",
+			"title": "Refold of an existing block",
+			"switch": null,
+			"default": "unspecified",
+			"defaultEvidence": null,
+			"anchors": [
+				"src/config.ts:337",
+				"src/preflight.ts:340"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/config.ts:605",
+			"declaration": "ccr?: {",
+			"mode": "ccr-store",
+			"title": "Large tool result replaced by an id reference",
+			"switch": "compress.ccr.enabled",
+			"default": "off",
+			"defaultEvidence": "src/config.ts:603",
+			"anchors": [
+				"src/config.ts:605",
+				"src/compress-tool.ts:492"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/config.ts:561",
+			"declaration": "absorb?: {",
+			"mode": "absorb",
+			"title": "Instant tool-result absorption",
+			"switch": "compress.absorb.enabled",
+			"default": "off",
+			"defaultEvidence": "src/config.ts:562",
+			"anchors": [
+				"src/config.ts:561",
+				"src/absorb.ts:25"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/config.ts:591",
+			"declaration": "blockOps?: {",
+			"mode": "block-ops",
+			"title": "Block retire, restore and rewrite tools",
+			"switch": "compress.blockOps.enabled",
+			"default": "off",
+			"defaultEvidence": "src/config.ts:592",
+			"anchors": [
+				"src/config.ts:591",
+				"src/acp-block-ops.ts:18"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/compress-tool.ts:168",
+			"declaration": "export const BILI_SEARCH_CONTEXT_TOOL = {",
+			"mode": "search-context",
+			"title": "Provenance search over folded history",
+			"switch": "compress.injectTool",
+			"default": "on",
+			"defaultEvidence": "src/config.ts:1866",
+			"anchors": [
+				"src/compress-tool.ts:168",
+				"src/compress-tool.ts:238"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/config.ts:631",
+			"declaration": "search?: {",
+			"mode": "search-plan-aware",
+			"title": "Plan-aware reranking of search results",
+			"switch": "compress.search.planAware",
+			"default": "off",
+			"defaultEvidence": "src/config.ts:628",
+			"anchors": [
+				"src/config.ts:631"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/compress-tool.ts:233",
+			"declaration": "export const BILI_DECOMPRESS_TOOL = { name: DECOMPRESS_TOOL.name, description: DECOMPRESS_TOOL.description + DECOMPRESS_IMAGE_NOTE, input_schema: withImageRestoreParam(withRangeParams(DECOMPRESS_TOOL.input_schema)) };",
+			"mode": "decompress",
+			"title": "Return a folded block to the wire",
+			"switch": "compress.injectTool",
+			"default": "on",
+			"defaultEvidence": "src/config.ts:1866",
+			"anchors": [
+				"src/compress-tool.ts:233"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/compress-tool.ts:460",
+			"declaration": "export const READ_ORIGINAL_IMAGE_TOOL_NAME = \"acp_read_original_image\";",
+			"mode": "image-restore",
+			"title": "Original image retrieval",
+			"switch": null,
+			"default": "unspecified",
+			"defaultEvidence": null,
+			"anchors": [
+				"src/compress-tool.ts:460",
+				"src/image-restore.ts:266"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/config.ts:249",
+			"declaration": "emergencyThresholdPercent?: number | string;",
+			"mode": "emergency-truncate",
+			"title": "Emergency truncation at the pressure ceiling",
+			"switch": "compress.emergencyThresholdPercent",
+			"default": "unspecified",
+			"defaultEvidence": null,
+			"anchors": [
+				"src/config.ts:249",
+				"src/server/budget.ts:515"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/server/handle.ts:3923",
+			"declaration": "const overflowRefold = pendingForward.prepared",
+			"mode": "overflow-recover",
+			"title": "Refold after a real context rejection",
+			"switch": null,
+			"default": "unspecified",
+			"defaultEvidence": null,
+			"anchors": [
+				"src/server/handle.ts:3923",
+				"src/preflight.ts:2416"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/server/handoff-response.ts:79",
+			"declaration": "export function createHandoffReply(session: Session, canSave: () => boolean = () => true, protocol?: string) {",
+			"mode": "handoff-reply",
+			"title": "Handoff reply on an incompatible Chat history",
+			"switch": null,
+			"default": "unspecified",
+			"defaultEvidence": null,
+			"anchors": [
+				"src/server/handoff-response.ts:79",
+				"src/export.ts:141"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/export.ts:503",
+			"declaration": "export async function exportSession(selector: string | undefined, opts: ExportOptions = {}): Promise<string> {",
+			"mode": "handoff-export",
+			"title": "Session export as a portable handoff",
+			"switch": null,
+			"default": "unspecified",
+			"defaultEvidence": null,
+			"anchors": [
+				"src/export.ts:503"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/restart.ts:231",
+			"declaration": "export async function performSelfRestart(deps: SelfRestartDeps): Promise<SelfRestartResult> {",
+			"mode": "self-restart",
+			"title": "Self-restart after an update",
+			"switch": "autoRestartOnUpdate",
+			"default": "off",
+			"defaultEvidence": "src/config.ts:1886",
+			"anchors": [
+				"src/restart.ts:231",
+				"src/config.ts:1886"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/config.ts:647",
+			"declaration": "rules?: boolean;",
+			"mode": "session-rules",
+			"title": "Persistent session rule reminders",
+			"switch": "compress.rules",
+			"default": "off",
+			"defaultEvidence": "src/config.ts:645",
+			"anchors": [
+				"src/config.ts:647",
+				"src/compress-tool.ts:448"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/config.ts:684",
+			"declaration": "outputSteering?: Partial<OutputSteeringConfig>;",
+			"mode": "output-steering",
+			"title": "Output-side verbosity and effort steering",
+			"switch": "compress.outputSteering",
+			"default": "off",
+			"defaultEvidence": "src/config.ts:683",
+			"anchors": [
+				"src/config.ts:684"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/config.ts:655",
+			"declaration": "reasoning?: {",
+			"mode": "closed-turn-reasoning-drop",
+			"title": "Drop oversized closed-turn reasoning",
+			"switch": "compress.reasoning.drop",
+			"default": "on",
+			"defaultEvidence": "src/reasoning-drop.ts:43",
+			"anchors": [
+				"src/config.ts:655",
+				"src/reasoning-drop.ts:43"
+			]
+		},
+		{
+			"source": "upstream-mode",
+			"family": "compression-mode",
+			"locator": "src/config.ts:676",
+			"declaration": "reasoningGuard?: ReasoningGuardConfig;",
+			"mode": "reasoning-guard",
+			"title": "Continue a truncated lattice reasoning round",
+			"switch": "compress.reasoningGuard",
+			"default": "off",
+			"defaultEvidence": "src/config.ts:674",
+			"anchors": [
+				"src/config.ts:676"
+			]
+		},
+		{
+			"source": "upstream-export",
+			"family": "package-export",
+			"locator": "package.json:8",
+			"declaration": "\".\": \"./dist/agent/dsh-native.js\",",
+			"export": ".",
+			"target": "./dist/agent/dsh-native.js"
+		},
+		{
+			"source": "upstream-export",
+			"family": "package-export",
+			"locator": "package.json:9",
+			"declaration": "\"./server\": \"./dist/agent/opencode-native.js\",",
+			"export": "./server",
+			"target": "./dist/agent/opencode-native.js"
+		},
+		{
+			"source": "upstream-export",
+			"family": "package-export",
+			"locator": "package.json:10",
+			"declaration": "\"./dsh\": \"./dist/agent/dsh-native.js\",",
+			"export": "./dsh",
+			"target": "./dist/agent/dsh-native.js"
+		},
+		{
+			"source": "upstream-export",
+			"family": "package-export",
+			"locator": "package.json:11",
+			"declaration": "\"./dsh-compaction-gate\": \"./dist/agent/dsh-compaction-gate.js\",",
+			"export": "./dsh-compaction-gate",
+			"target": "./dist/agent/dsh-compaction-gate.js"
+		},
+		{
+			"source": "upstream-export",
+			"family": "package-export",
+			"locator": "package.json:12",
+			"declaration": "\"./package.json\": \"./package.json\",",
+			"export": "./package.json",
+			"target": "./package.json"
+		},
+		{
+			"source": "upstream-export",
+			"family": "package-export",
+			"locator": "package.json:13",
+			"declaration": "\"./dsh/package.json\": \"./package.json\",",
+			"export": "./dsh/package.json",
+			"target": "./package.json"
+		},
+		{
+			"source": "upstream-export",
+			"family": "package-export",
+			"locator": "package.json:14",
+			"declaration": "\"./client\": \"./dist/agent/dsh-native-client.js\"",
+			"export": "./client",
+			"target": "./dist/agent/dsh-native-client.js"
+		},
+		{
+			"source": "upstream-export",
+			"family": "package-export",
+			"locator": "package.json:17",
+			"declaration": "\"bili\": \"./dist/index.js\",",
+			"export": "bili",
+			"target": "./dist/index.js"
+		},
+		{
+			"source": "upstream-export",
+			"family": "package-export",
+			"locator": "package.json:18",
+			"declaration": "\"bili-proxy\": \"./dist/index.js\"",
+			"export": "bili-proxy",
+			"target": "./dist/index.js"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:55",
+			"declaration": "s.engine.GET(\"/healthz\", healthzHandler)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:58",
+			"declaration": "s.engine.GET(\"/management.html\", s.serveManagementControlPanel)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-models",
+			"locator": "internal/api/server_routes.go:72",
+			"declaration": "v1.GET(\"/models\", s.unifiedModelsHandler(openaiHandlers, claudeCodeHandlers))"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-models",
+			"locator": "internal/api/server_routes.go:73",
+			"declaration": "v1.GET(\"/models/*model\", func(c *gin.Context) {"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-chat",
+			"locator": "internal/api/server_routes.go:77",
+			"declaration": "v1.POST(\"/chat/completions\", openaiHandlers.ChatCompletions)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-completions",
+			"locator": "internal/api/server_routes.go:78",
+			"declaration": "v1.POST(\"/completions\", openaiHandlers.Completions)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:79",
+			"declaration": "v1.POST(\"/images/generations\", openaiHandlers.ImagesGenerations)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:80",
+			"declaration": "v1.POST(\"/images/edits\", openaiHandlers.ImagesEdits)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:81",
+			"declaration": "v1.POST(\"/videos\", openaiHandlers.XAIVideosGenerations)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:82",
+			"declaration": "v1.POST(\"/videos/generations\", openaiHandlers.XAIVideosGenerations)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:83",
+			"declaration": "v1.POST(\"/videos/edits\", openaiHandlers.XAIVideosEdits)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:84",
+			"declaration": "v1.POST(\"/videos/extensions\", openaiHandlers.XAIVideosExtensions)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:85",
+			"declaration": "v1.GET(\"/videos/:request_id\", openaiHandlers.XAIVideosRetrieve)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:86",
+			"declaration": "v1.POST(\"/audio/speech\", openaiHandlers.AudioSpeech)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:87",
+			"declaration": "v1.POST(\"/tts\", openaiHandlers.XAITTS)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-anthropic",
+			"locator": "internal/api/server_routes.go:88",
+			"declaration": "v1.POST(\"/messages\", claudeCodeHandlers.ClaudeMessages)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-count-tokens",
+			"locator": "internal/api/server_routes.go:89",
+			"declaration": "v1.POST(\"/messages/count_tokens\", claudeCodeHandlers.ClaudeCountTokens)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-responses-upgrade",
+			"locator": "internal/api/server_routes.go:90",
+			"declaration": "v1.GET(\"/responses\", openaiResponsesHandlers.ResponsesWebsocket)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-responses",
+			"locator": "internal/api/server_routes.go:91",
+			"declaration": "v1.POST(\"/responses\", openaiResponsesHandlers.Responses)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-compact",
+			"locator": "internal/api/server_routes.go:92",
+			"declaration": "v1.POST(\"/responses/compact\", openaiResponsesHandlers.Compact)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:93",
+			"declaration": "v1.POST(\"/alpha/search\", s.codexAlphaSearch)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:94",
+			"declaration": "v1.POST(\"/live\", s.codexLiveHandler.Handle)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:95",
+			"declaration": "v1.GET(\"/live/:call_id\", s.codexLiveHandler.HandleSideband)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-tunnel",
+			"locator": "internal/api/server_routes.go:98",
+			"declaration": "s.engine.GET(\"/v1/tunnel\", s.handleWebsocketTunnel)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-tunnel",
+			"locator": "internal/api/server_routes.go:100",
+			"declaration": "s.engine.Handle(method, \"/v1/tunnel\", s.handleWebsocketTunnel)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:105",
+			"declaration": "s.engine.GET(\"/v1/realtime\", realtimeAuth, s.codexLiveHandler.HandleRealtimeWebsocket)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:106",
+			"declaration": "s.engine.POST(\"/v1/realtime\", realtimeAuth, s.codexLiveHandler.Handle)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:107",
+			"declaration": "s.engine.POST(\"/v1/realtime/calls\", realtimeAuth, s.codexLiveHandler.Handle)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:108",
+			"declaration": "s.engine.GET(\"/v1/realtime/calls/:call_id\", realtimeAuth, s.codexLiveHandler.HandleSideband)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:109",
+			"declaration": "s.engine.POST(\"/v1/realtime/client_secrets\", standardAuth, s.codexLiveHandler.CreateClientSecret)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:110",
+			"declaration": "s.engine.POST(\"/v1/realtime/sessions\", standardAuth, s.codexLiveHandler.CreateLegacySession)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:111",
+			"declaration": "s.engine.POST(\"/v1/realtime/transcription_sessions\", standardAuth, s.codexLiveHandler.HandleTranscriptionSession)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:112",
+			"declaration": "s.engine.GET(\"/v1/realtime/translations\", realtimeAuth, s.codexLiveHandler.HandleTranslation)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:113",
+			"declaration": "s.engine.POST(\"/v1/realtime/translations\", realtimeAuth, s.codexLiveHandler.HandleTranslation)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:114",
+			"declaration": "s.engine.POST(\"/v1/realtime/translations/client_secrets\", standardAuth, s.codexLiveHandler.HandleTranslation)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:115",
+			"declaration": "s.engine.POST(\"/v1/realtime/calls/:call_id/hangup\", standardAuth, s.codexLiveHandler.HandleHangup)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:116",
+			"declaration": "s.engine.POST(\"/v1/realtime/calls/:call_id/accept\", standardAuth, s.codexLiveHandler.HandleSIPControl)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:117",
+			"declaration": "s.engine.POST(\"/v1/realtime/calls/:call_id/reject\", standardAuth, s.codexLiveHandler.HandleSIPControl)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:118",
+			"declaration": "s.engine.POST(\"/v1/realtime/calls/:call_id/refer\", standardAuth, s.codexLiveHandler.HandleSIPControl)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:123",
+			"declaration": "openaiV1.POST(\"/videos\", openaiHandlers.VideosCreate)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:124",
+			"declaration": "openaiV1.GET(\"/videos/:video_id/content\", openaiHandlers.VideosContent)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:125",
+			"declaration": "openaiV1.GET(\"/videos/:video_id\", openaiHandlers.VideosRetrieve)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-responses-upgrade",
+			"locator": "internal/api/server_routes.go:132",
+			"declaration": "codexDirect.GET(\"/responses\", openaiResponsesHandlers.ResponsesWebsocket)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-codex-responses",
+			"locator": "internal/api/server_routes.go:133",
+			"declaration": "codexDirect.POST(\"/responses\", openaiResponsesHandlers.Responses)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-compact",
+			"locator": "internal/api/server_routes.go:134",
+			"declaration": "codexDirect.POST(\"/responses/compact\", openaiResponsesHandlers.Compact)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:135",
+			"declaration": "codexDirect.POST(\"/alpha/search\", s.codexAlphaSearch)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:142",
+			"declaration": "museCode.GET(\"/models\", s.museCodeHandler.HandleModels)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:143",
+			"declaration": "museCode.GET(\"/config\", s.museCodeHandler.Handle)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:144",
+			"declaration": "museCode.POST(\"/search\", s.museCodeHandler.Handle)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:145",
+			"declaration": "museCode.POST(\"/browser_open\", s.museCodeHandler.Handle)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-gemini",
+			"locator": "internal/api/server_routes.go:152",
+			"declaration": "v1beta.GET(\"/models\", s.geminiModelsHandler(geminiHandlers))"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-gemini-interactions",
+			"locator": "internal/api/server_routes.go:153",
+			"declaration": "v1beta.POST(\"/interactions\", geminiHandlers.Interactions)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-gemini",
+			"locator": "internal/api/server_routes.go:154",
+			"declaration": "v1beta.POST(\"/models/*action\", geminiHandlers.GeminiHandler)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-gemini",
+			"locator": "internal/api/server_routes.go:155",
+			"declaration": "v1beta.GET(\"/models/*action\", s.geminiGetHandler(geminiHandlers))"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:159",
+			"declaration": "s.engine.GET(\"/\", func(c *gin.Context) {"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:173",
+			"declaration": "s.engine.GET(\"/anthropic/callback\", func(c *gin.Context) {"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:189",
+			"declaration": "s.engine.GET(\"/codex/callback\", func(c *gin.Context) {"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:208",
+			"declaration": "s.engine.GET(\"/antigravity/callback\", func(c *gin.Context) {"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:249",
+			"declaration": "s.engine.GET(\"/callback\", devinCallbackHandler)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:250",
+			"declaration": "s.engine.GET(\"/devin/callback\", devinCallbackHandler)"
+		},
+		{
+			"source": "cpa-route-cpa-814",
+			"family": "cpa-tunnel",
+			"locator": "internal/api/server_routes.go:626",
+			"declaration": "s.engine.GET(trimmed, conditionalAuth, finalHandler)"
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:72",
+			"declaration": "MethodPluginRegister    = \"plugin.register\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:73",
+			"declaration": "MethodPluginQuiesce     = \"plugin.quiesce\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:74",
+			"declaration": "MethodPluginReconfigure = \"plugin.reconfigure\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:75",
+			"declaration": "MethodPluginShutdown    = \"plugin.shutdown\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:77",
+			"declaration": "MethodModelRegister = \"model.register\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:78",
+			"declaration": "MethodModelStatic   = \"model.static\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:79",
+			"declaration": "MethodModelForAuth  = \"model.for_auth\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:95",
+			"declaration": "MethodModelRoute = \"model.route\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:97",
+			"declaration": "MethodExecutorIdentifier    = \"executor.identifier\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:98",
+			"declaration": "MethodExecutorExecute       = \"executor.execute\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:99",
+			"declaration": "MethodExecutorExecuteStream = \"executor.execute_stream\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:100",
+			"declaration": "MethodExecutorCountTokens   = \"executor.count_tokens\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:101",
+			"declaration": "MethodExecutorHTTPRequest   = \"executor.http_request\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:103",
+			"declaration": "MethodRequestTranslate       = \"request.translate\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:104",
+			"declaration": "MethodRequestNormalize       = \"request.normalize\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:105",
+			"declaration": "MethodRequestInterceptBefore = \"request.intercept_before\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:106",
+			"declaration": "MethodRequestInterceptAfter  = \"request.intercept_after\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:107",
+			"declaration": "MethodRequestPatchBodyBefore = \"request.patch_body_before\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:108",
+			"declaration": "MethodRequestPatchBodyAfter  = \"request.patch_body_after\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:109",
+			"declaration": "MethodRequestComplete        = \"request.complete\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:122",
+			"declaration": "MethodUsageHandle = \"usage.handle\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:127",
+			"declaration": "MethodManagementRegister = \"management.register\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:128",
+			"declaration": "MethodManagementHandle   = \"management.handle\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:135",
+			"declaration": "MethodHostHTTPDo             = \"host.http.do\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:136",
+			"declaration": "MethodHostHTTPDoStream       = \"host.http.do_stream\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:137",
+			"declaration": "MethodHostHTTPOperationOpen  = \"host.http.operation_open\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:138",
+			"declaration": "MethodHostHTTPCancel         = \"host.http.cancel\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:139",
+			"declaration": "MethodHostHTTPStreamRead     = \"host.http.stream_read\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:140",
+			"declaration": "MethodHostHTTPStreamClose    = \"host.http.stream_close\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:141",
+			"declaration": "MethodHostModelExecute       = \"host.model.execute\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:142",
+			"declaration": "MethodHostModelExecuteStream = \"host.model.execute_stream\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:143",
+			"declaration": "MethodHostModelStreamRead    = \"host.model.stream_read\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:144",
+			"declaration": "MethodHostModelStreamClose   = \"host.model.stream_close\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:145",
+			"declaration": "MethodHostStreamEmit         = \"host.stream.emit\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:146",
+			"declaration": "MethodHostStreamClose        = \"host.stream.close\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:147",
+			"declaration": "MethodHostLog                = \"host.log\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:148",
+			"declaration": "MethodHostAuthList           = \"host.auth.list\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:149",
+			"declaration": "MethodHostAuthGet            = \"host.auth.get\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:150",
+			"declaration": "MethodHostAuthGetRuntime     = \"host.auth.get_runtime\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:151",
+			"declaration": "MethodHostAuthSave           = \"host.auth.save\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:152",
+			"declaration": "MethodHostAuthModels         = \"host.auth.models\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:153",
+			"declaration": "MethodHostAffinityLookup     = \"host.affinity.lookup\""
+		},
+		{
+			"source": "cpa-abi-cpa-814",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:155",
+			"declaration": "MethodHostRoutingResetCooldown = \"host.routing.reset_cooldown\""
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:55",
+			"declaration": "s.engine.GET(\"/healthz\", healthzHandler)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:58",
+			"declaration": "s.engine.GET(\"/management.html\", s.serveManagementControlPanel)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-models",
+			"locator": "internal/api/server_routes.go:72",
+			"declaration": "v1.GET(\"/models\", s.unifiedModelsHandler(openaiHandlers, claudeCodeHandlers))"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-models",
+			"locator": "internal/api/server_routes.go:73",
+			"declaration": "v1.GET(\"/models/*model\", func(c *gin.Context) {"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-decisions",
+			"locator": "internal/api/server_routes.go:77",
+			"declaration": "v1.POST(\"/decisions\", openaiHandlers.Decisions)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-chat",
+			"locator": "internal/api/server_routes.go:78",
+			"declaration": "v1.POST(\"/chat/completions\", openaiHandlers.ChatCompletions)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-completions",
+			"locator": "internal/api/server_routes.go:79",
+			"declaration": "v1.POST(\"/completions\", openaiHandlers.Completions)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:80",
+			"declaration": "v1.POST(\"/images/generations\", openaiHandlers.ImagesGenerations)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:81",
+			"declaration": "v1.POST(\"/images/edits\", openaiHandlers.ImagesEdits)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:82",
+			"declaration": "v1.POST(\"/videos\", openaiHandlers.XAIVideosGenerations)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:83",
+			"declaration": "v1.POST(\"/videos/generations\", openaiHandlers.XAIVideosGenerations)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:84",
+			"declaration": "v1.POST(\"/videos/edits\", openaiHandlers.XAIVideosEdits)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:85",
+			"declaration": "v1.POST(\"/videos/extensions\", openaiHandlers.XAIVideosExtensions)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:86",
+			"declaration": "v1.GET(\"/videos/:request_id\", openaiHandlers.XAIVideosRetrieve)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:87",
+			"declaration": "v1.POST(\"/audio/speech\", openaiHandlers.AudioSpeech)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:88",
+			"declaration": "v1.POST(\"/tts\", openaiHandlers.XAITTS)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-anthropic",
+			"locator": "internal/api/server_routes.go:89",
+			"declaration": "v1.POST(\"/messages\", claudeCodeHandlers.ClaudeMessages)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-count-tokens",
+			"locator": "internal/api/server_routes.go:90",
+			"declaration": "v1.POST(\"/messages/count_tokens\", claudeCodeHandlers.ClaudeCountTokens)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-responses-upgrade",
+			"locator": "internal/api/server_routes.go:91",
+			"declaration": "v1.GET(\"/responses\", openaiResponsesHandlers.ResponsesWebsocket)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-responses",
+			"locator": "internal/api/server_routes.go:92",
+			"declaration": "v1.POST(\"/responses\", openaiResponsesHandlers.Responses)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-compact",
+			"locator": "internal/api/server_routes.go:93",
+			"declaration": "v1.POST(\"/responses/compact\", openaiResponsesHandlers.Compact)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:94",
+			"declaration": "v1.POST(\"/alpha/search\", s.codexAlphaSearch)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:95",
+			"declaration": "v1.POST(\"/live\", s.codexLiveHandler.Handle)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:96",
+			"declaration": "v1.GET(\"/live/:call_id\", s.codexLiveHandler.HandleSideband)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-tunnel",
+			"locator": "internal/api/server_routes.go:99",
+			"declaration": "s.engine.GET(\"/v1/tunnel\", s.handleWebsocketTunnel)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-tunnel",
+			"locator": "internal/api/server_routes.go:101",
+			"declaration": "s.engine.Handle(method, \"/v1/tunnel\", s.handleWebsocketTunnel)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:106",
+			"declaration": "s.engine.GET(\"/v1/realtime\", realtimeAuth, s.codexLiveHandler.HandleRealtimeWebsocket)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:107",
+			"declaration": "s.engine.POST(\"/v1/realtime\", realtimeAuth, s.codexLiveHandler.Handle)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:108",
+			"declaration": "s.engine.POST(\"/v1/realtime/calls\", realtimeAuth, s.codexLiveHandler.Handle)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:109",
+			"declaration": "s.engine.GET(\"/v1/realtime/calls/:call_id\", realtimeAuth, s.codexLiveHandler.HandleSideband)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:110",
+			"declaration": "s.engine.POST(\"/v1/realtime/client_secrets\", standardAuth, s.codexLiveHandler.CreateClientSecret)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:111",
+			"declaration": "s.engine.POST(\"/v1/realtime/sessions\", standardAuth, s.codexLiveHandler.CreateLegacySession)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:112",
+			"declaration": "s.engine.POST(\"/v1/realtime/transcription_sessions\", standardAuth, s.codexLiveHandler.HandleTranscriptionSession)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:113",
+			"declaration": "s.engine.GET(\"/v1/realtime/translations\", realtimeAuth, s.codexLiveHandler.HandleTranslation)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:114",
+			"declaration": "s.engine.POST(\"/v1/realtime/translations\", realtimeAuth, s.codexLiveHandler.HandleTranslation)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:115",
+			"declaration": "s.engine.POST(\"/v1/realtime/translations/client_secrets\", standardAuth, s.codexLiveHandler.HandleTranslation)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:116",
+			"declaration": "s.engine.POST(\"/v1/realtime/calls/:call_id/hangup\", standardAuth, s.codexLiveHandler.HandleHangup)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:117",
+			"declaration": "s.engine.POST(\"/v1/realtime/calls/:call_id/accept\", standardAuth, s.codexLiveHandler.HandleSIPControl)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:118",
+			"declaration": "s.engine.POST(\"/v1/realtime/calls/:call_id/reject\", standardAuth, s.codexLiveHandler.HandleSIPControl)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-realtime",
+			"locator": "internal/api/server_routes.go:119",
+			"declaration": "s.engine.POST(\"/v1/realtime/calls/:call_id/refer\", standardAuth, s.codexLiveHandler.HandleSIPControl)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:124",
+			"declaration": "openaiV1.POST(\"/videos\", openaiHandlers.VideosCreate)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:125",
+			"declaration": "openaiV1.GET(\"/videos/:video_id/content\", openaiHandlers.VideosContent)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-media",
+			"locator": "internal/api/server_routes.go:126",
+			"declaration": "openaiV1.GET(\"/videos/:video_id\", openaiHandlers.VideosRetrieve)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-responses-upgrade",
+			"locator": "internal/api/server_routes.go:133",
+			"declaration": "codexDirect.GET(\"/responses\", openaiResponsesHandlers.ResponsesWebsocket)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-codex-responses",
+			"locator": "internal/api/server_routes.go:134",
+			"declaration": "codexDirect.POST(\"/responses\", openaiResponsesHandlers.Responses)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-compact",
+			"locator": "internal/api/server_routes.go:135",
+			"declaration": "codexDirect.POST(\"/responses/compact\", openaiResponsesHandlers.Compact)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:136",
+			"declaration": "codexDirect.POST(\"/alpha/search\", s.codexAlphaSearch)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:143",
+			"declaration": "museCode.GET(\"/models\", s.museCodeHandler.HandleModels)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:144",
+			"declaration": "museCode.GET(\"/config\", s.museCodeHandler.Handle)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:145",
+			"declaration": "museCode.POST(\"/search\", s.museCodeHandler.Handle)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:146",
+			"declaration": "museCode.POST(\"/browser_open\", s.museCodeHandler.Handle)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-gemini",
+			"locator": "internal/api/server_routes.go:153",
+			"declaration": "v1beta.GET(\"/models\", s.geminiModelsHandler(geminiHandlers))"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-gemini-interactions",
+			"locator": "internal/api/server_routes.go:154",
+			"declaration": "v1beta.POST(\"/interactions\", geminiHandlers.Interactions)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-gemini",
+			"locator": "internal/api/server_routes.go:155",
+			"declaration": "v1beta.POST(\"/models/*action\", geminiHandlers.GeminiHandler)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-gemini",
+			"locator": "internal/api/server_routes.go:156",
+			"declaration": "v1beta.GET(\"/models/*action\", s.geminiGetHandler(geminiHandlers))"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:160",
+			"declaration": "s.engine.GET(\"/\", func(c *gin.Context) {"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:174",
+			"declaration": "s.engine.GET(\"/anthropic/callback\", func(c *gin.Context) {"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:190",
+			"declaration": "s.engine.GET(\"/codex/callback\", func(c *gin.Context) {"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:209",
+			"declaration": "s.engine.GET(\"/antigravity/callback\", func(c *gin.Context) {"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:250",
+			"declaration": "s.engine.GET(\"/callback\", devinCallbackHandler)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-host-ui",
+			"locator": "internal/api/server_routes.go:251",
+			"declaration": "s.engine.GET(\"/devin/callback\", devinCallbackHandler)"
+		},
+		{
+			"source": "cpa-route-cpa-8111",
+			"family": "cpa-tunnel",
+			"locator": "internal/api/server_routes.go:627",
+			"declaration": "s.engine.GET(trimmed, conditionalAuth, finalHandler)"
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:79",
+			"declaration": "MethodPluginRegister    = \"plugin.register\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:80",
+			"declaration": "MethodPluginQuiesce     = \"plugin.quiesce\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:81",
+			"declaration": "MethodPluginReconfigure = \"plugin.reconfigure\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:82",
+			"declaration": "MethodPluginShutdown    = \"plugin.shutdown\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:84",
+			"declaration": "MethodModelRegister = \"model.register\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:85",
+			"declaration": "MethodModelStatic   = \"model.static\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:86",
+			"declaration": "MethodModelForAuth  = \"model.for_auth\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:104",
+			"declaration": "MethodModelRoute = \"model.route\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:106",
+			"declaration": "MethodExecutorIdentifier    = \"executor.identifier\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:107",
+			"declaration": "MethodExecutorExecute       = \"executor.execute\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:108",
+			"declaration": "MethodExecutorExecuteStream = \"executor.execute_stream\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:109",
+			"declaration": "MethodExecutorCountTokens   = \"executor.count_tokens\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:110",
+			"declaration": "MethodExecutorHTTPRequest   = \"executor.http_request\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:112",
+			"declaration": "MethodRequestTranslate       = \"request.translate\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:113",
+			"declaration": "MethodRequestNormalize       = \"request.normalize\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:114",
+			"declaration": "MethodRequestInterceptBefore = \"request.intercept_before\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:115",
+			"declaration": "MethodRequestInterceptAfter  = \"request.intercept_after\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:116",
+			"declaration": "MethodRequestPatchBodyBefore = \"request.patch_body_before\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:117",
+			"declaration": "MethodRequestPatchBodyAfter  = \"request.patch_body_after\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:118",
+			"declaration": "MethodRequestComplete        = \"request.complete\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:131",
+			"declaration": "MethodUsageHandle = \"usage.handle\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:136",
+			"declaration": "MethodManagementRegister = \"management.register\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:137",
+			"declaration": "MethodManagementHandle   = \"management.handle\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:144",
+			"declaration": "MethodHostHTTPDo             = \"host.http.do\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:145",
+			"declaration": "MethodHostHTTPDoStream       = \"host.http.do_stream\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:146",
+			"declaration": "MethodHostHTTPOperationOpen  = \"host.http.operation_open\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:147",
+			"declaration": "MethodHostHTTPCancel         = \"host.http.cancel\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:148",
+			"declaration": "MethodHostHTTPStreamRead     = \"host.http.stream_read\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:149",
+			"declaration": "MethodHostHTTPStreamClose    = \"host.http.stream_close\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:150",
+			"declaration": "MethodHostModelExecute       = \"host.model.execute\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:151",
+			"declaration": "MethodHostModelExecuteStream = \"host.model.execute_stream\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:152",
+			"declaration": "MethodHostModelStreamRead    = \"host.model.stream_read\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:153",
+			"declaration": "MethodHostModelStreamClose   = \"host.model.stream_close\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:154",
+			"declaration": "MethodHostStreamEmit         = \"host.stream.emit\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:155",
+			"declaration": "MethodHostStreamClose        = \"host.stream.close\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:156",
+			"declaration": "MethodHostLog                = \"host.log\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:157",
+			"declaration": "MethodHostAuthList           = \"host.auth.list\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:158",
+			"declaration": "MethodHostAuthGet            = \"host.auth.get\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:159",
+			"declaration": "MethodHostAuthGetRuntime     = \"host.auth.get_runtime\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:160",
+			"declaration": "MethodHostAuthSave           = \"host.auth.save\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:161",
+			"declaration": "MethodHostAuthModels         = \"host.auth.models\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:162",
+			"declaration": "MethodHostAffinityLookup     = \"host.affinity.lookup\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:163",
+			"declaration": "MethodHostContextDone        = \"host.context.done\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:164",
+			"declaration": "MethodHostContextWait        = \"host.context.wait\""
+		},
+		{
+			"source": "cpa-abi-cpa-8111",
+			"family": "abi",
+			"locator": "sdk/pluginabi/types.go:166",
+			"declaration": "MethodHostRoutingResetCooldown = \"host.routing.reset_cooldown\""
+		},
+		{
+			"source": "plugin-path",
+			"family": "plugin-wire",
+			"locator": "plugin.go:29",
+			"declaration": "chat:      \"/v1/chat/completions\","
+		},
+		{
+			"source": "plugin-path",
+			"family": "plugin-wire",
+			"locator": "plugin.go:30",
+			"declaration": "responses: \"/v1/responses\","
+		},
+		{
+			"source": "plugin-path",
+			"family": "plugin-wire",
+			"locator": "plugin.go:31",
+			"declaration": "claude:    \"/v1/messages\","
+		},
+		{
+			"source": "plugin-capability",
+			"family": "plugin-capability",
+			"locator": "plugin.go:271",
+			"declaration": "\"executor_input_formats\": formats, \"executor_output_formats\": formats,"
+		},
+		{
+			"source": "plugin-admission",
+			"family": "plugin-admission",
+			"locator": "route_reason.go:70",
+			"declaration": "case model == \"\" || !supported:"
+		},
+		{
+			"source": "plugin-admission",
+			"family": "plugin-admission",
+			"locator": "route_reason.go:72",
+			"declaration": "case requestPath != path:"
+		},
+		{
+			"source": "plugin-admission",
+			"family": "plugin-admission",
+			"locator": "route_reason.go:76",
+			"declaration": "case headers.Get(\"Upgrade\") != \"\":"
+		},
+		{
+			"source": "plugin-admission",
+			"family": "plugin-admission",
+			"locator": "route_reason.go:338",
+			"declaration": "func alternateSkipReason(query map[string][]string) skipReason {"
+		},
+		{
+			"source": "plugin-admission",
+			"family": "plugin-admission",
+			"locator": "route_reason.go:348",
+			"declaration": "return alternateMode"
+		},
+		{
+			"source": "plugin-management",
+			"family": "plugin-management",
+			"locator": "management.go:58",
+			"declaration": "func registerManagement() managementRegistration {"
+		},
+		{
+			"source": "plugin-management",
+			"family": "plugin-management",
+			"locator": "management.go:60",
+			"declaration": "Routes:    []managementRoute{{Method: http.MethodGet, Path: webUIRoute}, {Method: http.MethodPut, Path: webUIRoute}},"
+		}
+	]
+}

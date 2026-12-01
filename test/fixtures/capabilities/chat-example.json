@@ -1,0 +1,196 @@
+{
+  "source": "https://github.com/thebtf/omp-billion-context/pull/41",
+  "sourceCommit": "c2548e90d14de21bf27bdfa414b366e3e569657d",
+  "sourceReceiptSha256": "245d3d5205e50b9df35a260e5c60437869f42b8f91e3e17775e12c764af6fa92",
+  "versions": {
+    "standalone": "0.1.218",
+    "plugin": "0.6.4",
+    "CPA": "8.1.4"
+  },
+  "scenarios": {
+    "short-append": {
+      "standalone": {
+        "requestsPerTurn": [
+          1,
+          1
+        ],
+        "receivedRequestBodyBytesPerTurn": [
+          18249,
+          18547
+        ],
+        "nextQuestionPresent": true
+      },
+      "plugin": {
+        "requestsPerTurn": [
+          1,
+          1
+        ],
+        "receivedRequestBodyBytesPerTurn": [
+          4442,
+          4635
+        ],
+        "nextQuestionPresent": true
+      },
+      "cpa": {
+        "requestsPerTurn": [
+          1,
+          1
+        ],
+        "receivedRequestBodyBytesPerTurn": [
+          208,
+          355
+        ],
+        "nextQuestionPresent": true
+      }
+    },
+    "long-tool-turn": {
+      "standalone": {
+        "requestsPerTurn": [
+          2,
+          1
+        ],
+        "receivedRequestBodyBytesPerTurn": [
+          129064,
+          47955
+        ],
+        "nextQuestionPresent": true,
+        "rangeRequested": [
+          "m00002",
+          "m00023"
+        ],
+        "decisionPresentOnAppend": true,
+        "recentResultsPresentOnAppend": true,
+        "summaryPresentOnAppend": true,
+        "originalCommentariesOnAppend": [
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "originalResultsOnAppend": [
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "refusal": null
+      },
+      "plugin": {
+        "requestsPerTurn": [
+          2,
+          1
+        ],
+        "receivedRequestBodyBytesPerTurn": [
+          132165,
+          66105
+        ],
+        "nextQuestionPresent": true,
+        "rangeRequested": [
+          "m00002",
+          "m00023"
+        ],
+        "decisionPresentOnAppend": true,
+        "recentResultsPresentOnAppend": true,
+        "summaryPresentOnAppend": false,
+        "originalCommentariesOnAppend": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "originalResultsOnAppend": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "refusal": "Range is entirely within the protected zone"
+      },
+      "cpa": {
+        "requestsPerTurn": [
+          1,
+          1
+        ],
+        "receivedRequestBodyBytesPerTurn": [
+          60917,
+          61059
+        ],
+        "nextQuestionPresent": true,
+        "rangeRequested": null,
+        "decisionPresentOnAppend": true,
+        "recentResultsPresentOnAppend": true,
+        "summaryPresentOnAppend": false,
+        "originalCommentariesOnAppend": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "originalResultsOnAppend": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "refusal": null
+      }
+    }
+  }
+}
