@@ -711,7 +711,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 				if args := bytes.TrimSpace(cmd.Args); len(args) == 0 || args[0] != '{' {
 					cmd.Args = json.RawMessage(`{}`)
 				}
-				t.readReplies = append(t.readReplies, recoveryReadReply{Call: cmd, Feedback: feedbackText, Round: loop})
+				t.readReplies = append(t.readReplies, recoveryReadReply{Call: cmd, Feedback: feedbackText, Round: loop, Resume: stream && round.Visible})
 				continue
 			}
 			if dedicated && cmd.Name == "compress" {

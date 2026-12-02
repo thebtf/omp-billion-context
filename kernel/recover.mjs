@@ -207,14 +207,11 @@ function search({ format, body, record, messages, args }) {
 
 // --- decompress -------------------------------------------------------------
 
-// One tier means the block's own messages, with a nested block still folded
-// shown as its summary in place of the messages it covers. Pinned behaviour:
-// only an ACTIVE child stays folded; an inactive one no longer replaces
-// anything, so its messages are the block's own visible content.
+// An absorbed child is inactive at the top level, but stays folded inside its parent until explicitly expanded.
 function childBlocks(record, block, full) {
 	if (full) return [];
 	const blocks = record.state.blocks ?? [];
-	return (block.directBlockIds ?? []).map(id => blocks.find(child => child.blockId === id)).filter(child => child?.active);
+	return (block.directBlockIds ?? []).map(id => blocks.find(child => child.blockId === id)).filter(child => child && !child.expanded);
 }
 
 function decompress({ format, body, record, messages, args }) {

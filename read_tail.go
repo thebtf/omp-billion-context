@@ -12,6 +12,7 @@ type recoveryReadReply struct {
 	Call     kernelToolCall
 	Feedback string
 	Round    int
+	Resume   bool
 }
 
 var errInvalidReadTail = errors.New("invalid private context read continuation")
@@ -36,22 +37,29 @@ func appendRecoveryReadTail(format protocol, body []byte, replies []recoveryRead
 	seen := make(map[string]bool, len(replies))
 	total := 0
 	var tail []any
-	flush := func() {
+	flush := func(resume bool) {
+		const hint = "Continue your answer after the text already shown to the user; do not repeat the preamble."
 		switch format {
 		case chat:
 			tail = append(tail, map[string]any{"role": "assistant", "tool_calls": calls})
 			tail = append(tail, outputs...)
 		case claude:
+			if resume {
+				outputs = append(outputs, map[string]string{"type": "text", "text": hint})
+			}
 			tail = append(tail, map[string]any{"role": "assistant", "content": calls}, map[string]any{"role": "user", "content": outputs})
 		case responses:
 			tail = append(tail, calls...)
 			tail = append(tail, outputs...)
 		}
+		if resume && format != claude {
+			tail = append(tail, map[string]string{"role": "user", "content": hint})
+		}
 		calls, outputs = nil, nil
 	}
 	for i, reply := range replies {
 		if i > 0 && replies[i-1].Round != reply.Round {
-			flush()
+			flush(replies[i-1].Resume)
 		}
 		c := reply.Call
 		total += len(reply.Feedback)
@@ -75,7 +83,7 @@ func appendRecoveryReadTail(format protocol, body []byte, replies []recoveryRead
 			outputs = append(outputs, map[string]string{"type": "function_call_output", "call_id": c.ID, "output": reply.Feedback})
 		}
 	}
-	flush()
+	flush(replies[len(replies)-1].Resume)
 	encoded, err := json.Marshal(tail)
 	if err != nil {
 		return nil, errInvalidReadTail

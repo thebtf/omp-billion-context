@@ -117,6 +117,7 @@ test('a parent whose child is still folded answers one tier as partial, never as
 	// second code path in the worker.
 	const child = record.state.blocks[0];
 	const parent = { ...child, blockId: 'b2', tier: 2, directBlockIds: [child.blockId], directMessageIds: [], effectiveMessageIds: [...child.effectiveMessageIds], summary: 'Tier two condensation of the same ledger exchange.' };
+	child.active = false;
 	record.state.blocks = [child, parent];
 	const { writeFile } = await import('node:fs/promises');
 	const raw = await readFile(join(dir, 'kernel-v1', session + '.session'), 'utf8');

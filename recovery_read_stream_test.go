@@ -69,7 +69,7 @@ func chatStreamTool(name string, args string) string {
 
 func TestStreamedReadToolIsInterceptedAfterItsCompletion(t *testing.T) {
 	h := &streamReadHarness{rounds: [][]string{
-		{chatStreamTool("decompress", `"{\"blockId\":\"b1\"}"`), `{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`, `[DONE]`},
+		{`{"choices":[{"index":0,"delta":{"content":"Reading the missing detail."}}]}`, chatStreamTool("decompress", `"{\"blockId\":\"b1\"}"`), `{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`, `[DONE]`},
 		{`{"choices":[{"index":0,"delta":{"content":"restored"}}]}`, `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`, `[DONE]`},
 	}}
 	turn := h.turn(t, readStreamBody)
@@ -79,6 +79,9 @@ func TestStreamedReadToolIsInterceptedAfterItsCompletion(t *testing.T) {
 		return nil
 	}); failure != nil {
 		t.Fatal(failure)
+	}
+	if len(h.bodies) != 2 || !bytes.Contains(h.bodies[1], []byte("do not repeat the preamble")) {
+		t.Fatal("visible preamble lost its continuation guidance")
 	}
 	if strings.Join(h.tools, ",") != "decompress" {
 		t.Fatalf("streamed read reached the worker as %v", h.tools)
