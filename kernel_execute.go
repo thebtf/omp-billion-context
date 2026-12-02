@@ -294,9 +294,10 @@ type kernelTurn struct {
 	// readReplies is the unacknowledged recovery tail for the next working send
 	// within this turn only. readSeen remembers which reads this revision already
 	// answered so an identical repeat is refused instead of paid for twice.
-	readReplies []recoveryReadReply
-	readSeen    map[string]bool
-	readBytes   int
+	readReplies   []recoveryReadReply
+	readSeen      map[string]bool
+	readBytes     int
+	readExhausted bool
 	// witness is the count and digest of the replay this turn proved. A read
 	// carries them so the worker can bind its answer to the same revision, and
 	// the turn re-derives them before every read instead of trusting the model.
@@ -351,55 +352,55 @@ func sameRead(cmd kernelToolCall) string {
 // this revision already answered is not paid for again and its long result is
 // not copied to another call id: the turn ends instead, because the model has
 // nothing new to act on.
-func (t *kernelTurn) answerRead(ctx context.Context, cmd kernelToolCall) (string, *rpcError) {
-	if t.readSeen[sameRead(cmd)] {
+func (t *kernelTurn) answerRead(ctx context.Context, cmd kernelToolCall) (feedback string, failure *rpcError) {
+	const exhausted = `{"status":"unavailable","reason":"budget_exhausted"}`
+	if len(t.readReplies) >= maxReadTails || len(cmd.Args) > 4096 {
+		return "", readTailFailure("The next context read exceeds the transport limit")
+	}
+	key := sameRead(cmd)
+	if t.readSeen[key] {
 		return "", kernelError("duplicate_context_read", "This turn already answered that exact read; no further model request was sent", 422)
 	}
 	if t.readSeen == nil {
 		t.readSeen = map[string]bool{}
 	}
+	// Reserve one small terminal refusal for every call the remaining slots can admit.
+	available := readBudget - t.readBytes - (maxReadTails-len(t.readReplies)-1)*len(exhausted)
+	defer func() {
+		if failure != nil {
+			return
+		}
+		if len(feedback) > available || len(feedback) > maxReadBytes {
+			feedback = exhausted
+			t.readExhausted = true
+		}
+		t.readBytes += len(feedback)
+		t.readSeen[key] = true
+	}()
+	if t.readExhausted || available <= len(exhausted) {
+		return exhausted, nil
+	}
 	args, reason, unsupported := readArgs(cmd.Name, cmd.Args)
 	if reason != "" {
-		t.readSeen[sameRead(cmd)] = true
 		return refusalJSON(reason, unsupported, "This read was refused before anything was read."), nil
 	}
 	proof, ok := t.readProof()
 	if !ok {
-		t.readSeen[sameRead(cmd)] = true
 		return refusalJSON("stale_revision", nil, "The verified branch changed before this read; nothing was read."), nil
-	}
-	if t.readBytes >= readBudget {
-		t.readSeen[sameRead(cmd)] = true
-		return refusalJSON("budget_exhausted", nil, "The context read budget for this turn is spent; no further reads will be answered."), nil
-	}
-	if len(t.readReplies) >= maxReadTails {
-		return "", kernelError("context_read_queue_full", "More context reads are pending than one request can carry; no further model request was sent", 422)
 	}
 	fields := map[string]any{
 		"session": t.session, "format": t.req.Format, "body": t.original, "name": cmd.Name,
 		"args": args, "revision": t.revision, "summaryModel": t.summaryModel, "summaryEffort": t.summaryEffort,
 		"readProof": proof,
 	}
-	var reply struct {
-		OK       bool
-		Feedback string
-	}
+	var reply struct{ Feedback string }
 	if err := t.p.kernelCall(ctx, "tool", fields, &reply); err != nil {
 		return "", engineFailure(err)
 	}
-	feedback := reply.Feedback
-	if !json.Valid([]byte(feedback)) {
-		feedback = refusalJSON("worker_refused", nil, "The context worker returned no readable result.")
+	if !json.Valid([]byte(reply.Feedback)) {
+		return refusalJSON("worker_refused", nil, "The context worker returned no readable result."), nil
 	}
-	if len(feedback) > maxReadBytes || t.readBytes+len(feedback) > readBudget {
-		feedback = refusalJSON("budget_exhausted", nil, "The context read budget for this turn is spent; no further reads will be answered.")
-		t.readSeen[sameRead(cmd)] = true
-		t.readBytes = readBudget
-		return feedback, nil
-	}
-	t.readBytes += len(feedback)
-	t.readSeen[sameRead(cmd)] = true
-	return feedback, nil
+	return reply.Feedback, nil
 }
 
 func (t *kernelTurn) request(body []byte, stream bool) hostModelRequest {
@@ -680,11 +681,21 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			return nil, kernelError("compression_limit", "Too many compression operations in one response", 422)
 		}
 		var receipts []string
-		reads, answered := 0, 0
+		readOnly := false
+		deferred := false
 		phase = "turn"
 		for _, cmd := range round.Calls {
 			if recoveryRead(cmd.Name) {
-				reads++
+				if round.External {
+					if !deferred {
+						if err := t.p.kernelCall(ctx, "deferRead", map[string]any{"session": t.session, "revision": t.revision}, nil); err != nil {
+							return nil, engineFailure(err)
+						}
+						deferred = true
+					}
+					continue
+				}
+				readOnly = true
 				feedbackText, failure := t.answerRead(ctx, cmd)
 				if failure != nil {
 					return nil, failure
@@ -696,8 +707,11 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 						return nil, kernelError("duplicate_context_read", "The model reused a private call id this turn already answered; no further model request was sent", 422)
 					}
 				}
+				// The wire needs an object even when the original read was rejected for passing a scalar or array.
+				if args := bytes.TrimSpace(cmd.Args); len(args) == 0 || args[0] != '{' {
+					cmd.Args = json.RawMessage(`{}`)
+				}
 				t.readReplies = append(t.readReplies, recoveryReadReply{Call: cmd, Feedback: feedbackText, Round: loop})
-				answered++
 				continue
 			}
 			if dedicated && cmd.Name == "compress" {
@@ -732,20 +746,17 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			}
 			receipts = append(receipts, reply.Feedback)
 		}
-		if reads > 0 && len(receipts) == 0 && answered > 0 && !round.External {
-			// A read-only round continues with the answers already queued as a
-			// native tail. Their content is never folded into a summary and never
-			// joins the ordinary receipts.
-			continue
-		}
 		if round.External {
 			t.reportHandoff(ctx, turn, &answer)
 			return payload, nil
 		}
-		feedback = strings.Join(receipts, "\n")
 		if stream && t.req.Format == claude {
 			output.addClaudeUsage(round.OutputTokens)
 		}
+		if readOnly && len(receipts) == 0 {
+			continue
+		}
+		feedback = strings.Join(receipts, "\n")
 		if stream && output.started {
 			feedback += " Continue your answer after the text already shown to the user; do not repeat the preamble."
 		}

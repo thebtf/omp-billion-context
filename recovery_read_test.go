@@ -217,6 +217,17 @@ func TestUnsupportedReadArgumentIsRefusedWithoutEcho(t *testing.T) {
 	}
 }
 
+func TestNonObjectReadDeliversRefusal(t *testing.T) {
+	for _, args := range []string{`"[]"`, `"null"`} {
+		h := &readHarness{rounds: []string{readCall("search_context", args), readFinal}}
+		turn := recoveryTurn(t, h, readBody, map[string]bool{})
+		out, failure := turn.run(context.Background(), nil)
+		if failure != nil || !bytes.Contains(out, []byte("found it")) || len(h.tools) != 0 || len(h.bodies) != 2 || !bytes.Contains(h.bodies[1], []byte("invalid_arguments")) {
+			t.Fatalf("%s: tools=%v failure=%v", args, h.tools, failure)
+		}
+	}
+}
+
 func TestRepeatedIdenticalReadEndsTheTurnWithoutPayingTwice(t *testing.T) {
 	call := readCall("search_context", `"{\"query\":\"deploy\"}"`)
 	h := &readHarness{rounds: []string{call, call, readFinal}}
@@ -254,36 +265,35 @@ func TestReadTailCarriesTheWitnessedGeneration(t *testing.T) {
 	}
 }
 
-func TestReadBudgetStopsRatherThanSlicingFlags(t *testing.T) {
-	h := &readHarness{}
+func TestReadBudgetAllowsTheModelToFinish(t *testing.T) {
+	padded := `{"text":"` + strings.Repeat("x", maxReadBytes-len(`{"text":""}`)) + `"}`
+	h := &readHarness{readErr: padded}
+	for i := 0; i < 5; i++ {
+		id := string(rune('a' + i))
+		h.rounds = append(h.rounds, strings.Replace(readCall("search_context", `"{\"query\":\"`+id+`\"}"`), "call-1", id, 1))
+	}
+	h.rounds = append(h.rounds, readFinal)
 	turn := recoveryTurn(t, h, readBody, map[string]bool{})
-	// A witness is required before a read is attempted at all.
-	turn.witness = replayProof{Count: 1, Full: "digest"}
-	turn.revision = "rev"
-	if count, _, full, ok := replayDigests(chat, nil, turn.original, 1); !ok || count != 1 {
-		t.Fatal("fixture history did not digest")
-	} else {
-		turn.witness.Full = full
+	out, failure := turn.run(context.Background(), nil)
+	if failure != nil || !bytes.Contains(out, []byte("found it")) {
+		t.Fatalf("model cannot finish: %s %v", out, failure)
 	}
-	turn.readBytes = readBudget - 1
-	feedback, failure := turn.answerRead(context.Background(), kernelToolCall{Name: "search_context", Args: json.RawMessage(`{"query":"deploy"}`), ID: "call-1"})
-	if failure != nil {
-		t.Fatal(failure)
+	if len(h.tools) != 4 || len(turn.readReplies) != 5 || turn.readBytes > readBudget {
+		t.Fatalf("reads=%d, replies=%d, bytes=%d", len(h.tools), len(turn.readReplies), turn.readBytes)
 	}
-	var parsed readRefusal
-	if json.Unmarshal([]byte(feedback), &parsed) != nil || parsed.Reason != "budget_exhausted" {
-		t.Fatalf("feedback = %q", feedback)
+	for i, reply := range turn.readReplies {
+		if i < 3 && reply.Feedback != padded || i >= 3 && !strings.Contains(reply.Feedback, "budget_exhausted") {
+			t.Fatalf("unexpected reply %d", i)
+		}
 	}
-	// The first read may already have been paid for before its size was known;
-	// the exhausted budget must not pay for a second one.
-	if len(h.tools) != 1 {
-		t.Fatalf("the exhausted budget issued %d worker reads", len(h.tools))
-	}
-	again, againFailure := turn.answerRead(context.Background(), kernelToolCall{Name: "search_context", Args: json.RawMessage(`{"query":"other"}`), ID: "call-2"})
-	if len(h.tools) != 1 {
-		t.Fatalf("an exhausted budget paid for another read: %q %v", again, h.tools)
-	}
-	if againFailure != nil || !strings.Contains(again, "budget_exhausted") {
-		t.Fatalf("a spent budget = %q %+v", again, againFailure)
+}
+
+func TestMixedContextReadIsDeferredBeforeReturningClientCall(t *testing.T) {
+	mixed := strings.Replace(readCall("decompress", `"{\"blockId\":\"b1\"}"`), `"tool_calls":[`, `"tool_calls":[{"id":"client-1","function":{"name":"client_lookup","arguments":"{}"}},`, 1)
+	h := &readHarness{rounds: []string{mixed}}
+	turn := recoveryTurn(t, h, readBody, map[string]bool{"client_lookup": true})
+	out, failure := turn.run(context.Background(), nil)
+	if failure != nil || len(h.bodies) != 1 || len(h.tools) != 0 || !strings.Contains(strings.Join(h.ops, ","), "deferRead") || !bytes.Contains(out, []byte("client_lookup")) || bytes.Contains(out, []byte("decompress")) {
+		t.Fatalf("ops=%v payload=%s failure=%v", h.ops, out, failure)
 	}
 }

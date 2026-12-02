@@ -84,6 +84,19 @@ test('a fact the summary dropped is found in the original and comes back byte fo
 	assert.equal(Buffer.byteLength(detail.feedback) <= 8192, true);
 });
 
+test('a mixed private read is deferred to the next verified append, including after restart', async t => {
+	const { dir, api, session, messages } = await folded(t, 'recover-defer-');
+	await api.raw({ op: 'deferRead', session, revision: api.revision(session) });
+	const restarted = client(dir);
+	const prepare = (id, items) => restarted({ op: 'prepare', session: id, format: 'openai', body: body(items) });
+	const next = [...messages, { role: 'assistant', content: 'Client tool finished.' }];
+	const remind = r => r.body.messages.at(-1)?.content?.includes('context read was deferred');
+	assert(!remind(await prepare('b2'.repeat(32), next)));
+	assert(remind(await prepare(session, next)));
+	assert(remind(await prepare(session, next)), 'retry retains the same suffix');
+	assert(!remind(await prepare(session, [...next, { role: 'user', content: 'A later request.' }])));
+});
+
 test('a block with no active child returns its own messages as exact, and one tier never invents a tier', async t => {
 	const { read } = await folded(t, 'recover-tier-');
 	const detail = await read('decompress', { blockId: 'b1' });

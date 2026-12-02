@@ -442,6 +442,13 @@ export function createHost(directory) {
 			if (usedTokens + minRenderedSummaryTokens * pendingParts >= remainingTokens) return rejectFold(record, 'The rendered summaries cannot reduce context in these ranges. No fold was saved.');
 			return { ok: true, usedTokens };
 		}
+		if (request.op === 'deferRead') {
+			const record = await store.get(request.session);
+			if (!ownsReplay(record, request.revision)) throw new Error('The request no longer owns this replay revision');
+			record.replay.deferredRead = 'pending';
+			await store.put(record);
+			return {};
+		}
 		if (request.op === 'handoffReply') {
 			const record = await store.get(request.session);
 			if (finishHandoff(record, request, store.handoffConsent)) await store.put(record);
@@ -565,8 +572,14 @@ export function createHost(directory) {
 				}
 			}
 			if (request.proof) {
-				const { version, count, full, turn } = request.proof;
-				record.replay = { version, count, digest: full, revision: turn };
+				const { version, count, full, prefix, turn } = request.proof;
+				const prior = record.replay;
+				let deferredRead;
+				if (offered && prior?.deferredRead && prior.digest === prefix) {
+					if (prior.digest === full) deferredRead = prior.deferredRead;
+					else if (count > prior.count && prior.deferredRead === 'pending') deferredRead = 'remind';
+				}
+				record.replay = { version, count, digest: full, revision: turn, ...(deferredRead ? { deferredRead } : {}) };
 			}
 			const named = cleanTitle(request.body.metadata?.session_title);
 			if (named) { record.title = named; record.titleSource = 'explicit'; }
@@ -602,7 +615,9 @@ export function createHost(directory) {
 				const body = turn.state.blocks.some(b => b.active) ? { ...request.body, input: patchResponsesInput(decoded, projected) } : request.body;
 				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), foldRecommended: canAutoFold && nudge?.shouldInject === true && record.summaryRanges.length > 0 };
 			}
-			return { body: encode(request.format, request.body, decoded, projected, request.feedback, tools), ...tracking, ...(handoffTurn ? { handoffTurn } : {}) };
+			const deferred = offered && record.replay?.deferredRead === 'remind' ? 'A context read was deferred while your client tool ran. If you still need the folded detail, request the read separately.' : '';
+			const feedback = [deferred, request.feedback].filter(Boolean).join('\n');
+			return { body: encode(request.format, request.body, decoded, projected, feedback, tools), ...tracking, ...(handoffTurn ? { handoffTurn } : {}) };
 		}
 		const auxiliary = request.auxiliarySummary === true;
 		if (auxiliary && !canAutoFold || !dedicated && !tools.some(t => nameOf(t) === request.name)) throw new Error('Tool belongs to the calling client');

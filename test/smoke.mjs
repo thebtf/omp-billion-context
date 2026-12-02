@@ -1291,14 +1291,17 @@ try {
 
 	// A read never changes who wrote what: the private calls are a real tool pair,
 	// and the tool result that carries the answer is not a user turn.
-	for (const body of [R2, R3, R4]) {
-		const privateCall = body.messages.find(item => item.role === 'assistant' && (item.tool_calls ?? []).some(entry => ['search_context', 'decompress'].includes(entry.function?.name)));
-		assert(privateCall, 'The private call is published as an assistant tool_calls message');
-		const ids = new Set(privateCall.tool_calls.map(entry => entry.id));
-		for (const entry of privateCall.tool_calls) assert(['search_context', 'decompress'].includes(entry.function.name), 'Only the read tools ride the private tail');
-		const answers = body.messages.filter(item => item.role === 'tool' && ids.has(item.tool_call_id));
-		assert(answers.length === ids.size, 'Every private call has its own result');
-		assert(answers.every(item => item.content !== undefined && item.content.length <= 8192), 'Each private result stays inside the per-call byte bound');
+	for (const [index, wire] of [R2, R3, R4].entries()) {
+		const ids = [searchCallId, missCallId, readCallId].slice(0, index + 1);
+		const timeline = wire.messages.flatMap(item => {
+			if (item.role === 'assistant') return (item.tool_calls ?? []).filter(call => ids.includes(call.id)).map(call => ['call', call.id]);
+			if (item.role === 'tool' && ids.includes(item.tool_call_id)) {
+				assert(Buffer.byteLength(item.content) <= 8192);
+				return [['result', item.tool_call_id]];
+			}
+			return [];
+		});
+		assert.deepEqual(timeline, ids.flatMap(id => [['call', id], ['result', id]]));
 	}
 
 	// The next ordinary request of the same conversation must not carry the fact,

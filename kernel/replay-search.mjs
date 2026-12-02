@@ -52,7 +52,8 @@ function planTerms(messages) {
 
 function prioritizeSummaries(hits, docs, limit, terms) {
 	const summaries = hits.filter(h => h.kind === 'block');
-	if (!terms.size || summaries.length <= limit) return hits;
+	const slots = hits.slice(0, limit).filter(hit => hit.kind === 'block').length;
+	if (!terms.size || !slots || slots === summaries.length) return hits;
 	const score = h => termsOf(docs[Number(h.ref)].text).reduce((n, term) => n + (terms.get(term) ?? 0), 0);
 	const ranked = summaries.map(hit => ({ hit, score: score(hit) })).sort((a, b) => b.score - a.score);
 	let next = 0;

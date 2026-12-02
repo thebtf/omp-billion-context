@@ -35,6 +35,14 @@ test('plan-aware search only reorders lexical summary hits in the current task',
 	assert.deepEqual(searchReplay(docs, 'token', 1, true, old), normal);
 });
 
+test('plan selects among summary slots left by stronger original hits', () => {
+	const docs = [original('b1', 'm00001', 'token token token'), ...['token token auth', 'token limiter'].map((text, i) => ({ source: 'summary', ref: `b${i + 2}`, blockId: `b${i + 2}`, text }))];
+	const plan = [{ role: 'user', contentType: 'text', text: 'limiter' }];
+	const ordinary = searchReplay(docs, 'token', 2).matches.map(m => m.blockId);
+	assert(ordinary.includes('b1') && ordinary.includes('b2'));
+	assert.deepEqual(searchReplay(docs, 'token', 2, true, plan).matches.map(m => m.blockId), ordinary.map(id => id === 'b2' ? 'b3' : id));
+});
+
 test('missing coverage is not a negative answer, and bounded output never mixes refs', () => {
 	const docs = [original('b1', 'm00009', 'Prefix <marker>'), original('b2', 'm00009', 'Other <marker>')];
 	assert.deepEqual(searchReplay(docs, 'not-found'), { status: 'no_match', matches: [] });

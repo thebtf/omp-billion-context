@@ -133,6 +133,27 @@ func TestDedicatedTurnNeverQueuesAReadTail(t *testing.T) {
 	}
 }
 
+func TestClaudeFinalUsageIncludesContextRead(t *testing.T) {
+	end := `{"type":"message_stop"}`
+	h := &streamReadHarness{rounds: [][]string{
+		{`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"self","name":"decompress","input":{"blockId":"b1"}}}`, `{"type":"content_block_stop","index":0}`, `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":12}}`, end},
+		{`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":"answer"}}`, `{"type":"content_block_stop","index":0}`, `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7}}`, end},
+	}}
+	turn := h.turn(t, `{"model":"fixture","stream":true,"messages":[{"role":"user","content":"resume"}],"tools":[{"name":"decompress","input_schema":{"type":"object"}}]}`)
+	turn.req.Format, turn.req.SourceFormat = claude, claude
+	var total string
+	_, failure := turn.run(context.Background(), func(frame []byte) error {
+		msg := claudeReplayData(t, string(frame))
+		if n, ok := wireObject(msg, "usage")["output_tokens"].(json.Number); ok {
+			total = string(n)
+		}
+		return nil
+	})
+	if failure != nil || total != "19" || len(h.bodies) != 2 {
+		t.Fatalf("total=%s, sends=%d, failure=%v", total, len(h.bodies), failure)
+	}
+}
+
 func TestReadTailAccumulatesAcrossARound(t *testing.T) {
 	search := readCall("search_context", `"{\"query\":\"deploy\"}"`)
 	decompress := `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"call-2","function":{"name":"decompress","arguments":"{\"blockId\":\"b1\"}"}}]},"finish_reason":"tool_calls"}]}`

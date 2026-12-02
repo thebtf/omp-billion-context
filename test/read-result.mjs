@@ -15,6 +15,18 @@ test('a complete result at the byte limit stays exact and preserves CRLF and str
 	assert.deepEqual(JSON.parse(cut), { status: 'partial', truncated: true, blockId: 'b12', entries: [{ truncated: true, ref: 'm00007', role: 'tool' }] });
 });
 
+test('one-tier truncation retains the child locator with or without direct entries', () => {
+	for (const entries of [[], [{ ref: 'm00003', text: 'direct'.repeat(3000) }]]) {
+		const nested = [{ blockId: 'b1', summary: '子の要約'.repeat(4000) }];
+		const { feedback } = readFeedback({ status: 'partial', entries, nested });
+		assert(Buffer.byteLength(feedback) <= 8192);
+		const result = JSON.parse(feedback);
+		assert.equal(result.nested[0].blockId, 'b1');
+		assert(result.nested[0].preview && nested[0].summary.startsWith(result.nested[0].preview));
+		assert.equal(result.entries.length, entries.length);
+	}
+});
+
 test('truncation retains ordered source refs and only a valid prefix of the first omitted text', () => {
 	const text = '\\"\r\n\u0001🧪𐀀'.repeat(6000);
 	for (const field of ['entries', 'matches']) {
