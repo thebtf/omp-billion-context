@@ -102,6 +102,36 @@ def diagnostic_snapshot(key=mgmt):
     return http(path, headers={'X-Management-Key': key} if key else {})
 
 
+def turn_snapshot():
+    path = '/v0/management/plugins/omp-billion-context/webui-data?target=%2Ftelemetry'
+    status, snapshot = http(path, headers={'X-Management-Key': mgmt})
+    assert status == 200 and snapshot['schema'] == 1
+    return snapshot
+
+
+def check_turns(candidate, calls, outcomes, incidents):
+    snapshot = turn_snapshot()
+    rows = snapshot['recent']
+    assert snapshot['version'] == candidate and snapshot['active'] == 0 and snapshot['finished'] == len(calls)
+    assert snapshot['started'] == len(calls) and not snapshot['in_flight'] and snapshot['overwritten'] == 0
+    assert [r['main_calls'] for r in rows] == calls and all(r['summary_calls'] == 0 for r in rows)
+    assert [r['outcome'] for r in rows] == outcomes
+    assert [r.get('incident_seq') for r in rows] == incidents
+    assert [r['seq'] for r in rows] == list(range(1, len(rows) + 1))
+    assert snapshot['main_calls'] == sum(calls) and snapshot['summary_calls'] == 0
+    for row in rows:
+        assert row['protocol'] == 'chat' and row['model_ms'] <= row['elapsed_ms'] and row['worker_ms'] <= row['elapsed_ms']
+        assert row['cache']['measured_calls'] == 0, 'The fixture supplied no cache split'
+    encoded = json.dumps(snapshot)
+    assert all(secret not in encoded for secret in (client, mgmt, 'fixture-stable-key', 'same-conversation', 'private-synthetic-chat-content'))
+    capture_args = [sys.executable, '-IB', '/capture.py', '--telemetry', '--output', str(root / 'turns.archive')]
+    subprocess.run([*capture_args, '--base-url', base, '--once'], env={**os.environ,'BILI_MANAGEMENT_KEY':mgmt}, check=True, capture_output=True, timeout=20)
+    exported = json.loads(subprocess.check_output([*capture_args, '--show'], timeout=16))
+    assert exported['generation'] == snapshot['generation'] and exported['finished'] == snapshot['finished']
+    assert [(r['seq'],r['main_calls'],r['outcome']) for r in exported['recent']] == [(r['seq'],r['main_calls'],r['outcome']) for r in rows]
+    show(telemetry='verified', outcomes=outcomes, main_callbacks=calls, incidents=incidents, archived=len(exported['recent']))
+
+
 def capture_cli(*args):
     report = subprocess.run([sys.executable, '-IB', '/capture.py', '--output', str(root / 'operator-receipts.sqlite'), *args],
                             env={**os.environ, 'BILI_MANAGEMENT_KEY': mgmt}, check=True, capture_output=True, timeout=16)
@@ -217,6 +247,11 @@ openai-compatibility:
         assert status == 200
         wait_version(versions[1])
         diagnostics = tuple(map(int, candidate.partition('-')[0].split('.'))) >= (0, 6, 8)
+        telemetry = tuple(map(int, candidate.partition('-')[0].split('.'))) >= (0, 6, 9)
+        if telemetry:
+            assert turn_snapshot()['recent'] == []
+            denied, _ = http('/v0/management/plugins/omp-billion-context/webui-data?target=%2Ftelemetry', headers={'X-Management-Key':client})
+            assert denied in (401,403)
         if diagnostics:
             assert diagnostic_snapshot('')[0] in (401, 403)
             assert diagnostic_snapshot(client)[0] in (401, 403)
@@ -243,6 +278,11 @@ openai-compatibility:
             if diagnostics:
                 _, recovered = diagnostic_snapshot()
                 assert recovered['generation'] == recorded['generation'] and recovered['events'] == recorded['events']
+        if telemetry:
+            if mode == 'pressure':
+                check_turns(candidate, [1, 0, 1], ['ok', 'storage_error', 'ok'], [recorded['events'][0]['incident_seq'], recorded['events'][-1]['incident_seq'], None])
+            else:
+                check_turns(candidate, [1], ['ok'], [None])
         assert list((sessions / 'kernel-v1').glob('*.session')) == saved
         status, settings = http(settings_path, headers={'X-Management-Key': mgmt})
         assert status == 200 and settings['visibilityMarkers'] is False, 'Stored preferences did not survive the upgrade'

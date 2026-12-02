@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 const pluginID = "omp-billion-context"
@@ -103,6 +104,7 @@ type plugin struct {
 	streams            sync.WaitGroup
 	streamCount        int
 	streamIdle         chan struct{}
+	telemetry          executionTelemetry
 	incidents          incidentWindow
 	skips              skipReport
 	protectedFallbacks atomic.Uint64
@@ -188,6 +190,10 @@ func (p *plugin) runEngineAttempt(attempt *engineAttempt) {
 }
 
 func (p *plugin) kernelCall(ctx context.Context, op string, fields map[string]any, into any) error {
+	if t := traceFrom(ctx); t != nil {
+		t.setStage("worker")
+		defer t.workerDone(time.Now())
+	}
 	e, err := p.runningEngine(ctx)
 	if err != nil {
 		return err
@@ -241,6 +247,7 @@ func (p *plugin) handle(method string, raw []byte) (any, *rpcError) {
 			p.reportSkip(reason, req.SourceFormat, req.RequestedModel)
 			return routeResponse{}, nil
 		}
+		p.skips.claim()
 		return routeResponse{Handled: true, TargetKind: "self"}, nil
 	case "executor.identifier":
 		return map[string]string{"identifier": pluginID}, nil

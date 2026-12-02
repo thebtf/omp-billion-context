@@ -47,7 +47,7 @@ jobs:
           node-version-file: package.json
       - name: Verify public compatibility matrix (offline)
         if: matrix.os == 'linux'
-        run: node --test test/standalone-capabilities.mjs
+        run: node --test test/standalone-capabilities.mjs test/compare-telemetry.mjs
       - name: Build and package
         shell: bash
         env:

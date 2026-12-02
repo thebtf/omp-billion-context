@@ -25,6 +25,7 @@ function tab(fetch, persisted = new Map(), options = {}) {
 	const find = (fn, n = document.body) => { if (fn(n)) return n; for (const c of n.childNodes ?? []) { const found = find(fn, c); if (found) return found } };
 	const item = id => find(n => n.id === id);
 	const location = { hash: '', origin: 'http://local.invalid', reload() { reloaded++ } };
+	const replaced = [];
 	const window = { fetch, addEventListener: (k, fn) => listeners.set(k, fn) };
 	const session = new Map();
 	const navigator = { language: 'en' };
@@ -36,12 +37,13 @@ function tab(fetch, persisted = new Map(), options = {}) {
 			}
 		};
 	}
-	const context = { document, window, location, history: { replaceState() { } }, localStorage: storage(persisted), sessionStorage: storage(session), navigator, URLSearchParams, AbortSignal, TextEncoder, Intl, console };
+	const context = { document, window, location, history: { replaceState(state, title, hash) { replaced.push(hash); if (typeof hash === 'string') location.hash = hash; } }, localStorage: storage(persisted), sessionStorage: storage(session), navigator, URLSearchParams, AbortSignal, TextEncoder, Intl, console };
 	if (options.ready) options.ready(context);
 	runInNewContext(source, context);
 	return {
-		persisted, session, item, selected, get theme() { return document.documentElement.attrs['data-theme'] }, get reloaded() { return reloaded }, get body() { return document.body },
+		persisted, session, item, selected, replaced, get theme() { return document.documentElement.attrs['data-theme'] }, get reloaded() { return reloaded }, get body() { return document.body },
 		get focused() { return document.activeElement && document.activeElement.id ? document.activeElement.id : '' },
+		get hash() { return location.hash; },
 		storageEvent: (key, newValue) => listeners.get('storage')({ key, newValue }),
 		login(value) { item('management-key').value = value; find(n => n.tag === 'form').events.submit({ preventDefault() { } }) },
 		click(id) { item(id).events.click({ preventDefault() { } }) },
@@ -2106,15 +2108,21 @@ console.log('Verified one snapshot validator at both entry points: incomplete 20
 // exactly oldest_seq - 1. A figure beside the range that contradicts it makes
 // the snapshot unreadable instead of claiming receipts that never existed.
 const overwrittenBodies = [
-	{ schema: 1, generation, started_at: '2026-12-02T13:30:00Z', oldest_seq: 1, newest_seq: 1, overwritten: 100,
-		events: [{ seq: 1, incident_seq: 1, at: '2026-12-02T13:34:12Z', protocol: 'chat', stream: false, operation: 'write_probe', reason: 'full', outcome: 'refused', model_callbacks: 0 }] },
-	{ schema: 1, generation, started_at: '2026-12-02T13:30:00Z', oldest_seq: 6, newest_seq: 6, overwritten: 0,
-		events: [{ seq: 6, incident_seq: 6, at: '2026-12-02T13:34:12Z', protocol: 'chat', stream: false, operation: 'write_probe', reason: 'full', outcome: 'refused', model_callbacks: 0 }] },
-	{ schema: 1, generation, started_at: '2026-12-02T13:30:00Z', oldest_seq: 6, newest_seq: 7, overwritten: 3,
+	{
+		schema: 1, generation, started_at: '2026-12-02T13:30:00Z', oldest_seq: 1, newest_seq: 1, overwritten: 100,
+		events: [{ seq: 1, incident_seq: 1, at: '2026-12-02T13:34:12Z', protocol: 'chat', stream: false, operation: 'write_probe', reason: 'full', outcome: 'refused', model_callbacks: 0 }]
+	},
+	{
+		schema: 1, generation, started_at: '2026-12-02T13:30:00Z', oldest_seq: 6, newest_seq: 6, overwritten: 0,
+		events: [{ seq: 6, incident_seq: 6, at: '2026-12-02T13:34:12Z', protocol: 'chat', stream: false, operation: 'write_probe', reason: 'full', outcome: 'refused', model_callbacks: 0 }]
+	},
+	{
+		schema: 1, generation, started_at: '2026-12-02T13:30:00Z', oldest_seq: 6, newest_seq: 7, overwritten: 3,
 		events: [
 			{ seq: 6, incident_seq: 6, at: '2026-12-02T13:34:12Z', protocol: 'chat', stream: false, operation: 'write_probe', reason: 'full', outcome: 'refused', model_callbacks: 0 },
 			{ seq: 7, incident_seq: 6, at: '2026-12-02T13:34:12Z', protocol: 'chat', stream: false, operation: 'write_probe', reason: 'full', outcome: 'refused', model_callbacks: 0 },
-		] },
+		]
+	},
 ];
 for (const body of overwrittenBodies) {
 	const screen = tab(async (url) => {
@@ -2315,3 +2323,667 @@ assert.equal(hostileExport.events[0].at, null, 'An unparsable time is exported a
 assert.equal(hostileExport.generation, generation);
 assert(!hostileTab.item('diag-snapshot').value.includes('<b>'), 'No markup from CPA reaches the export');
 console.log('Verified that hostile receipt fields are text, not markup, and the export stays a typed snapshot.');
+
+// The telemetry view is a separate route with its own read. Its answer is the
+// execution snapshot, never an overview, and it never asks the worker.
+const telGeneration = 'abcdef0123456789abcdef0123456789';
+const telRow = overrides => ({
+	seq: 1, started_at: '2026-12-02T13:34:12.123456789Z', elapsed_ms: 1200, worker_ms: 300, model_ms: 700,
+	protocol: 'responses', stream: true, outcome: 'ok', decision: 'advisory',
+	main_calls: 2, summary_calls: 1, folds: { advisory_saved: 1 }, cache: { measured_calls: 2, hit_tokens: 4000, miss_tokens: 1000 },
+	reads: 1, trace_id: '0192f6b1-2c34-7abc-8def-0123456789ab', ...overrides,
+});
+const telSnapshot = overrides => ({
+	schema: 1, version: '0.6.8', generation: telGeneration, started_at: '2026-12-02T13:30:00Z',
+	started: 3, finished: 2, active: 1, overwritten: 0,
+	routes: { claimed: 3, bypassed: 7, reasons: { other_endpoint: 4, missing_session_id: 3 } },
+	handoff: { requested: 2, available: 2, failed: 0 },
+	recent: [telRow({ seq: 1 }), telRow({ seq: 2, outcome: 'storage_error', decision: '', main_calls: 0, summary_calls: 0, cache: { measured_calls: 0, hit_tokens: 0, miss_tokens: 0 }, worker_ms: 0, model_ms: 0, error_status: 507 })],
+	in_flight: [{ started_at: '2026-12-02T13:36:00Z', protocol: 'chat', stream: false, stage: 'summary_model', elapsed_ms: 4200 }],
+	...overrides,
+});
+const telScreen = (body, options = {}) => tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/telemetry') { if (options.reads) options.reads.n++; return response(200, body); }
+	if (target === '/diagnostics') return response(200, snapshotOf(incident('2026-12-02T13:34:12Z')));
+	return response(200, overview);
+}, new Map([[keyName, fixtureKey]]), options);
+
+let telReads = 0, telWorkers = 0;
+const telemetryTab = tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/telemetry') { telReads++; return response(200, telSnapshot()); }
+	if (target === '/__bili/overview') telWorkers++;
+	return response(200, overview);
+}, new Map([[keyName, fixtureKey]]));
+await tick();
+telemetryTab.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(telReads, 1, 'The telemetry route reads its own snapshot');
+assert.equal(telemetryTab.item('view-heading').textContent, 'Execution telemetry');
+assert.equal(telemetryTab.item('tel-release').textContent, '0.6.8', 'The release is shown');
+assert.equal(telemetryTab.item('tel-generation').textContent, telGeneration, 'The run is shown');
+assert.equal(telemetryTab.item('tel-started').textContent, '3');
+assert.equal(telemetryTab.item('tel-finished').textContent, '2');
+assert.equal(telemetryTab.item('tel-active').textContent, '1', 'Active is a separate exact count');
+assert.equal(telemetryTab.item('tel-routes-claimed').textContent, '3');
+assert.equal(telemetryTab.item('tel-routes-bypassed').textContent, '7', 'Bypassed is its own total, not an execution');
+assert.match(telemetryTab.item('tel-route-reasons').textContent, /other endpoint 4/);
+assert.match(telemetryTab.item('tel-route-reasons').textContent, /missing session id 3/);
+assert.equal(telemetryTab.item('tel-handoff-available').textContent, '2');
+assert.equal(telemetryTab.item('tel-calls-total'), undefined, 'No aggregate call total is invented from the rows');
+// Newest first, and the running execution names its own stage.
+const telOrder = [];
+(() => { const walk = n => { if (n.id && n.id.startsWith('tel-row-')) telOrder.push(n.id); for (const c of n.childNodes ?? []) walk(c); }; walk(telemetryTab.body); })();
+assert.deepEqual(telOrder, ['tel-row-0', 'tel-row-1'], 'The newest finished execution is drawn first');
+assert.equal(telemetryTab.item('tel-0-seq').childNodes[0].textContent, '#2');
+assert.equal(telemetryTab.item('tel-1-seq').childNodes[0].textContent, '#1');
+assert.match(telemetryTab.item('tel-inflight-0-stage').textContent, /summary model call/, 'A running execution names its stage');
+assert.match(telemetryTab.item('tel-inflight-0-stage').textContent, /4,200 ms/, 'The running execution carries its own elapsed');
+console.log('Verified the telemetry view: its own read, release, totals, routing, ordering and running stages.');
+
+// A completed row states the decision, its fold counts, the owner duration and
+// the worker/model split apart. A row without a measured cache pair says so
+// instead of printing a zero that was never measured.
+const rowTab = telScreen(telSnapshot({
+	recent: [
+		telRow({ seq: 1, decision: 'required', folds: { required_saved: 2, advisory_rejected: 1 }, elapsed_ms: 2500, worker_ms: 900, model_ms: 1400, cache: { measured_calls: 3, hit_tokens: '9000', miss_tokens: '2500' } }),
+		telRow({ seq: 2, decision: '', folds: {}, cache: { measured_calls: 0, hit_tokens: 0, miss_tokens: 0 }, worker_ms: null, model_ms: null }),
+	],
+}));
+await tick();
+rowTab.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(rowTab.item('tel-0-decision').childNodes[0].textContent, 'not recorded', 'A missing decision is named, not guessed');
+assert.match(rowTab.item('tel-1-folds').textContent, /required saved 2/, 'The fold trigger and result are named');
+assert.match(rowTab.item('tel-1-folds').textContent, /advisory rejected 1/);
+assert.equal(rowTab.item('tel-0-decision').childNodes[0].textContent, 'not recorded');
+assert.equal(rowTab.item('tel-1-decision').childNodes[0].textContent, 'required');
+assert.match(rowTab.item('tel-1-elapsed').childNodes[0].textContent, /2,500 ms/, 'The owner duration is shown whole');
+assert.match(rowTab.item('tel-1-split').textContent, /worker 900 ms/, 'The worker time is its own reading');
+assert.match(rowTab.item('tel-1-split').textContent, /model 1,400 ms/, 'The model time is kept apart from the worker');
+assert.match(rowTab.item('tel-1-cacheText').textContent, /hit 9,000/, 'A measured pair shows the hit tokens');
+assert.match(rowTab.item('tel-1-cacheText').textContent, /miss 2,500/);
+assert.equal(rowTab.item('tel-1-calls').childNodes[0].textContent, '2 / 1', 'Main and summary calls are separated');
+assert.equal(rowTab.item('tel-0-cacheText').textContent, 'not measured', 'Zero measured calls are unknown, not zero tokens');
+assert.doesNotMatch(rowTab.item('tel-0-cacheText').textContent, /\b0\b/, 'A missing measurement never prints a zero');
+assert.equal(rowTab.item('tel-0-split'), undefined, 'A row without worker time invents no split');
+assert.equal(rowTab.item('tel-1-trace').childNodes[0].textContent, '0192f6b1-2c34-7abc-8def-0123456789ab', 'A validated trace id is shown');
+console.log('Verified decisions, fold counts, the duration split and unknown cache readings.');
+
+// The export is the native snapshot with its raw counters: the measured count
+// and the token sums travel as data even when the screen calls them unknown,
+// and the optional split caches and error status travel in the same shape.
+const telExportClipboard = [];
+const telExportTab = tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/telemetry') return response(200, telSnapshot({
+		recent: [
+			telRow({ seq: 1, main_cache: { measured_calls: 1, hit_tokens: '1200', miss_tokens: '400' }, summary_cache: { measured_calls: 0, hit_tokens: 0, miss_tokens: 0 } }),
+			telRow({ seq: 2, outcome: 'provider_error', decision: '<b>x</b>', error_status: 502, cache: { measured_calls: 1, hit_tokens: 8, miss_tokens: 2 }, trace_id: 'not-a-trace' }),
+		],
+	}));
+	return response(200, overview);
+}, new Map([[keyName, fixtureKey]]), { clipboard: telExportClipboard });
+await tick();
+telExportTab.go('#/telemetry');
+await tick();
+await tick();
+const exportedText = telExportTab.item('tel-snapshot').value;
+const telExported = JSON.parse(exportedText);
+assert.deepEqual(Object.keys(telExported).slice(0, 8), ['schema', 'version', 'generation', 'started_at', 'started', 'finished', 'active', 'overwritten'], 'The export keeps the documented headline fields');
+assert.equal(telExported.version, '0.6.8');
+assert.equal(telExported.schema, 1);
+assert.equal(telExported.routes.claimed, 3);
+assert.equal(telExported.routes.bypassed, 7);
+assert.equal(telExported.routes.reasons.other_endpoint, 4, 'The route reasons travel typed, not as prose');
+assert.deepEqual(Object.keys(telExported.in_flight[0]).sort(), ['elapsed_ms', 'protocol', 'stage', 'started_at', 'stream'], 'A running execution travels in the documented shape');
+assert.equal(telExported.recent[0].seq, 1, 'The export keeps the producer order, oldest first');
+assert.equal(telExported.recent[1].seq, 2);
+const second = telExported.recent[1];
+for (const field of ['seq', 'started_at', 'elapsed_ms', 'worker_ms', 'model_ms', 'protocol', 'stream', 'outcome', 'decision', 'main_calls', 'summary_calls', 'folds', 'cache', 'reads']) {
+	assert(field in second, 'The exported row carries ' + field);
+}
+assert.equal(second.outcome, 'provider_error');
+assert.equal(second.error_status, 502, 'A fixed error status travels as a number');
+assert.equal(second.trace_id, undefined, 'A malformed trace id is dropped, not copied');
+assert.equal(second.decision, null, 'A value outside the decision vocabulary is exported as null');
+assert.deepEqual(second.cache, { measured_calls: 1, hit_tokens: 8, miss_tokens: 2 });
+assert.deepEqual(telExported.recent[0].main_cache, { measured_calls: 1, hit_tokens: '1200', miss_tokens: '400' }, 'The main-call cache travels in the same shape');
+assert.deepEqual(telExported.recent[0].summary_cache, { measured_calls: 0, hit_tokens: 0, miss_tokens: 0 }, 'A measured zero stays a measured zero in the export');
+assert(!exportedText.includes(fixtureKey), 'The management key never enters the export');
+assert(!/"(?:content|text|title|sessionId|authorization|cookie)"\s*:/i.test(exportedText), 'No private field is invented into the export');
+assert(!exportedText.includes('<b>'), 'No markup from a hostile decision reaches the export');
+telExportTab.click('tel-copy');
+await tick();
+assert.deepEqual(telExportClipboard, [exportedText], 'The copy takes exactly the shown snapshot');
+assert.equal(telExportTab.item('tel-copy-status').attrs['data-tone'], 'ok');
+assert.equal(telExportTab.persisted.size, 1, 'The snapshot is not stored in the browser');
+console.log('Verified the telemetry export: raw counters, typed route reasons, fixed error status and no key.');
+
+// An empty new run is zeros with no rows, and the page says what that does and
+// does not prove. A refused or unreadable snapshot is never drawn as empty.
+const telEmptyTab = tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/telemetry') return response(200, {
+		schema: 1, version: '0.6.8', generation: telGeneration, started_at: '2026-12-02T13:30:00Z',
+		started: 0, finished: 0, active: 0, overwritten: 0, routes: { claimed: 0, bypassed: 0, reasons: {} }, recent: [], in_flight: [],
+	});
+	return response(200, overview);
+}, new Map([[keyName, fixtureKey]]));
+await tick();
+await tick();
+telEmptyTab.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(telEmptyTab.item('tel-empty').textContent, 'No execution has finished in this run.');
+assert.equal(telEmptyTab.item('tel-summary-line').textContent, 'No execution has finished in this run.');
+assert.match(telEmptyTab.item('tel-summary-none-note').textContent, /not proof/i, 'An empty run says what it does not prove');
+assert.equal(telEmptyTab.item('tel-summary-ref'), undefined, 'An empty run invents no reference');
+assert.match(telEmptyTab.item('tel-empty-note').textContent, /not proof/i);
+assert.equal(telEmptyTab.item('tel-overwritten-note'), undefined, 'No retention loss is claimed when nothing was dropped');
+assert.equal(telEmptyTab.item('tel-inflight-empty').textContent, 'No execution is running in this run.');
+assert.equal(telEmptyTab.item('tel-route-reasons').textContent, 'No bypass was recorded in this run.');
+assert.equal(telEmptyTab.item('tel-recent'), undefined, 'No empty table is drawn');
+console.log('Verified the empty telemetry run, with what it does not prove.');
+
+// A 200 that is not the documented shape is unreadable, not an empty run: a
+// missing counter, a broken route total and a non-contiguous window all fail.
+const brokenTelemetry = [
+	{ ...telSnapshot(), started: undefined },
+	{ ...telSnapshot(), finished: 5, started: 2 },
+	{ ...telSnapshot(), routes: { claimed: 3 } },
+	{ ...telSnapshot(), recent: [telRow({ seq: 2 }), telRow({ seq: 1 })] },
+	{ ...telSnapshot(), in_flight: [{ stage: '<script>x</script>' }] },
+	{ ...telSnapshot(), version: '' },
+];
+for (const body of brokenTelemetry) {
+	const screen = telScreen(body);
+	await tick();
+	screen.go('#/telemetry');
+	await tick();
+	await tick();
+	assert.equal(screen.item('tel-release'), undefined, 'A broken snapshot draws no facts: ' + JSON.stringify(Object.keys(body)));
+	assert.equal(screen.item('view-heading').textContent, 'Could not open the dashboard');
+	const alertNode = (function seek(n) { if (n.tag === 'p' && n.attrs['data-tone'] === 'bad') return n; for (const c of n.childNodes ?? []) { const f = seek(c); if (f) return f; } return null; })(screen.body);
+	assert.match(alertNode.textContent, /not readable|zero executions/i, 'A broken snapshot is reported as unreadable');
+}
+console.log('Verified that a 200 without the documented telemetry shape is unreadable, not zero.');
+
+// Opening the route is one read and never touches the worker; a refused key
+// opens nothing, and a live telemetry route survives a dead worker.
+let telCount = 0;
+const deadWorker = tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/overview') return response(503);
+	if (target === '/telemetry') { telCount++; return response(200, telSnapshot()); }
+	return response(200, overview);
+}, new Map([[keyName, fixtureKey]]));
+await tick();
+await tick();
+assert(deadWorker.item('error-telemetry'), 'The error view offers the telemetry route');
+assert.equal(deadWorker.item('error-telemetry').attrs.href, '#/telemetry');
+deadWorker.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(telCount, 1, 'One route visit is one telemetry read');
+assert.equal(deadWorker.item('tel-release').textContent, '0.6.8', 'The telemetry route opens beside a dead worker');
+
+const rejectedTel = tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/telemetry') return response(401);
+	return response(200, overview);
+});
+await tick();
+rejectedTel.go('#/telemetry');
+await tick();
+rejectedTel.login(fixtureKey);
+await tick();
+await tick();
+assert.equal(rejectedTel.item('tel-release'), undefined, 'A rejected key opens no telemetry');
+assert.equal(rejectedTel.persisted.has(keyName), false, 'A rejected key is not remembered');
+assert.match(rejectedTel.item('status').textContent, /rejected/i);
+console.log('Verified one telemetry read per visit, no worker, and a rejected key that opens nothing.');
+
+// A hostile field is text, never an element and never a term outside the
+// vocabulary; a malformed time is not drawn as a date.
+const telHostile = tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/telemetry') return response(200, telSnapshot({
+		started: 2, finished: 1, active: 1, overwritten: 0,
+		recent: [telRow({ seq: 1, protocol: '<script>alert(1)</script>', outcome: '<b>oops</b>', decision: '<img src=x>', started_at: '<i>x</i>', trace_id: 'nope', folds: { '<em>': 9, advisory_saved: 1 }, cache: { measured_calls: 1, hit_tokens: '<b>', miss_tokens: 5 } })],
+		routes: { claimed: 1, bypassed: 1, reasons: { '<b>x</b>': 2, other_endpoint: 1 } },
+	}));
+	return response(200, overview);
+}, new Map([[keyName, fixtureKey]]));
+await tick();
+telHostile.go('#/telemetry');
+await tick();
+await tick();
+const telTags = [];
+const walkTel = n => { if (n.tag) telTags.push(n.tag); for (const c of n.childNodes ?? []) walkTel(c); };
+walkTel(telHostile.body);
+assert(!telTags.includes('script') && !telTags.includes('b') && !telTags.includes('img') && !telTags.includes('em'), 'A hostile field never becomes an element');
+assert.equal(telHostile.item('tel-0-protocol').childNodes[0].textContent, 'unknown', 'A protocol outside the vocabulary is not echoed');
+assert.equal(telHostile.item('tel-0-outcome').childNodes[0].textContent, 'unknown');
+assert.equal(telHostile.item('tel-0-decision').childNodes[0].textContent, 'not recorded');
+assert.match(flatten(telHostile.item('tel-0-time')), /unknown/i, 'An unparsable time is not drawn as a date');
+assert.doesNotMatch(telHostile.item('tel-0-folds').textContent, /<em>/, 'A fold key outside the vocabulary is not printed');
+assert.match(telHostile.item('tel-0-folds').textContent, /advisory saved 1/);
+assert.doesNotMatch(telHostile.item('tel-route-reasons').textContent, /<b>/, 'A hostile reason key is not echoed');
+assert.match(telHostile.item('tel-route-reasons').textContent, /other endpoint 1/);
+const telHostileExport = JSON.parse(telHostile.item('tel-snapshot').value);
+assert.equal(telHostileExport.recent[0].protocol, 'unknown');
+assert.equal(telHostileExport.recent[0].started_at, null);
+assert.equal(telHostileExport.routes.reasons['<b>x</b>'], undefined, 'Only vocabulary reason keys travel');
+assert(!telHostile.item('tel-snapshot').value.includes('<b>'), 'No markup reaches the export');
+console.log('Verified that hostile telemetry fields are text, not markup.');
+
+// All three languages carry their own wording and no raw copy key.
+const telLocal = telScreen(telSnapshot());
+await tick();
+telLocal.go('#/telemetry');
+await tick();
+await tick();
+const telHeadings = {};
+for (const code of ['en', 'ru', 'zh']) {
+	telLocal.click('lang-' + code);
+	await tick();
+	telHeadings[code] = telLocal.item('view-heading').textContent;
+	assert(telLocal.item('tel-recent'));
+	assert.doesNotMatch(flatten(telLocal.body), /telemetry\.[a-zA-Z]+/, 'No raw copy key reaches the ' + code + ' reader');
+}
+assert.equal(new Set(Object.values(telHeadings)).size, 3, 'The heading has its own wording in every language');
+assert.equal(telHeadings.ru, 'Телеметрия исполнений');
+assert.equal(telHeadings.zh, '执行遥测');
+// The navigation names the view in every language and marks the current one.
+for (const [code, label] of [['en', 'Telemetry'], ['ru', 'Телеметрия'], ['zh', '遥测']]) {
+	telLocal.click('lang-' + code);
+	await tick();
+	const nav = (function seek(n) { if (n.tag === 'nav') return n; for (const c of n.childNodes ?? []) { const f = seek(c); if (f) return f; } return null; })(telLocal.body);
+	const current = nav.childNodes.find(a => a.attrs['aria-current'] === 'page');
+	assert.equal(current.textContent, label, 'The nav marks telemetry as current in ' + code);
+	assert.equal(current.attrs.href, '#/telemetry');
+}
+console.log('Verified the telemetry view and its nav entry in EN, RU and ZH.');
+
+// A key can be checked straight against telemetry from the login form, and
+// landing on the route does the same. Neither path paints an overview.
+let directTelReads = 0, directWorkerReads = 0;
+const directTel = tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/telemetry') { directTelReads++; return response(200, telSnapshot()); }
+	if (target === '/__bili/overview') directWorkerReads++;
+	return response(200, overview);
+});
+await tick();
+assert(directTel.item('open-telemetry'), 'The login form offers the telemetry path');
+directTel.go('#/telemetry');
+await tick();
+assert.equal(directTel.persisted.has(keyName), false, 'Opening the route without a key stays on login');
+directTel.login(fixtureKey);
+await tick();
+await tick();
+assert.equal(directTelReads, 1, 'Landing on #/telemetry checks the key against telemetry');
+assert.equal(directWorkerReads, 0, 'The telemetry landing never reads the overview');
+assert.equal(directTel.persisted.get(keyName), fixtureKey, 'A working key is remembered');
+assert.equal(directTel.item('tel-release').textContent, '0.6.8');
+
+const buttonTel = tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/telemetry') return response(200, telSnapshot());
+	return response(200, overview);
+});
+await tick();
+buttonTel.item('management-key').value = fixtureKey;
+buttonTel.click('open-telemetry');
+await tick();
+await tick();
+assert.equal(buttonTel.item('view-heading').textContent, 'Execution telemetry', 'The button opens telemetry without an overview read');
+assert.equal(buttonTel.persisted.get(keyName), fixtureKey);
+console.log('Verified direct telemetry login from the form and from the route.');
+
+// A running count beside an empty in-flight list names the count instead of
+// claiming a quiet run.
+const mismatchTab = telScreen(telSnapshot({ started: 4, active: 2, in_flight: [] }));
+await tick();
+mismatchTab.go('#/telemetry');
+await tick();
+await tick();
+assert.match(mismatchTab.item('tel-inflight-empty').textContent, /2 running execution/, 'The unreported count is stated');
+assert.match(mismatchTab.item('tel-inflight-empty').textContent, /stage is unknown/i, 'The missing stage is named unknown');
+// A snapshot can omit in_flight entirely; the view then says no execution is
+// running rather than inventing one.
+const noInFlight = telSnapshot({ started: 2, finished: 2, active: 0 });
+delete noInFlight.in_flight;
+const absentTab = telScreen(noInFlight);
+await tick();
+absentTab.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(absentTab.item('tel-inflight-empty').textContent, 'No execution is running in this run.');
+console.log('Verified the unreported and absent in-flight states.');
+
+// The run-wide outcome tally and the empty-handoff count are printed as their
+// own readings. A term outside the outcome vocabulary is grouped as unknown
+// instead of being echoed.
+const aggregateTab = telScreen(telSnapshot({
+	started: 3, finished: 2, active: 1,
+	handoff: { requested: 5, available: 2, empty: 2, failed: 1 },
+	outcomes: { ok: 1, '<b>weird</b>': 1 },
+}));
+await tick();
+aggregateTab.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(aggregateTab.item('tel-handoff-empty').textContent, '2', 'The empty handoff count is its own reading');
+assert.match(aggregateTab.item('tel-outcomes').textContent, /Outcomes in this run: ok 1 · unknown 1/, 'The tallies are typed, and a foreign term is grouped as unknown');
+assert.doesNotMatch(aggregateTab.item('tel-outcomes').textContent, /<b>/, 'A hostile outcome key is not echoed');
+const aggregateExport = JSON.parse(aggregateTab.item('tel-snapshot').value);
+assert(!/weird/.test(aggregateTab.item('tel-snapshot').value), 'A hostile outcome key never reaches the export');
+assert.equal(aggregateExport.finished, 2);
+console.log('Verified the run-wide outcome tally and the empty-handoff count.');
+
+// A healthy execution carries no receipt number. seq and incident_seq live in
+// different buffers, so a row without an explicit incident_seq names only its
+// own turn; it never borrows a receipt number and never links to Diagnostics.
+// The same seq in both windows is exactly the collision this guards.
+const healthyRef = telScreen(telSnapshot({
+	started: 2, finished: 2, active: 0, overwritten: 0, in_flight: [],
+	recent: [
+		telRow({ seq: 1 }),
+		telRow({ seq: 2, outcome: 'ok', decision: 'not_recommended', folds: {}, incident_seq: undefined }),
+	],
+}));
+await tick();
+healthyRef.go('#/telemetry');
+await tick();
+await tick();
+// The newest row is drawn first, so index 0 is seq 2.
+assert.equal(healthyRef.item('tel-0-ref').childNodes[0].textContent, '#2', 'A healthy row names only its own execution number');
+assert.doesNotMatch(healthyRef.item('tel-0-ref').childNodes[0].textContent, /bili:/, 'A healthy row mints no receipt reference');
+assert.doesNotMatch(healthyRef.item('tel-0-ref').childNodes[0].textContent, /→/, 'A healthy row points at no other buffer');
+assert.equal(healthyRef.item('tel-0-receipt'), undefined, 'A healthy row offers no Diagnostics link');
+assert.equal(healthyRef.item('tel-1-ref').childNodes[0].textContent, '#1', 'The older healthy row is named by its own number too');
+assert.equal(healthyRef.item('tel-1-receipt'), undefined);
+assert.equal(healthyRef.item('tel-summary-ref'), undefined, 'The healthy summary mints no [bili:] reference');
+assert.equal(healthyRef.item('tel-summary-seq').textContent, 'Execution #2 in this run.', 'The healthy summary names its own turn');
+assert.doesNotMatch(healthyRef.item('tel-summary-seq').textContent, /bili:/);
+
+// An explicit incident_seq names a receipt, even when its number is unrelated
+// to this window's seq: the two buffers are numbered independently.
+const explicitRef = telScreen(telSnapshot({
+	started: 2, finished: 2, active: 0, overwritten: 0, in_flight: [],
+	recent: [
+		telRow({ seq: 1, incident_seq: 9 }),
+		telRow({ seq: 2, incident_seq: 4 }),
+	],
+}));
+await tick();
+explicitRef.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(explicitRef.item('tel-0-ref').childNodes[0].textContent, '#2 → [bili:' + telGeneration + ':4]', 'An explicit receipt number is named, even above its seq');
+assert(explicitRef.item('tel-0-receipt'), 'An incidental turn links to its receipt');
+assert.equal(explicitRef.item('tel-1-ref').childNodes[0].textContent, '#1 → [bili:' + telGeneration + ':9]');
+assert.equal(explicitRef.item('tel-summary-ref').textContent, '[bili:' + telGeneration + ':4]', 'The summary quotes the receipt only when one is recorded');
+assert.equal(explicitRef.item('tel-summary-seq'), undefined);
+const explicitExport = JSON.parse(explicitRef.item('tel-snapshot').value);
+assert.equal(explicitExport.recent[0].incident_seq, 9, 'An incident number above its seq is valid in the export');
+assert.equal(explicitExport.recent[1].incident_seq, 4);
+console.log('Verified the healthy reference and the independent incident numbering.');
+
+// The one-line summary explains the decision and the fold results in words, in
+// every language, and never claims the client received a reply.
+const storyTab = telScreen(telSnapshot({
+	started: 1, finished: 1, active: 0, overwritten: 0, in_flight: [],
+	recent: [telRow({ seq: 1, decision: 'advisory', folds: { advisory_rejected: 1 }, outcome: 'ok' })],
+}));
+await tick();
+storyTab.go('#/telemetry');
+await tick();
+await tick();
+const storyText = code => {
+	storyTab.click('lang-' + code);
+	return storyTab.item('tel-summary-line').textContent;
+};
+const storyEn = storyText('en');
+assert.match(storyEn, /advisory/i, 'The English summary names the decision in words');
+assert.match(storyEn, /rejected/i, 'The English summary names the fold result');
+assert.doesNotMatch(storyEn, /advisory_rejected|advisory\b\b.*_/, 'The English summary does not print raw enums');
+assert.doesNotMatch(storyEn, /delivered|received the reply|client got/i, 'The summary never claims delivery');
+const storyRu = storyText('ru');
+assert.match(storyRu, /свёртк/i, 'The Russian summary names the fold in words');
+assert.match(storyRu, /отклонена/, 'The Russian summary says the fold was rejected');
+assert.doesNotMatch(storyRu, /получен/i, 'The Russian summary makes no claim that a reply was received');
+assert.doesNotMatch(storyRu, /advisory|rejected/, 'The Russian summary prints no raw enum');
+const storyZh = storyText('zh');
+assert.match(storyZh, /压缩/, 'The Chinese summary names the fold in words');
+assert.match(storyZh, /被拒/, 'The Chinese summary names the rejection');
+assert.doesNotMatch(storyZh, /advisory|rejected/, 'The Chinese summary prints no raw enum');
+// The raw enums stay available where the contract puts them.
+storyTab.click('lang-en');
+assert.match(storyTab.item('tel-0-folds').textContent, /advisory rejected 1/, 'The table keeps the raw fold terms');
+assert.deepEqual(JSON.parse(storyTab.item('tel-snapshot').value).recent[0].folds, { advisory_rejected: 1 }, 'The export keeps the raw fold key');
+console.log('Verified the plain-word summary in EN, RU and ZH with raw terms kept below.');
+// The producer holds a fixed window: it lists exactly the newest
+// min(finished, 128) executions and counts the rest as overwritten. A shorter
+// tail is a lost row, so a snapshot that claims finished=1 with nothing listed
+// is unreadable instead of an empty run. An in-flight list is a sample, so it
+// may be shorter than active but never longer.
+for (const body of [
+	{ ...telSnapshot(), started: 1, finished: 1, active: 0, overwritten: 1, recent: [], in_flight: [] },
+	{ ...telSnapshot(), started: 2, finished: 2, active: 0, overwritten: 1, recent: [telRow({ seq: 2 })], in_flight: [] },
+	{ ...telSnapshot(), started: 3, finished: 2, active: 1, overwritten: 0, in_flight: [{ stage: 'queue' }, { stage: 'queue' }] },
+]) {
+	const screen = telScreen(body);
+	await tick();
+	screen.go('#/telemetry');
+	await tick();
+	await tick();
+	assert.equal(screen.item('tel-release'), undefined, 'An impossible window draws no facts: ' + JSON.stringify({ finished: body.finished, listed: body.recent.length, active: body.active, in_flight: body.in_flight.length }));
+	assert.equal(screen.item('view-heading').textContent, 'Could not open the dashboard');
+	assert.equal(screen.item('tel-empty'), undefined, 'A lost row is never drawn as an empty run');
+}
+
+// The allowed side of the same bound: a sample smaller than active is still a
+// valid snapshot, and a full 128-row window beside 130 finished is exact.
+const sampledTab = telScreen(telSnapshot({ started: 4, finished: 2, active: 2, overwritten: 0, in_flight: [{ stage: 'queue' }] }));
+await tick();
+sampledTab.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(sampledTab.item('tel-inflight-0-stage') !== undefined, true, 'A sample shorter than active is accepted');
+assert.match(sampledTab.item('tel-inflight-0-stage').textContent, /waiting for its slot/, 'The listed sample names its stage');
+
+const fullWindow = Array.from({ length: 128 }, (_, index) => telRow({ seq: index + 3 }));
+const windowTab = telScreen(telSnapshot({ started: 130, finished: 130, active: 0, overwritten: 2, recent: fullWindow, in_flight: [] }));
+await tick();
+windowTab.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(windowTab.item('tel-listed').textContent, '128', 'A full window lists exactly 128 rows');
+assert.match(windowTab.item('tel-overwritten-note').textContent, /2 older/, 'The two dropped rows are counted');
+const shortWindow = telScreen(telSnapshot({ started: 130, finished: 130, active: 0, overwritten: 2, recent: fullWindow.slice(1), in_flight: [] }));
+await tick();
+shortWindow.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(shortWindow.item('tel-listed'), undefined, 'A 127-row window beside 130 finished is unreadable');
+assert.equal(shortWindow.item('view-heading').textContent, 'Could not open the dashboard');
+console.log('Verified the exact min(finished, 128) window, a lost row, and an in-flight sample bounded by active.');
+
+// A receipt identifier is copied as a number the operator can find again, so
+// the digits inside [bili:…] are never grouped by locale. The separate
+// execution number keeps its own grouping.
+const rawReceiptTab = telScreen(telSnapshot({
+	started: 2, finished: 2, active: 0, overwritten: 0, in_flight: [],
+	recent: [telRow({ seq: 1 }), telRow({ seq: 2, incident_seq: 1234 })],
+}));
+await tick();
+rawReceiptTab.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(rawReceiptTab.item('tel-0-ref').childNodes[0].textContent, '#2 → [bili:' + telGeneration + ':1234]', 'The English receipt keeps its raw digits');
+assert.equal(rawReceiptTab.item('tel-summary-ref').textContent, '[bili:' + telGeneration + ':1234]', 'The summary receipt keeps its raw digits too');
+assert.equal(rawReceiptTab.item('tel-0-seq').childNodes[0].textContent, '#2', 'The execution number keeps its own reading');
+rawReceiptTab.click('lang-ru');
+assert.equal(rawReceiptTab.item('tel-0-ref').childNodes[0].textContent, '#2 → [bili:' + telGeneration + ':1234]', 'A locale that groups digits does not change the receipt id');
+assert.equal(rawReceiptTab.item('tel-summary-ref').textContent, '[bili:' + telGeneration + ':1234]');
+const rawBigReceipt = telScreen(telSnapshot({
+	started: 1, finished: 1, active: 0, overwritten: 0, in_flight: [],
+	recent: [telRow({ seq: 1, incident_seq: 1_234_567 })],
+}));
+await tick();
+rawBigReceipt.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(rawBigReceipt.item('tel-0-ref').childNodes[0].textContent, '#1 → [bili:' + telGeneration + ':1234567]', 'A large receipt is never grouped');
+console.log('Verified that a receipt id keeps its raw digits in every locale.');
+
+// The export carries the whole-run outcome tally, which the 128-row window
+// cannot reconstruct, and the handoff empty count. A reported zero stays a
+// zero; an absent count is left out rather than invented.
+const tallyTab = telScreen(telSnapshot({
+	started: 2, finished: 2, active: 0, overwritten: 0, in_flight: [],
+	handoff: { requested: 3, available: 2, empty: 0, failed: 1 },
+	outcomes: { ok: 0, timeout: 2 },
+}));
+await tick();
+tallyTab.go('#/telemetry');
+await tick();
+await tick();
+const tallyExport = JSON.parse(tallyTab.item('tel-snapshot').value);
+assert.deepEqual(tallyExport.outcomes, { ok: 0, timeout: 2 }, 'A whole-run tally travels with its explicit zero');
+assert.deepEqual(tallyExport.handoff, { requested: 3, available: 2, failed: 1, empty: 0 }, 'The empty handoff count travels as an explicit zero');
+
+const noEmptyTab = telScreen(telSnapshot({ started: 2, finished: 2, active: 0, overwritten: 0, in_flight: [], handoff: { requested: 1, available: 1, failed: 0 } }));
+await tick();
+noEmptyTab.go('#/telemetry');
+await tick();
+await tick();
+const noEmptyExport = JSON.parse(noEmptyTab.item('tel-snapshot').value);
+assert.equal('empty' in noEmptyExport.handoff, false, 'An unreported empty count is not invented as zero');
+assert.equal(noEmptyTab.item('tel-handoff-empty'), undefined, 'The screen invents no empty reading either');
+
+// Unknown outcome names never leave the panel, even in an otherwise valid tally.
+const hostileTallyTab = telScreen(telSnapshot({
+	started: 2, finished: 2, active: 0, overwritten: 0, in_flight: [],
+	outcomes: { '<b>x</b>': 1, busy: 1 },
+}));
+await tick();
+hostileTallyTab.go('#/telemetry');
+await tick();
+await tick();
+const hostileTallyExport = JSON.parse(hostileTallyTab.item('tel-snapshot').value);
+assert.deepEqual(hostileTallyExport.outcomes, { unknown: 1, busy: 1 }, 'A foreign key is grouped as unknown');
+assert.doesNotMatch(hostileTallyTab.item('tel-snapshot').value, /<b>/, 'No hostile key reaches the export');
+for (const outcomes of [{ ok: 1, timeout: 2 }, { ok: 1 }, { ok: 0.5, timeout: 1.5 }, { ok: '2' }, { ok: -1, timeout: 3 }]) {
+	const invalid = telScreen(telSnapshot({ finished: 2, outcomes }));
+	await tick();
+	invalid.go('#/telemetry');
+	await tick();
+	await tick();
+	assert.equal(invalid.item('view-heading').textContent, 'Could not open the dashboard');
+	assert.equal(invalid.item('tel-snapshot'), undefined);
+}
+console.log('Verified exact whole-run outcomes, explicit zeros, unknown labels and rejection of malformed totals.');
+// A language switch rebuilds the login form while the answer is still in
+// flight. The refusal must appear in the form that is on screen now, not in a
+// node that was detached by the rebuild.
+let releaseRefusal = null;
+const rerenderTab = tab((url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/overview') return new Promise(resolve => { releaseRefusal = resolve; });
+	return Promise.resolve(response(200, overview));
+});
+await tick();
+rerenderTab.login('stale-key');
+await tick();
+assert.equal(rerenderTab.item('open').disabled, true, 'The busy form disables its own button');
+rerenderTab.click('lang-ru');
+assert.equal(rerenderTab.item('status').textContent, 'Проверяем ключ…', 'The rebuilt form shows the pending attempt');
+assert.equal(rerenderTab.item('open').disabled, true, 'The rebuilt form keeps its busy button disabled');
+releaseRefusal(response(401));
+await tick();
+await tick();
+assert.match(rerenderTab.item('status').textContent, /отклонил этот ключ/i, 'The refusal appears in the current form, in its own language');
+assert.equal(rerenderTab.item('status').attrs['data-tone'], 'bad', 'The refusal is marked as a failure');
+assert.equal(rerenderTab.item('management-key').attrs['aria-invalid'], 'true', 'The current field is marked for correction');
+assert.equal(rerenderTab.focused, 'management-key', 'The focus lands on the current field');
+assert.equal(rerenderTab.item('open').disabled, false, 'The current button is usable again');
+assert.equal(rerenderTab.item('open').textContent, 'Открыть панель', 'The current button carries its own label');
+assert.equal(rerenderTab.persisted.has(keyName), false, 'A refused key is never saved');
+console.log('Verified that a refusal reaches the rebuilt login form after a language switch.');
+
+// An empty second attempt invalidates a previous key even if CPA accepts it later.
+let pendingKeyAnswer;
+const emptyTakeover = tab(() => new Promise(resolve => { pendingKeyAnswer = resolve; }));
+await tick();
+emptyTakeover.go('#/telemetry');
+await tick();
+emptyTakeover.login(fixtureKey);
+await tick();
+emptyTakeover.item('management-key').value = '';
+emptyTakeover.click('open-diagnostics');
+const requiredMessage = emptyTakeover.item('status').textContent;
+assert.equal(emptyTakeover.item('management-key').attrs['aria-invalid'], 'true');
+pendingKeyAnswer(response(200, telSnapshot()));
+await tick();
+await tick();
+assert.equal(emptyTakeover.item('status').textContent, requiredMessage);
+assert.equal(emptyTakeover.item('tel-release'), undefined);
+assert.equal(emptyTakeover.persisted.has(keyName), false);
+
+// A pending overview login that is answered after a route change must not take
+// the reader back to the route the attempt started on.
+let releaseOverview = null;
+const routeTab = tab((url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/overview') return new Promise(resolve => { releaseOverview = resolve; });
+	if (target === '/telemetry') return Promise.resolve(response(200, telSnapshot()));
+	return Promise.resolve(response(200, overview));
+});
+await tick();
+routeTab.go('#/telemetry');
+await tick();
+routeTab.login(fixtureKey);
+await tick();
+assert.equal(routeTab.hash, '#/telemetry', 'The attempt starts on the telemetry route');
+routeTab.go('#/overview');
+routeTab.go('#/settings');
+await tick();
+const beforeAnswer = routeTab.hash;
+releaseOverview(response(200, overview));
+await tick();
+await tick();
+assert.equal(routeTab.hash, beforeAnswer, 'An accepted key does not move the reader off the route they opened');
+assert.equal(routeTab.persisted.get(keyName), fixtureKey, 'The accepted key is remembered');
+
+// The same for a login submitted on #/telemetry and answered after Back and a
+// move to #/overview: the success must not write #/telemetry back.
+let releaseTelemetry = null;
+const backTab = tab((url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/telemetry') return new Promise(resolve => { releaseTelemetry = resolve; });
+	if (target === '/__bili/overview') return Promise.resolve(response(200, overview));
+	return Promise.resolve(response(200, { visibilityMarkers: true, handoffHistory: false }));
+});
+await tick();
+backTab.go('#/telemetry');
+await tick();
+backTab.login(fixtureKey);
+await tick();
+backTab.go('#/overview');
+await tick();
+const overviewBefore = backTab.hash;
+releaseTelemetry(response(200, telSnapshot()));
+await tick();
+await tick();
+assert.equal(backTab.hash, overviewBefore, 'A success for #/telemetry leaves the reader where they went');
+assert.equal(backTab.hash, '#/overview', 'The address is the one the reader opened');
+assert.equal(backTab.item('tel-release'), undefined, 'The telemetry view is not drawn over the overview route');
+assert.equal(backTab.persisted.get(keyName), fixtureKey, 'The accepted key is still kept for the route the reader reads');
+console.log('Verified that a login answered after Back does not hijack the route.');

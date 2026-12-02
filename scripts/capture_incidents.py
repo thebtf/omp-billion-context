@@ -35,6 +35,7 @@ from pathlib import Path
 
 PLUGIN_ID = "omp-billion-context"
 ENDPOINT = "/v0/management/plugins/" + PLUGIN_ID + "/webui-data?target=%2Fdiagnostics"
+TELEMETRY_ENDPOINT = "/v0/management/plugins/" + PLUGIN_ID + "/webui-data?target=%2Ftelemetry"
 KEY_ENV = "BILI_MANAGEMENT_KEY"
 KEY_HEADER = "X-Management-Key"
 USER_AGENT = PLUGIN_ID + "-incidents/1"
@@ -45,6 +46,13 @@ STORE_VERSION = 1
 # A file without them is never adopted, however empty it looks.
 ARCHIVE_APP_ID = 0x42494C49
 ARCHIVE_MARKER = "capture_incidents"
+# The telemetry archive is a different file with its own pair of markers, so
+# neither mode can ever adopt the other's store.
+TELEMETRY_APP_ID = 0x42494C54
+TELEMETRY_MARKER = "capture_telemetry"
+TELEMETRY_STORE_VERSION = 1
+MAX_RECENT_TURNS = 128
+MAX_IN_FLIGHT = 128
 
 MAX_BODY = 256 * 1024
 MAX_SNAPSHOT_EVENTS = 128
@@ -56,6 +64,8 @@ MIN_TIMEOUT = 1.0
 MAX_TIMEOUT = 120.0
 DEFAULT_MAX_EVENTS = 5000
 DEFAULT_MAX_POLLS = 2000
+DEFAULT_MAX_SNAPSHOTS = 240
+MAX_SNAPSHOTS = 2000
 DEFAULT_SHOW = 50
 BUSY_TIMEOUT_MS = 15000
 
@@ -198,7 +208,7 @@ def _is_loopback(host):
     return bool(match) and all(int(part) <= 255 for part in match.groups())
 
 
-def endpoint_url(raw):
+def endpoint_url(raw, endpoint=ENDPOINT):
     try:
         candidate = urllib.parse.urlsplit(raw)
     except ValueError:
@@ -225,7 +235,7 @@ def endpoint_url(raw):
         raise UsageRefused("--base-url may carry only a plain path prefix")
     else:
         prefix = prefix.rstrip("/")
-    return candidate.scheme + "://" + candidate.netloc + prefix + ENDPOINT
+    return candidate.scheme + "://" + candidate.netloc + prefix + endpoint
 
 
 def management_key():
@@ -367,18 +377,18 @@ def _failure(status, failure, http_status):
     }
 
 
-def _poll_worker(sink, url, key, timeout):
+def _poll_worker(sink, url, key, timeout, validator):
     with sink:
-        sink.send(_network_snapshot(url, key, timeout))
+        sink.send(_network_snapshot(url, key, timeout, validator))
 
 
-def fetch_snapshot(url, key, timeout):
+def fetch_snapshot(url, key, timeout, validator=validate):
     # Socket timeouts are idle limits. DNS and a trickle of HTTP headers can
     # outlive them, so an isolated network reader owns the whole poll.
     deadline = time.monotonic() + timeout
     ctx = multiprocessing.get_context("spawn")
     source, sink = ctx.Pipe(duplex=False)
-    process = ctx.Process(target=_poll_worker, args=(sink, url, key, timeout), daemon=True)
+    process = ctx.Process(target=_poll_worker, args=(sink, url, key, timeout, validator), daemon=True)
     with source, sink:
         process.start()
         try:
@@ -396,7 +406,7 @@ def fetch_snapshot(url, key, timeout):
             process.close()
 
 
-def _network_snapshot(url, key, timeout):
+def _network_snapshot(url, key, timeout, validator=validate):
     deadline = time.monotonic() + timeout
     request = urllib.request.Request(url, method="GET")
     request.add_header(KEY_HEADER, key)
@@ -453,7 +463,7 @@ def _network_snapshot(url, key, timeout):
     except (ValueError, RecursionError):
         return None, _failure("malformed", "json", status)
     try:
-        return validate(payload), None
+        return validator(payload), None
     except Malformed as error:
         return None, _failure("malformed", error.token, status)
 
@@ -461,14 +471,14 @@ def _network_snapshot(url, key, timeout):
 ARCHIVE_TABLES = ("store", "generations", "events", "polls")
 
 
-def _owned(connection):
+def _owned(connection, app_id=ARCHIVE_APP_ID, marker=ARCHIVE_MARKER, version=STORE_VERSION):
     """True only for a file this tool created: both markers must be present."""
-    if connection.execute("PRAGMA application_id").fetchone()[0] != ARCHIVE_APP_ID:
+    if connection.execute("PRAGMA application_id").fetchone()[0] != app_id:
         return False
     row = connection.execute(
-        "SELECT store_version FROM store WHERE marker = ?", (ARCHIVE_MARKER,)
+        "SELECT store_version FROM store WHERE marker = ?", (marker,)
     ).fetchone()
-    return row is not None and row[0] == STORE_VERSION
+    return row is not None and row[0] == version
 
 
 def _connect(path, mutable):
@@ -486,14 +496,15 @@ def _connect(path, mutable):
     return connection
 
 
-def _adopt(path):
+def _adopt(path, app_id=ARCHIVE_APP_ID, marker=ARCHIVE_MARKER, version=STORE_VERSION,
+           tables=ARCHIVE_TABLES):
     connection = _connect(path, mutable=True)
     try:
-        if not _owned(connection):
+        if not _owned(connection, app_id, marker, version):
             raise ArchiveRefused("--output is an existing file this tool did not create")
         existing = {row[0] for row in connection.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'")}
-        if not set(ARCHIVE_TABLES) <= existing:
+        if not set(tables) <= existing:
             raise ArchiveRefused("--output belongs to an older archive layout")
     except BaseException:
         connection.close()
@@ -501,7 +512,8 @@ def _adopt(path):
     return connection
 
 
-def open_archive(path):
+def open_archive(path, app_id=ARCHIVE_APP_ID, marker=ARCHIVE_MARKER,
+                 version=STORE_VERSION, tables=ARCHIVE_TABLES, schema=SCHEMA):
     """Open the archive for writing, creating it only when nothing is there.
 
     A new archive is fully initialised in a temporary file next to the target
@@ -515,7 +527,7 @@ def open_archive(path):
     if path.exists():
         if not path.is_file():
             raise ArchiveRefused("--output must be a regular file")
-        return _adopt(path)
+        return _adopt(path, app_id, marker, version, tables)
     staging = path.with_name(".%s.%d.tmp" % (path.name, os.getpid()))
     try:
         descriptor = os.open(staging, os.O_RDWR | os.O_CREAT | os.O_EXCL
@@ -526,17 +538,17 @@ def open_archive(path):
     try:
         connection = _connect(staging, mutable=True)
         try:
-            connection.execute("PRAGMA application_id = " + str(ARCHIVE_APP_ID))
-            connection.executescript(SCHEMA)
+            connection.execute("PRAGMA application_id = " + str(app_id))
+            connection.executescript(schema)
             connection.execute("INSERT INTO store (marker, store_version) VALUES (?, ?)",
-                               (ARCHIVE_MARKER, STORE_VERSION))
-            connection.execute("PRAGMA user_version = " + str(STORE_VERSION))
+                               (marker, version))
+            connection.execute("PRAGMA user_version = " + str(version))
         finally:
             connection.close()
         try:
             os.link(staging, path)
         except FileExistsError:
-            return _adopt(path)
+            return _adopt(path, app_id, marker, version, tables)
         except OSError:
             raise ArchiveRefused("--output cannot be created")
     finally:
@@ -544,15 +556,16 @@ def open_archive(path):
             os.unlink(staging)
         except OSError:
             pass
-    return _adopt(path)
+    return _adopt(path, app_id, marker, version, tables)
 
 
-def open_archive_read_only(path):
+def open_archive_read_only(path, app_id=ARCHIVE_APP_ID, marker=ARCHIVE_MARKER,
+                           version=STORE_VERSION):
     if not path.exists() or not path.is_file():
         raise ArchiveRefused("--output does not hold a capture archive yet")
     connection = _connect(path, mutable=False)
     try:
-        if not _owned(connection):
+        if not _owned(connection, app_id, marker, version):
             raise ArchiveRefused("--output is an existing file this tool did not create")
     except BaseException:
         connection.close()
@@ -851,6 +864,374 @@ def _read_report(connection, generation, limit):
     }
 
 
+TELEMETRY_SCHEMA = """
+CREATE TABLE IF NOT EXISTS store (
+    marker TEXT PRIMARY KEY,
+    store_version INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    generation TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    version TEXT NOT NULL,
+    started INTEGER NOT NULL,
+    finished INTEGER NOT NULL,
+    body TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS snapshots_generation ON snapshots (generation, id);
+CREATE TABLE IF NOT EXISTS polls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    observed_at TEXT NOT NULL,
+    status TEXT NOT NULL,
+    failure TEXT,
+    http_status INTEGER,
+    generation TEXT,
+    finished INTEGER,
+    stored INTEGER NOT NULL,
+    notes TEXT NOT NULL
+);
+"""
+
+TELEMETRY_TABLES = ("store", "snapshots", "polls")
+TELEMETRY_STAGES = frozenset({
+    "queue", "worker", "working", "stream_read", "summary_model", "main_model",
+})
+TELEMETRY_OUTCOMES = frozenset({
+    "ok", "timeout", "canceled", "busy", "unsupported", "provider_error",
+    "compression_error", "storage_error", "other_error",
+})
+TELEMETRY_DECISIONS = frozenset({
+    "unobserved", "not_recommended", "private_tools", "protected", "passthrough",
+    "replay_changed", "advisory", "required", "inline", "storage_degraded",
+    "storage_refused", "managed",
+})
+# Every value route_reason.go can emit, plus the eligible marker.
+ROUTE_REASONS = frozenset({
+    "compressible", "multiple_choices", "other_endpoint", "unsupported_format",
+    "alternate_mode", "missing_caller_scope", "nested_callback", "websocket",
+    "invalid_payload", "empty_conversation", "previous_response_id",
+    "server_conversation", "background", "compaction_input", "context_management",
+    "unsupported_history", "item_reference", "encrypted_reasoning",
+    "reasoning_context", "active_reasoning_turn", "protected_requires_session_id",
+    "missing_session_id", "ambiguous_session_id", "unusable_session_id",
+})
+FOLD_KEY = re.compile(r"(?:advisory|required|inline)_(?:empty|saved|rejected|uncertain)\Z")
+# All native packages embed the version from the release file.
+# Anything else could carry a path, a model name or a session identifier into
+# the archive, so the snapshot is refused rather than stored.
+VERSION_TEXT = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\Z")
+
+TELEMETRY_TURN_REQUIRED = frozenset({
+    "seq", "started_at", "elapsed_ms", "worker_ms", "model_ms", "protocol", "stream",
+    "outcome", "decision", "main_calls", "summary_calls", "folds", "cache",
+    "main_cache", "summary_cache", "reads",
+})
+TELEMETRY_TURN_OPTIONAL = frozenset({"error_status", "trace_id", "incident_seq"})
+TELEMETRY_FLIGHT_REQUIRED = frozenset({"started_at", "elapsed_ms", "protocol", "stream", "stage"})
+TELEMETRY_FLIGHT_OPTIONAL = frozenset({"trace_id"})
+HANDOFF_FIELDS = ("requested", "available", "empty", "failed")
+
+
+def _exact_fields(raw, required, optional, token):
+    if not isinstance(raw, dict) or not required <= set(raw) or set(raw) - required - optional:
+        raise Malformed(token)
+
+
+def _cache(raw, token):
+    _exact_fields(raw, frozenset({"measured_calls", "hit_tokens", "miss_tokens"}),
+                  frozenset(), token)
+    return {
+        "measured_calls": _count(raw["measured_calls"], token, 0, (1 << 31) - 1),
+        "hit_tokens": _count(raw["hit_tokens"], token),
+        "miss_tokens": _count(raw["miss_tokens"], token),
+    }
+
+
+def _folds(raw):
+    if not isinstance(raw, dict) or len(raw) > 64:
+        raise Malformed("folds")
+    folds = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not FOLD_KEY.match(key):
+            raise Malformed("folds")
+        folds[key] = _count(value, "folds", 0, (1 << 31) - 1)
+    return folds
+
+
+def _telemetry_turn(raw, expected_seq):
+    _exact_fields(raw, TELEMETRY_TURN_REQUIRED, TELEMETRY_TURN_OPTIONAL, "recent")
+    if _count(raw["seq"], "seq", 1) != expected_seq:
+        raise Malformed("seq")
+    if type(raw["stream"]) is not bool:
+        raise Malformed("stream")
+    turn = {
+        "seq": expected_seq,
+        "started_at": _stamp(raw["started_at"], "started_at"),
+        "elapsed_ms": _count(raw["elapsed_ms"], "elapsed_ms"),
+        "worker_ms": _count(raw["worker_ms"], "worker_ms"),
+        "model_ms": _count(raw["model_ms"], "model_ms"),
+        "protocol": _choice(raw["protocol"], PROTOCOLS, "protocol"),
+        "stream": raw["stream"],
+        "outcome": _choice(raw["outcome"], TELEMETRY_OUTCOMES, "outcome"),
+        "decision": _choice(raw["decision"], TELEMETRY_DECISIONS, "decision"),
+        "main_calls": _count(raw["main_calls"], "main_calls", 0, (1 << 31) - 1),
+        "summary_calls": _count(raw["summary_calls"], "summary_calls", 0, (1 << 31) - 1),
+        "folds": _folds(raw["folds"]),
+        "cache": _cache(raw["cache"], "cache"),
+        "main_cache": _cache(raw["main_cache"], "main_cache"),
+        "summary_cache": _cache(raw["summary_cache"], "summary_cache"),
+        "reads": _count(raw["reads"], "reads", 0, (1 << 31) - 1),
+    }
+    if "error_status" in raw:
+        turn["error_status"] = _count(raw["error_status"], "error_status", 400, 599)
+    if "trace_id" in raw:
+        trace = raw["trace_id"]
+        if not isinstance(trace, str) or not TRACE_ID.match(trace):
+            raise Malformed("trace_id")
+        turn["trace_id"] = trace
+    if "incident_seq" in raw:
+        # incident_seq numbers the separate incident window, not the turn
+        # sequence; a later turn may cite an earlier incident and vice versa.
+        turn["incident_seq"] = _count(raw["incident_seq"], "incident_seq", 1)
+    return turn
+
+
+def _telemetry_flight(raw):
+    _exact_fields(raw, TELEMETRY_FLIGHT_REQUIRED, TELEMETRY_FLIGHT_OPTIONAL, "in_flight")
+    if type(raw["stream"]) is not bool:
+        raise Malformed("stream")
+    flight = {
+        "started_at": _stamp(raw["started_at"], "started_at"),
+        "elapsed_ms": _count(raw["elapsed_ms"], "elapsed_ms"),
+        "protocol": _choice(raw["protocol"], PROTOCOLS, "protocol"),
+        "stream": raw["stream"],
+        "stage": _choice(raw["stage"], TELEMETRY_STAGES, "stage"),
+    }
+    if "trace_id" in raw:
+        trace = raw["trace_id"]
+        if not isinstance(trace, str) or not TRACE_ID.match(trace):
+            raise Malformed("trace_id")
+        flight["trace_id"] = trace
+    return flight
+
+
+def _counter_map(raw, allowed, token):
+    if not isinstance(raw, dict) or set(raw) - allowed:
+        raise Malformed(token)
+    return {key: _count(value, token) for key, value in raw.items()}
+
+
+def validate_telemetry(payload):
+    """Return the allowlisted schema-1 snapshot, or refuse the answer."""
+    _exact_fields(payload, frozenset({
+        "schema", "version", "generation", "started_at", "started", "finished",
+        "active", "overwritten", "recent", "in_flight", "outcomes", "main_calls",
+        "summary_calls", "routes", "handoff",
+    }), frozenset(), "object")
+    if type(payload["schema"]) is not int or payload["schema"] != SNAPSHOT_SCHEMA:
+        raise Malformed("schema")
+    version = payload["version"]
+    if not isinstance(version, str) or len(version) > 64 or not VERSION_TEXT.match(version):
+        raise Malformed("version")
+    generation = payload["generation"]
+    if not isinstance(generation, str) or not GENERATION.match(generation):
+        raise Malformed("generation")
+    started = _count(payload["started"], "started")
+    finished = _count(payload["finished"], "finished")
+    if finished > started or _count(payload["active"], "active") != started - finished:
+        raise Malformed("active")
+    raw_recent = payload["recent"]
+    # The server sends the tail of one contiguous sequence ending at finished
+    # and holds exactly min(finished, 128) rows, so a shorter tail would hide
+    # a turn that this run is known to have completed.
+    if not isinstance(raw_recent, list) or len(raw_recent) != min(finished, MAX_RECENT_TURNS):
+        raise Malformed("recent")
+    if _count(payload["overwritten"], "overwritten") != finished - len(raw_recent):
+        raise Malformed("overwritten")
+    first = finished - len(raw_recent) + 1
+    recent = [_telemetry_turn(raw, first + index) for index, raw in enumerate(raw_recent)]
+    raw_flight = payload["in_flight"]
+    # Every sampled turn is one unfinished execution. The sample may be empty
+    # or partial while executions are active, because the producer stops
+    # sampling at 128, but it can never outnumber the unfinished turns.
+    if not isinstance(raw_flight, list) or len(raw_flight) > MAX_IN_FLIGHT \
+            or len(raw_flight) > started - finished:
+        raise Malformed("in_flight")
+    routes = payload["routes"]
+    _exact_fields(routes, frozenset({"claimed", "bypassed", "reasons"}), frozenset(), "routes")
+    handoff = payload["handoff"]
+    _exact_fields(handoff, frozenset(HANDOFF_FIELDS), frozenset(), "handoff")
+    outcomes = _counter_map(payload["outcomes"], TELEMETRY_OUTCOMES, "outcomes")
+    if sum(outcomes.values()) != finished:
+        raise Malformed("outcomes")
+    return {
+        "schema": SNAPSHOT_SCHEMA,
+        "version": version,
+        "generation": generation,
+        "started_at": _stamp(payload["started_at"], "started_at"),
+        "started": started,
+        "finished": finished,
+        "active": started - finished,
+        "overwritten": finished - len(raw_recent),
+        "recent": recent,
+        "in_flight": [_telemetry_flight(raw) for raw in raw_flight],
+        "outcomes": outcomes,
+        "main_calls": _count(payload["main_calls"], "main_calls"),
+        "summary_calls": _count(payload["summary_calls"], "summary_calls"),
+        "routes": {
+            "claimed": _count(routes["claimed"], "claimed"),
+            "bypassed": _count(routes["bypassed"], "bypassed"),
+            "reasons": _counter_map(routes["reasons"], ROUTE_REASONS, "reasons"),
+        },
+        "handoff": {field: _count(handoff[field], field) for field in HANDOFF_FIELDS},
+    }
+
+
+def record_telemetry_poll(connection, observed, snapshot, failure, max_snapshots, max_polls):
+    """Apply one telemetry poll inside the caller's write transaction."""
+    last = connection.execute(
+        "SELECT status, generation FROM polls ORDER BY id DESC LIMIT 1").fetchone()
+    if snapshot is None:
+        connection.execute(
+            "INSERT INTO polls (observed_at, status, failure, http_status, generation,"
+            " finished, stored, notes) VALUES (?, ?, ?, ?, NULL, NULL, 0, ?)",
+            (observed, failure["status"], failure["failure"], failure["http_status"], ""),
+        )
+        _prune(connection, "snapshots", max_snapshots)
+        _prune(connection, "polls", max_polls)
+        report = dict(failure)
+        report.update(at=observed, notes=[], archive=_telemetry_counts(connection))
+        return report
+    notes = []
+    if last is None:
+        notes.append("first")
+    elif last["status"] != "ok":
+        # The last poll failed, so it carries no generation: recovery and a
+        # restart are separate events here. Two runs of one generation across
+        # an outage are a recovery; a different generation is also a restart.
+        notes.append("recovered")
+        previous = connection.execute(
+            "SELECT generation FROM snapshots ORDER BY id DESC LIMIT 1").fetchone()
+        if previous is not None and previous["generation"] != snapshot["generation"]:
+            notes.append("restarted")
+    elif last["generation"] != snapshot["generation"]:
+        notes.append("restarted")
+    connection.execute(
+        "INSERT INTO snapshots (generation, observed_at, started_at, version, started,"
+        " finished, body) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (snapshot["generation"], observed, snapshot["started_at"], snapshot["version"],
+         snapshot["started"], snapshot["finished"],
+         json.dumps(snapshot, sort_keys=True, ensure_ascii=True)),
+    )
+    connection.execute(
+        "INSERT INTO polls (observed_at, status, failure, http_status, generation,"
+        " finished, stored, notes) VALUES (?, 'ok', NULL, 200, ?, ?, 1, ?)",
+        (observed, snapshot["generation"], snapshot["finished"], " ".join(notes)),
+    )
+    _prune(connection, "snapshots", max_snapshots)
+    _prune(connection, "polls", max_polls)
+    return {
+        "at": observed,
+        "status": "ok",
+        "generation": snapshot["generation"],
+        "version": snapshot["version"],
+        "started": snapshot["started"],
+        "finished": snapshot["finished"],
+        "stored": 1,
+        "notes": notes,
+        "archive": _telemetry_counts(connection),
+    }
+
+
+def _telemetry_counts(connection):
+    return {
+        "snapshots": connection.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0],
+        "polls": connection.execute("SELECT COUNT(*) FROM polls").fetchone()[0],
+    }
+
+
+def capture_telemetry(arguments):
+    url = endpoint_url(arguments.base_url, TELEMETRY_ENDPOINT)
+    key = management_key()
+    try:
+        connection = open_archive(Path(arguments.output), TELEMETRY_APP_ID, TELEMETRY_MARKER,
+                                  TELEMETRY_STORE_VERSION, TELEMETRY_TABLES, TELEMETRY_SCHEMA)
+    except ArchiveRefused as error:
+        print("capture_incidents: " + str(error), file=sys.stderr)
+        return EXIT_ARCHIVE
+    try:
+        while True:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                observed = utc_now()
+                snapshot, failure = fetch_snapshot(url, key, arguments.timeout,
+                                                   validate_telemetry)
+                report = record_telemetry_poll(connection, observed, snapshot, failure,
+                                               arguments.max_snapshots, arguments.max_polls)
+                connection.execute("COMMIT")
+            except BaseException:
+                connection.execute("ROLLBACK")
+                raise
+            _emit(report)
+            if arguments.once:
+                return _exit_code(report)
+            stop = _stop_code(report)
+            if stop != EXIT_OK:
+                return stop
+            time.sleep(arguments.interval)
+    finally:
+        connection.close()
+
+
+def telemetry_show(arguments):
+    try:
+        connection = open_archive_read_only(Path(arguments.output), TELEMETRY_APP_ID,
+                                            TELEMETRY_MARKER, TELEMETRY_STORE_VERSION)
+    except ArchiveRefused as error:
+        print("capture_incidents: " + str(error), file=sys.stderr)
+        return EXIT_ARCHIVE
+    try:
+        last = connection.execute(
+            "SELECT * FROM polls ORDER BY id DESC LIMIT 1").fetchone()
+        if last is None:
+            _emit({"status": "empty", "failure": "no_poll",
+                   "detail": "the archive holds no telemetry poll yet"})
+            return EXIT_ARCHIVE
+        # A snapshot is only current while the newest poll succeeded. After a
+        # 503 the stored sample is history, and --show says so instead of
+        # handing an old body to the compare CLI as if it were now.
+        if last["status"] != "ok" and arguments.generation is None:
+            _emit({
+                "status": last["status"],
+                "failure": last["failure"],
+                "http_status": last["http_status"],
+                "observed_at": last["observed_at"],
+                "stale": True,
+                "detail": "the latest poll did not return a snapshot; no current sample exists",
+            })
+            return EXIT_UNREACHABLE
+        if arguments.generation is not None:
+            row = connection.execute(
+                "SELECT body, observed_at FROM snapshots WHERE generation = ?"
+                " ORDER BY id DESC LIMIT 1", (arguments.generation,)).fetchone()
+            if row is None:
+                _emit({"status": "missing_generation", "generation": arguments.generation,
+                       "detail": "no snapshot for that generation is retained"})
+                return EXIT_ARCHIVE
+        else:
+            row = connection.execute(
+                "SELECT body, observed_at FROM snapshots ORDER BY id DESC LIMIT 1").fetchone()
+            if row is None:
+                _emit({"status": "empty", "failure": "no_snapshot",
+                       "detail": "the archive holds no successful snapshot yet"})
+                return EXIT_ARCHIVE
+        print(row["body"], flush=True)
+    finally:
+        connection.close()
+    return EXIT_OK
+
+
 def show(arguments):
     try:
         connection = open_archive_read_only(Path(arguments.output))
@@ -890,30 +1271,48 @@ def parse_arguments(argv):
     parser = argparse.ArgumentParser(
         prog="capture_incidents.py",
         description=(
-            "Read the read-only diagnostics snapshot of one CPA instance and keep the receipts"
-            " in a bounded local SQLite archive. The management key is taken from "
-            + KEY_ENV + " and never from the command line."
+            "Read one read-only snapshot of one CPA instance and keep it in a bounded local"
+            " SQLite archive. Two scopes: the default collects session-incident receipts from"
+            " /diagnostics; --telemetry collects general execution snapshots from /telemetry."
+            " The management key is taken from " + KEY_ENV + " and never from the command line."
         ),
         epilog=(
+            "scopes\n"
+            "  default      /diagnostics -> receipts (seq, incident_seq, operation, reason,\n"
+            "               outcome, model_callbacks, optional elapsed_ms/trace_id/os_errno+os)\n"
+            "  --telemetry  /telemetry   -> general execution snapshots: version, generation,\n"
+            "               started_at, started, finished, active, overwritten, recent turns\n"
+            "               (seq, times, protocol, stream, outcome, error_status?, decision,\n"
+            "               main/summary calls, folds, cache/main_cache/summary_cache, reads),\n"
+            "               in_flight, outcomes, main_calls, summary_calls, routes\n"
+            "               {claimed, bypassed, reasons}, handoff. Each scope has its own\n"
+            "               archive marker and refuses the other's file. recent holds exactly\n"
+            "               min(finished, 128) turns and in_flight at most min(active, 128), so\n"
+            "               a shorter tail or a larger sample is refused. version must be a\n"
+            "               release semver; an empty or any other text makes the snapshot\n"
+            "               malformed. incident_seq numbers the incident\n"
+            "               window, not the turn sequence, so it is kept as any count >= 1.\n"
+            "\n"
             "limits\n"
             "  response body      %(body)d bytes; a larger answer is refused, not truncated\n"
             "  deadline           %(tmin)g-%(tmax)g seconds per poll (--timeout, default %(td)d)\n"
             "  interval           %(imin)g-%(imax)g seconds between polls (--interval, default %(id)d)\n"
             "  retained receipts  %(events)d rows (--max-events), oldest pruned first\n"
             "  retained polls     %(polls)d rows (--max-polls), oldest pruned first\n"
+            "  retained snapshots %(snaps)d rows (--max-snapshots, --telemetry), oldest first\n"
             "  dedup window       while a generation keeps a receipt or a poll in the retained\n"
             "                     rows. Older cursors are dropped, so a receipt pruned from the\n"
             "                     archive or outside the endpoint window can be stored again.\n"
+            "                     The confirmed (generation, seq) cursor stores a receipt once\n"
+            "                     within the retention window.\n"
             "\n"
             "archive\n"
             "  a single SQLite file created exclusively at --output when nothing is there: it is\n"
             "  built next to the target and published with one atomic link. An existing file is\n"
-            "  written only when it carries this tool's two ownership markers (PRAGMA\n"
+            "  written only when it carries this scope's two ownership markers (PRAGMA\n"
             "  application_id and the store table); any other file - another SQLite database, an\n"
-            "  empty file, an older layout - is refused untouched. --show opens the file\n"
-            "  read-only and never creates it. Concurrent collectors serialise through SQLite\n"
-            "  locking, and the confirmed (generation, seq) cursor stores a receipt once within\n"
-            "  the retention window. Each printed receipt carries its generation.\n"
+            "  empty file, the other scope's archive, an older layout - is refused untouched.\n"
+            "  --show opens the file read-only and never creates it.\n"
             "\n"
             "network\n"
             "  https:// with certificate and hostname verification, or http:// only for a literal\n"
@@ -923,30 +1322,31 @@ def parse_arguments(argv):
             "\n"
             "running unattended\n"
             "  without --once a transient failure (unreachable host, TLS, timeout, redirect) is\n"
-            "  recorded and retried after --interval. --once reports every outcome as its exit\n"
-            "  code and exits. A refused management key (6) or a malformed snapshot (4) stops\n"
-            "  either mode instead of repeating the same request.\n"
-            "\n"
-            "receipt fields\n"
-            "  seq, incident_seq, at, protocol, stream, operation, reason, outcome,\n"
-            "  model_callbacks and, when the endpoint supplies them, elapsed_ms, a canonical\n"
-            "  lowercase UUIDv7 trace_id, and the pair os_errno (1-4294967295) with os\n"
-            "  (linux/darwin/windows). The pair is kept only as a strict pair; an unknown\n"
-            "  errno is stored as it arrived. No other field, and no raw error text, path,\n"
-            "  header or key, is written.\n"
+            "  recorded and retried after --interval. --once polls once and prints one JSON\n"
+            "  line on stdout: {at, status, generation?, version?, started?, finished?, stored,\n"
+            "  notes, archive{snapshots, polls}} for a success, or {at, status, failure,\n"
+            "  http_status, notes, archive} for a failure, and exits with that outcome's code.\n"
+            "  A refused management key (6) or a malformed snapshot (4) stops either mode\n"
+            "  instead of repeating the same request.\n"
             "\n"
             "exit codes\n"
             "  0 stored   1 internal   2 usage   3 unreachable   4 malformed snapshot\n"
             "  5 archive refused   6 management key rejected\n"
             "\n"
-            "inspect the archive\n"
-            "  python scripts/capture_incidents.py --output <file> --show [--limit 50]"
-            " [--generation <hex>]"
+            "inspect\n"
+            "  incidents   python scripts/capture_incidents.py --output <file> --show\n"
+            "              [--limit 50] [--generation <hex>]\n"
+            "  telemetry   python scripts/capture_incidents.py --telemetry --output <file> --show\n"
+            "              prints the latest successful schema-1 snapshot verbatim, ready for the\n"
+            "              compare CLI. After a failed poll it prints the failure and exits 3\n"
+            "              instead of passing an old body off as current; export a prior run with\n"
+            "              --generation <hex>."
         ) % {
             "body": MAX_BODY,
             "tmin": MIN_TIMEOUT, "tmax": MAX_TIMEOUT, "td": int(DEFAULT_TIMEOUT),
             "imin": MIN_INTERVAL, "imax": MAX_INTERVAL, "id": int(DEFAULT_INTERVAL),
             "events": DEFAULT_MAX_EVENTS, "polls": DEFAULT_MAX_POLLS,
+            "snaps": DEFAULT_MAX_SNAPSHOTS,
         },
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -961,29 +1361,47 @@ def parse_arguments(argv):
                         help="receipts retained in the archive")
     parser.add_argument("--max-polls", type=_positive, default=DEFAULT_MAX_POLLS,
                         help="poll results retained in the archive")
+    parser.add_argument("--max-snapshots", type=_positive, default=DEFAULT_MAX_SNAPSHOTS,
+                        help="telemetry snapshots retained in the archive")
+    parser.add_argument("--telemetry", action="store_true",
+                        help="collect /telemetry execution snapshots instead of incident receipts")
     parser.add_argument("--show", action="store_true", help="print the stored archive and exit")
     parser.add_argument("--limit", type=_positive, default=DEFAULT_SHOW,
                         help="receipts printed by --show")
     parser.add_argument("--generation", help="restrict --show to one 32-hex generation")
     arguments = parser.parse_args(argv)
-    if arguments.max_events > DEFAULT_MAX_EVENTS or arguments.limit > DEFAULT_MAX_EVENTS or arguments.max_polls > DEFAULT_MAX_POLLS:
-        parser.error("counts exceed archive retention limits (5000 events, 2000 polls)")
+    if arguments.max_events > DEFAULT_MAX_EVENTS or arguments.limit > DEFAULT_MAX_EVENTS or arguments.max_polls > DEFAULT_MAX_POLLS or arguments.max_snapshots > MAX_SNAPSHOTS:
+        parser.error("counts exceed archive retention limits (5000 events, 2000 polls, 2000 snapshots)")
     if arguments.show:
         if arguments.base_url is not None:
             parser.error("--show reads the archive; drop --base-url")
         if arguments.generation is not None and not GENERATION.match(arguments.generation):
             parser.error("--generation must be 32 lowercase hex characters")
+        if arguments.telemetry:
+            if arguments.limit != DEFAULT_SHOW or arguments.max_events != DEFAULT_MAX_EVENTS \
+                    or arguments.max_polls != DEFAULT_MAX_POLLS \
+                    or arguments.max_snapshots != DEFAULT_MAX_SNAPSHOTS:
+                parser.error("--telemetry --show takes only --output and --generation")
+        elif arguments.max_snapshots != DEFAULT_MAX_SNAPSHOTS:
+            parser.error("--max-snapshots is only used with --telemetry")
     else:
         if arguments.base_url is None:
             parser.error("--base-url is required unless --show is used")
         if arguments.generation is not None:
             parser.error("--generation is only used with --show")
+        if arguments.telemetry:
+            if arguments.max_events != DEFAULT_MAX_EVENTS or arguments.limit != DEFAULT_SHOW:
+                parser.error("--max-events and --limit belong to the incident sink")
+        elif arguments.max_snapshots != DEFAULT_MAX_SNAPSHOTS:
+            parser.error("--max-snapshots is only used with --telemetry")
     return arguments
 
 
 def main(argv=None):
     arguments = parse_arguments(argv)
     try:
+        if arguments.telemetry:
+            return telemetry_show(arguments) if arguments.show else capture_telemetry(arguments)
         if arguments.show:
             return show(arguments)
         return capture(arguments)

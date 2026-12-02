@@ -590,6 +590,9 @@ type firstReplayReceipt struct {
 }
 
 func (p *plugin) cacheObserved(ctx context.Context, session string, format protocol, phase, projection string, receipt *firstReplayReceipt, op *foldOperation, base hostCall) (hostCall, func(bool)) {
+	trace := traceFrom(ctx)
+	aux := phase == "auxiliary"
+	base = trace.timedHost(aux, base)
 	// A relay with no accounting target has nothing to report: without a session
 	// there is no engine to start, and starting one would fail every call.
 	if session == "" {
@@ -605,13 +608,23 @@ func (p *plugin) cacheObserved(ctx context.Context, session string, format proto
 			mu.Lock()
 			usage.finish()
 			sample := usage.sample(format)
+			if completed || terminalReceipt {
+				trace.usage(sample, aux)
+			}
 			if slot >= 0 && (completed || terminalReceipt) {
 				op.set(slot, usage.receiptCall(format))
 			}
 			mu.Unlock()
+			// A first-replay report may outlive the request that produced it, so
+			// it keeps the plugin's lifetime instead of the caller's cancellation.
+			// The interval it spends in the worker is still this turn's work: the
+			// detached parent carries the trace so the call is timed and staged.
 			reportParent := ctx
 			if receipt != nil {
 				reportParent = p.ctx
+				if trace != nil {
+					reportParent = context.WithValue(reportParent, traceContextKey{}, trace)
+				}
 			}
 			reportCtx, cancel := context.WithTimeout(reportParent, handoffReportTimeout)
 			defer cancel()

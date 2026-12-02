@@ -81,6 +81,9 @@ func (p *plugin) handleManagement(raw []byte) managementResponse {
 	if len(req.Query) != 1 || len(values) != 1 {
 		return managementError(http.StatusBadRequest, "Choose one dashboard resource")
 	}
+	if req.Method == http.MethodGet && values[0] == "/telemetry" {
+		return p.executionSnapshot()
+	}
 	if req.Method == http.MethodGet && values[0] == "/diagnostics" {
 		return p.incidents.response()
 	}
@@ -248,7 +251,11 @@ func webUITarget(query url.Values) (*url.URL, bool) {
 }
 
 func (p *plugin) readWebUI(target *url.URL) managementResponse {
-	return p.dashboardOperation("dashboard", map[string]any{"target": target.RequestURI()}, target)
+	result := p.dashboardOperation("dashboard", map[string]any{"target": target.RequestURI()}, target)
+	if strings.HasSuffix(target.Path, "/handoff") {
+		p.telemetry.recordHandoff(result)
+	}
+	return result
 }
 
 func (p *plugin) dashboardOperation(op string, fields map[string]any, target *url.URL) managementResponse {

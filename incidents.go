@@ -139,9 +139,14 @@ func (t *kernelTurn) storageFailure(ctx context.Context, emit func([]byte) error
 	e := storageIncident(t.req, startup)
 	if !errors.Is(startup, errSessionStoreFull) || len(t.groups) != 0 || !smallTextReplay(t.req.Format, t.req.OriginalRequest, t.original) {
 		e = w.record(e, "refused", 0)
+		traceFrom(ctx).decide("storage_refused")
+		traceFrom(ctx).incident(e.Incident)
 		return nil, w.annotate(engineFailure(startup), e)
 	}
 	e = w.record(e, "pending", 0)
+	trace := traceFrom(ctx)
+	trace.decide("storage_degraded")
+	trace.incident(e.Incident)
 	calls := 0
 	providerRefused := false
 	call := func(method string, payload, into any) *rpcError {
@@ -156,7 +161,7 @@ func (t *kernelTurn) storageFailure(ctx context.Context, emit func([]byte) error
 		}
 		return f
 	}
-	body, f := t.sendReplay(ctx, emit, "", call, nil)
+	body, f := t.sendReplay(ctx, emit, "", trace.timedHost(false, call), nil)
 	outcome := "relayed"
 	if f != nil {
 		outcome = "unknown"
