@@ -2672,14 +2672,14 @@ console.log('Verified the unreported and absent in-flight states.');
 const aggregateTab = telScreen(telSnapshot({
 	started: 3, finished: 2, active: 1,
 	handoff: { requested: 5, available: 2, empty: 2, failed: 1 },
-	outcomes: { ok: 1, provider_error: 1, '<b>weird</b>': 3 },
+	outcomes: { ok: 1, '<b>weird</b>': 1 },
 }));
 await tick();
 aggregateTab.go('#/telemetry');
 await tick();
 await tick();
 assert.equal(aggregateTab.item('tel-handoff-empty').textContent, '2', 'The empty handoff count is its own reading');
-assert.match(aggregateTab.item('tel-outcomes').textContent, /Outcomes in this run: ok 1 · provider error 1 · unknown 3/, 'The tallies are typed, and a foreign term is grouped as unknown');
+assert.match(aggregateTab.item('tel-outcomes').textContent, /Outcomes in this run: ok 1 · unknown 1/, 'The tallies are typed, and a foreign term is grouped as unknown');
 assert.doesNotMatch(aggregateTab.item('tel-outcomes').textContent, /<b>/, 'A hostile outcome key is not echoed');
 const aggregateExport = JSON.parse(aggregateTab.item('tel-snapshot').value);
 assert(!/weird/.test(aggregateTab.item('tel-snapshot').value), 'A hostile outcome key never reaches the export');
@@ -2868,20 +2868,28 @@ const noEmptyExport = JSON.parse(noEmptyTab.item('tel-snapshot').value);
 assert.equal('empty' in noEmptyExport.handoff, false, 'An unreported empty count is not invented as zero');
 assert.equal(noEmptyTab.item('tel-handoff-empty'), undefined, 'The screen invents no empty reading either');
 
-// A tally value that is not a non-negative integer is not exported at all, and
-// a term outside the vocabulary is grouped as unknown so no free text travels.
+// Unknown outcome names never leave the panel, even in an otherwise valid tally.
 const hostileTallyTab = telScreen(telSnapshot({
 	started: 2, finished: 2, active: 0, overwritten: 0, in_flight: [],
-	outcomes: { ok: 'many', timeout: -1, '<b>x</b>': 2, busy: 1 },
+	outcomes: { '<b>x</b>': 1, busy: 1 },
 }));
 await tick();
 hostileTallyTab.go('#/telemetry');
 await tick();
 await tick();
 const hostileTallyExport = JSON.parse(hostileTallyTab.item('tel-snapshot').value);
-assert.deepEqual(hostileTallyExport.outcomes, { unknown: 2, busy: 1 }, 'Only non-negative integers travel, and a foreign key is grouped as unknown');
+assert.deepEqual(hostileTallyExport.outcomes, { unknown: 1, busy: 1 }, 'A foreign key is grouped as unknown');
 assert.doesNotMatch(hostileTallyTab.item('tel-snapshot').value, /<b>/, 'No hostile key reaches the export');
-console.log('Verified the exported whole-run tally, its explicit zero and the handoff empty count.');
+for (const outcomes of [{ ok: 1, timeout: 2 }, { ok: 1 }, { ok: 0.5, timeout: 1.5 }, { ok: '2' }, { ok: -1, timeout: 3 }]) {
+	const invalid = telScreen(telSnapshot({ finished: 2, outcomes }));
+	await tick();
+	invalid.go('#/telemetry');
+	await tick();
+	await tick();
+	assert.equal(invalid.item('view-heading').textContent, 'Could not open the dashboard');
+	assert.equal(invalid.item('tel-snapshot'), undefined);
+}
+console.log('Verified exact whole-run outcomes, explicit zeros, unknown labels and rejection of malformed totals.');
 // A language switch rebuilds the login form while the answer is still in
 // flight. The refusal must appear in the form that is on screen now, not in a
 // node that was detached by the rebuild.
@@ -2909,6 +2917,25 @@ assert.equal(rerenderTab.item('open').disabled, false, 'The current button is us
 assert.equal(rerenderTab.item('open').textContent, 'Открыть панель', 'The current button carries its own label');
 assert.equal(rerenderTab.persisted.has(keyName), false, 'A refused key is never saved');
 console.log('Verified that a refusal reaches the rebuilt login form after a language switch.');
+
+// An empty second attempt invalidates a previous key even if CPA accepts it later.
+let pendingKeyAnswer;
+const emptyTakeover = tab(() => new Promise(resolve => { pendingKeyAnswer = resolve; }));
+await tick();
+emptyTakeover.go('#/telemetry');
+await tick();
+emptyTakeover.login(fixtureKey);
+await tick();
+emptyTakeover.item('management-key').value = '';
+emptyTakeover.click('open-diagnostics');
+const requiredMessage = emptyTakeover.item('status').textContent;
+assert.equal(emptyTakeover.item('management-key').attrs['aria-invalid'], 'true');
+pendingKeyAnswer(response(200, telSnapshot()));
+await tick();
+await tick();
+assert.equal(emptyTakeover.item('status').textContent, requiredMessage);
+assert.equal(emptyTakeover.item('tel-release'), undefined);
+assert.equal(emptyTakeover.persisted.has(keyName), false);
 
 // A pending overview login that is answered after a route change must not take
 // the reader back to the route the attempt started on.

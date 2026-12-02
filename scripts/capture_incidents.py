@@ -1062,6 +1062,9 @@ def validate_telemetry(payload):
     _exact_fields(routes, frozenset({"claimed", "bypassed", "reasons"}), frozenset(), "routes")
     handoff = payload["handoff"]
     _exact_fields(handoff, frozenset(HANDOFF_FIELDS), frozenset(), "handoff")
+    outcomes = _counter_map(payload["outcomes"], TELEMETRY_OUTCOMES, "outcomes")
+    if sum(outcomes.values()) != finished:
+        raise Malformed("outcomes")
     return {
         "schema": SNAPSHOT_SCHEMA,
         "version": version,
@@ -1073,7 +1076,7 @@ def validate_telemetry(payload):
         "overwritten": finished - len(raw_recent),
         "recent": recent,
         "in_flight": [_telemetry_flight(raw) for raw in raw_flight],
-        "outcomes": _counter_map(payload["outcomes"], TELEMETRY_OUTCOMES, "outcomes"),
+        "outcomes": outcomes,
         "main_calls": _count(payload["main_calls"], "main_calls"),
         "summary_calls": _count(payload["summary_calls"], "summary_calls"),
         "routes": {

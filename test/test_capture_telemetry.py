@@ -327,6 +327,12 @@ class TelemetryCaptureTest(unittest.TestCase):
         self.assertEqual(completed.returncode, 4, completed.stdout + completed.stderr)
         self.assertEqual(self.report(completed)["failure"], "outcome")
 
+    def test_inconsistent_run_outcomes_are_not_archived(self):
+        self.fixture(answer(snapshot([turn(1)], outcomes={"ok": 1, "timeout": 1})))
+        rejected = self.run_capture()
+        self.assertEqual(rejected.returncode, 4, rejected.stdout + rejected.stderr)
+        self.assertEqual(self.report(rejected)["failure"], "outcomes")
+
     def test_a_tail_shorter_than_the_producer_holds_is_refused(self):
         # The producer keeps exactly min(finished, 128) rows. finished=1 with
         # an empty tail says nothing finished while overwritten=1 says the only

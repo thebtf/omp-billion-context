@@ -4188,6 +4188,16 @@
 				const overwritten = counter(data.overwritten);
 				if (started === null || finished === null || active === null || overwritten === null) return null;
 				if (finished > started) return null;
+				if (data.outcomes !== undefined) {
+					const totals = data.outcomes;
+					if (!totals || typeof totals !== 'object' || Array.isArray(totals)) return null;
+					let remaining = finished;
+					for (const n of Object.values(totals)) {
+						if (counter(n) === null || n > remaining) return null;
+						remaining -= n;
+					}
+					if (remaining !== 0) return null;
+				}
 				// The producer reports active as started - finished and drops rows as
 				// finished - listed. A figure that contradicts either is not a window.
 				if (active !== started - finished) return null;
@@ -4520,7 +4530,10 @@
 				// in the form's own state rather than in a node the next render drops.
 				const candidate = () => {
 					const value = input.value.trim();
-					if (!value) settleLogin('login.required', null, 'bad');
+					if (!value) {
+						openGeneration++;
+						settleLogin('login.required', null, 'bad');
+					}
 					return value;
 				};
 				// The overview calls the compression worker, so it is the first thing
@@ -5789,9 +5802,9 @@
 				if (outcomes) for (const key of Object.keys(outcomes)) {
 					const n = count(outcomes[key]);
 					const term = outcomeTerm(key);
-					if (n) outcomeCounts.set(term, (outcomeCounts.get(term) ?? 0) + n);
+					outcomeCounts.set(term, (outcomeCounts.get(term) ?? 0) + n);
 				}
-				const outcomeRows = [...outcomeCounts].map(([term, n]) => ({term, n}))
+				const outcomeRows = [...outcomeCounts].filter(([, n]) => n > 0).map(([term, n]) => ({term, n}))
 					.sort((a, b) => (telemetryOutcomes.indexOf(a.term) + 1 || telemetryOutcomes.length + 1) - (telemetryOutcomes.indexOf(b.term) + 1 || telemetryOutcomes.length + 1));
 				const outcomesText = outcomeRows.length
 					? outcomeRows.map(row => row.term.replace(/_/g, ' ') + ' ' + formatNumber(row.n)).join(' · ')
@@ -6078,21 +6091,7 @@
 						const empty = count(handoff.empty);
 						if (empty !== null) exported.handoff.empty = empty;
 					}
-					// The run-wide outcome tally covers every finished execution, which
-					// the recent window cannot: 128 rows are not the whole run. A key
-					// outside the producer's vocabulary is exported as unknown, so no
-					// free text travels; a reported zero stays a zero, and a value that
-					// is not a non-negative integer is left out rather than invented.
-					if (outcomes) {
-						const tally = {};
-						for (const key of Object.keys(outcomes)) {
-							const n = count(outcomes[key]);
-							if (n === null) continue;
-							const term = outcomeTerm(key);
-							tally[term] = (tally[term] ?? 0) + n;
-						}
-						if (Object.keys(tally).length) exported.outcomes = tally;
-					}
+					if (outcomes) exported.outcomes = Object.fromEntries(outcomeCounts);
 					if (count(data?.main_calls) !== null) exported.main_calls = count(data.main_calls);
 					if (count(data?.summary_calls) !== null) exported.summary_calls = count(data.summary_calls);
 					if (inFlightBlock) exported.in_flight = jobs.map(job => {

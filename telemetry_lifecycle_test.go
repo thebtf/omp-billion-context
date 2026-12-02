@@ -669,14 +669,16 @@ func TestTelemetryReadIsSideEffectFree(t *testing.T) {
 // gone by then, but the worker time it spends belongs to this turn. It must
 // therefore carry the turn's trace: without it the interval lands in elapsed
 // time only, and the in-flight stage falls back to the generic "working".
+// The caller is canceled from inside the held release, so the cancellation is
+// observed at that stage and not by a clock.
 func TestTelemetryDetachedTicketReleaseIsTimedOnItsTurn(t *testing.T) {
 	gate := make(chan struct{})
 	entered := make(chan struct{})
 	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
 	host := &telemetryHost{}
 	p := newPlugin(host.call)
 	t.Cleanup(p.shutdown)
-	t.Cleanup(release)
 	p.startEngine = func(context.Context, context.Context) (engine, error) {
 		return lifecycleWorker(t, func(op string, _ map[string]json.RawMessage) (any, string) {
 			switch op {
@@ -695,9 +697,16 @@ func TestTelemetryDetachedTicketReleaseIsTimedOnItsTurn(t *testing.T) {
 		}), nil
 	}
 
+	req := telemetryRequest(chat, telemetryChatBody, false, "detached-release", nil)
+	tr := p.telemetry.begin(&req)
+	ctx, cancel := context.WithCancel(context.WithValue(p.ctx, traceContextKey{}, tr))
+	defer cancel()
+	session, groups := requestSession(req.Model, req.SourceFormat, req.Headers, req.Metadata, req.Payload)
+	turn := kernelTurn{p: p, req: req, session: session, groups: groups, client: toolNames(req.Payload), original: req.Payload}
+
 	done := make(chan *rpcError, 1)
 	go func() {
-		_, failure := p.executeWithTimeout(telemetryRequest(chat, telemetryChatBody, false, "detached-release", nil), 100*time.Millisecond)
+		_, failure := turn.run(ctx, nil)
 		done <- failure
 	}()
 	select {
@@ -706,10 +715,13 @@ func TestTelemetryDetachedTicketReleaseIsTimedOnItsTurn(t *testing.T) {
 		t.Fatal("the ticket release never reached the worker")
 	}
 	enteredAt := time.Now()
-	// The caller's own deadline expires while the release is still in the worker,
-	// which is exactly why the release cannot inherit the caller's cancellation.
-	if failure := <-done; failure == nil || failure.Code != "sidecar_timeout" {
-		t.Fatalf("caller deadline = %+v", failure)
+	// The caller is gone while the release is still inside the worker, which is
+	// exactly why the release cannot inherit the caller's cancellation.
+	cancel()
+	select {
+	case failure := <-done:
+		t.Fatalf("the release inherited the caller's cancellation: %+v", failure)
+	default:
 	}
 	held := readTelemetry(t, p)
 	if held.Started != 1 || held.Finished != 0 || held.Active != 1 || len(held.Recent) != 0 {
@@ -719,10 +731,15 @@ func TestTelemetryDetachedTicketReleaseIsTimedOnItsTurn(t *testing.T) {
 		t.Errorf("in-flight stage = %+v, want the worker stage of the detached release", held.InFlight)
 	}
 
-	if wait := 250*time.Millisecond - time.Since(enteredAt); wait > 0 {
+	if wait := 120*time.Millisecond - time.Since(enteredAt); wait > 0 {
 		time.Sleep(wait)
 	}
 	release()
+	failure := <-done
+	if failure == nil || failure.Code != "invalid_projection" {
+		t.Fatalf("the held turn = %+v", failure)
+	}
+	p.telemetry.finish(tr, failure)
 	snapshot := waitTelemetry(t, p, "the turn row after the release returned", func(s telemetrySnapshot) bool { return s.Finished == 1 })
 	if snapshot.Active != 0 || len(snapshot.Recent) != 1 {
 		t.Fatalf("counters = %+v", snapshot)
@@ -731,8 +748,8 @@ func TestTelemetryDetachedTicketReleaseIsTimedOnItsTurn(t *testing.T) {
 	assertTelemetryRowShape(t, row)
 	// The interval the release spent in the worker is worker time even though it
 	// outlived the caller; without the trace it counted only as elapsed time.
-	if row.WorkerMS < 200 {
-		t.Fatalf("worker_ms = %d for a release held 250ms: %+v", row.WorkerMS, row)
+	if row.WorkerMS < 100 {
+		t.Fatalf("worker_ms = %d for a release held 120ms: %+v", row.WorkerMS, row)
 	}
 	if row.MainCalls != 0 || host.sends() != 0 {
 		t.Fatalf("a turn that never reached the model claimed sends: %+v", row)
@@ -740,7 +757,9 @@ func TestTelemetryDetachedTicketReleaseIsTimedOnItsTurn(t *testing.T) {
 }
 
 // The same rule holds for the first-replay usage report: it is detached from the
-// caller's cancellation, and it is still this turn's worker work.
+// caller's cancellation, and it is still this turn's worker work. The caller is
+// canceled at the model stage, so the report starts into an already-canceled
+// turn and its own hold is what the worker time is measured over.
 func TestTelemetryDetachedFirstReplayReportIsTimedOnItsTurn(t *testing.T) {
 	modelGate := make(chan struct{})
 	cacheGate := make(chan struct{})
@@ -749,8 +768,8 @@ func TestTelemetryDetachedFirstReplayReportIsTimedOnItsTurn(t *testing.T) {
 	var once sync.Once
 	releaseModel := sync.OnceFunc(func() { close(modelGate) })
 	releaseCache := sync.OnceFunc(func() { close(cacheGate) })
-	t.Cleanup(releaseModel)
-	t.Cleanup(releaseCache)
+	defer releaseModel()
+	defer releaseCache()
 
 	p := newPlugin(func(method string, _ any, _ any) *rpcError {
 		if method == hostModelExecute {
@@ -778,9 +797,16 @@ func TestTelemetryDetachedFirstReplayReportIsTimedOnItsTurn(t *testing.T) {
 		}), nil
 	}
 
+	req := telemetryRequest(chat, telemetryChatBody, false, "detached-cache", nil)
+	tr := p.telemetry.begin(&req)
+	ctx, cancel := context.WithCancel(context.WithValue(p.ctx, traceContextKey{}, tr))
+	defer cancel()
+	session, groups := requestSession(req.Model, req.SourceFormat, req.Headers, req.Metadata, req.Payload)
+	turn := kernelTurn{p: p, req: req, session: session, groups: groups, client: toolNames(req.Payload), original: req.Payload}
+
 	done := make(chan *rpcError, 1)
 	go func() {
-		_, failure := p.executeWithTimeout(telemetryRequest(chat, telemetryChatBody, false, "detached-cache", nil), 50*time.Millisecond)
+		_, failure := turn.run(ctx, nil)
 		done <- failure
 	}()
 	select {
@@ -788,11 +814,9 @@ func TestTelemetryDetachedFirstReplayReportIsTimedOnItsTurn(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the model call was never sent")
 	}
-	// Nothing releases the model call before the caller's deadline, so this
-	// turn is unambiguously expired by the time the report starts.
-	if failure := <-done; failure == nil || failure.Code != "sidecar_timeout" {
-		t.Fatalf("caller deadline = %+v", failure)
-	}
+	// The caller is gone before the report exists, so a report that inherited
+	// this cancellation could never reach the worker at all.
+	cancel()
 	releaseModel()
 	select {
 	case <-cacheEntered:
@@ -808,15 +832,20 @@ func TestTelemetryDetachedFirstReplayReportIsTimedOnItsTurn(t *testing.T) {
 		t.Errorf("in-flight stage = %+v, want the worker stage of the detached report", held.InFlight)
 	}
 
-	if wait := 250*time.Millisecond - time.Since(enteredAt); wait > 0 {
+	if wait := 120*time.Millisecond - time.Since(enteredAt); wait > 0 {
 		time.Sleep(wait)
 	}
 	releaseCache()
+	failure := <-done
+	if failure == nil || failure.Code != "turn_canceled" {
+		t.Fatalf("the canceled turn = %+v", failure)
+	}
+	p.telemetry.finish(tr, failure)
 	snapshot := waitTelemetry(t, p, "the turn row after the report returned", func(s telemetrySnapshot) bool { return s.Finished == 1 })
 	row := snapshot.Recent[0]
 	assertTelemetryRowShape(t, row)
-	if row.WorkerMS < 200 {
-		t.Fatalf("worker_ms = %d for a report held 250ms after the caller expired: %+v", row.WorkerMS, row)
+	if row.WorkerMS < 100 {
+		t.Fatalf("worker_ms = %d for a report held 120ms after the caller was canceled: %+v", row.WorkerMS, row)
 	}
 	if row.MainCalls != 1 {
 		t.Fatalf("the row lost the one main send: %+v", row)

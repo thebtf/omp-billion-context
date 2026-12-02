@@ -407,6 +407,7 @@ try {
 		// timeout cannot stretch the five seconds, and a snapshot whose body arrives after the
 		// deadline is never accepted. The timer is ref'd, so a stuck poll cannot leave an
 		// unref'd timeout and a hanging await behind.
+		const expires = performance.now() + telemetryWait;
 		const controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), telemetryWait);
 		const deadline = new Promise(resolve => controller.signal.addEventListener('abort', () => resolve(undefined), { once: true }));
@@ -414,7 +415,7 @@ try {
 			while (true) {
 				const response = await readWebUI('/telemetry', { signal: controller.signal }); assert.equal(response.status, 200);
 				const snapshot = await Promise.race([response.json(), deadline]);
-				if (snapshot === undefined || controller.signal.aborted) break;
+				if (snapshot === undefined || controller.signal.aborted || performance.now() >= expires) break;
 				const found = accept(snapshot);
 				if (found !== undefined) return found;
 				await delay(20, undefined, { signal: controller.signal });
