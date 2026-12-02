@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VENDOR = ROOT / "vendor"
+VENDOR = ROOT / "third_party"
 
 # acp-kernel 0.0.216 is not in the npm registry, so the runtime dependency is a
 # local tarball assembled from the kernel tree of the pinned standalone commit

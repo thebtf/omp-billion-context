@@ -5,6 +5,6 @@
     "node": "24.22.3"
   },
   "dependencies": {
-    "acp-kernel": "file:vendor/acp-kernel-0.0.216.tgz"
+    "acp-kernel": "file:third_party/acp-kernel-0.0.216.tgz"
   }
 }

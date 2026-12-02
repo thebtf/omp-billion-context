@@ -15,7 +15,7 @@ The ABI boundary is exercised against the released CPA binary (`test/smoke.mjs`)
 
 ## Pinned kernel distribution
 
-The runtime dependency is a local tarball, `vendor/acp-kernel-0.0.216.tgz`, not a registry version. `acp-kernel` is not published at 0.0.216: `npm view acp-kernel versions` lists 0.0.101 as the newest plain release, and installing `acp-kernel@0.0.216` fails with `ETARGET`. The artifact is therefore assembled from the kernel tree of the pinned standalone commit and locked by integrity, and `package.json` names it as `file:vendor/acp-kernel-0.0.216.tgz`.
+The runtime dependency is a local tarball, `third_party/acp-kernel-0.0.216.tgz`, not a registry version. `acp-kernel` is not published at 0.0.216: `npm view acp-kernel versions` lists 0.0.101 as the newest plain release, and installing `acp-kernel@0.0.216` fails with `ETARGET`. The artifact is therefore assembled from the kernel tree of the pinned standalone commit and locked by integrity, and `package.json` names it as `file:third_party/acp-kernel-0.0.216.tgz`.
 
 | Fact | Value | How it was obtained |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ python scripts/kernel_vendor.py build --source <standalone-checkout>/kernel [--o
 python scripts/kernel_vendor.py verify --reference <standalone-checkout>/kernel/dist
 ```
 
-`build` runs `npm ci`, then the locked `tsup` and `tsc` with only the map outputs off, assembles the package, packs a gzip/tar with fixed mtime, uid and mode, and writes it only if the artifact SHA-256 and the `dist` digest equal the pinned values. On any mismatch it exits non-zero and publishes nothing; it never overwrites a `vendor/` file whose digest differs. `verify` re-reads the shipped file, checks the member allow-list, the four exports, the MIT field, the license and attribution documents, and the code digest. With `--reference` it also compares an independently built `dist` to the artifact, ignoring only source maps and the content-hashed chunk names tsup derives from them. Two consecutive builds produced the identical artifact digest and the identical code digest.
+`build` runs `npm ci`, then the locked `tsup` and `tsc` with only the map outputs off, assembles the package, packs a gzip/tar with fixed mtime, uid and mode, and writes it only if the artifact SHA-256 and the `dist` digest equal the pinned values. On any mismatch it exits non-zero and publishes nothing; it never overwrites a `third_party/` file whose digest differs. `verify` re-reads the shipped file, checks the member allow-list, the four exports, the MIT field, the license and attribution documents, and the code digest. With `--reference` it also compares an independently built `dist` to the artifact, ignoring only source maps and the content-hashed chunk names tsup derives from them. Two consecutive builds produced the identical artifact digest and the identical code digest.
 
 The two builds were produced with `tsup --no-sourcemap` and `tsc --emitDeclarationOnly --declarationMap false`. The upstream `tsup.config.ts` sets `sourcemap: true`, which would add 1.5 MB of `.map` members and one `sourceMappingURL` comment per module to the runtime; with the maps removed, every one of the 93 files matches the upstream build after that comment and the chunk renames are normalised. The removal changes the packaged bytes, not the executed code.
 
@@ -65,7 +65,7 @@ The kernel is MIT with an additional attribution term. `LICENSE` ships in the ar
 
 > Compression is performed by [acp-kernel](https://github.com/ranxianglei/acp-kernel), by ranxianglei, used under the MIT License with its attribution term. The kernel is built from the pinned [billion-context](https://github.com/ranxianglei/billion-context) standalone release 0.1.218, commit `459b5d2…`.
 
-The dashboard credits the library in its interface. The full licence text, including the attribution clause, is in `vendor/acp-kernel-0.0.216.tgz` at `package/LICENSE` and is extracted into every installed runtime.
+The dashboard credits the library in its interface. The full licence text, including the attribution clause, is in `third_party/acp-kernel-0.0.216.tgz` at `package/LICENSE` and is extracted into every installed runtime.
 
 For a kernel upgrade, change the pin in `scripts/kernel_vendor.py` and `package.json` together, rebuild, run `verify`, re-lock with `npm ci --offline`, repackage, and run the kernel, persistence, differential and real-host checks before releasing.
 
