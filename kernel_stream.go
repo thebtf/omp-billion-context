@@ -37,7 +37,11 @@ type kernelStream struct {
 }
 
 func readKernelStream(ctx context.Context, format protocol, clientTools map[string]bool, call hostCall, streamID string, emit func([]byte) error, opt ...bool) (kernelRound, *rpcError) {
-	s := kernelStream{format: format, client: clientTools, emit: emit, tools: map[int]*streamedTool{}, hidden: map[int]bool{}, capture: len(opt) > 0 && opt[0]}
+	return readKernelStreamServed(ctx, format, legacyServed(clientTools), call, streamID, emit, opt...)
+}
+
+func readKernelStreamServed(ctx context.Context, format protocol, served map[string]bool, call hostCall, streamID string, emit func([]byte) error, opt ...bool) (kernelRound, *rpcError) {
+	s := kernelStream{format: format, client: served, emit: emit, tools: map[int]*streamedTool{}, hidden: map[int]bool{}, capture: len(opt) > 0 && opt[0]}
 	failure := drainHostStream(ctx, call, streamID, func(payload []byte) (bool, *rpcError) {
 		err := s.consume(payload)
 		return s.terminal, err

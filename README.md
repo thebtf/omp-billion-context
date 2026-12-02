@@ -51,6 +51,12 @@ A model call whose deadline expires returns a timeout to its client. CPA’s syn
 
 A reconfigure with only a priority change does not restart an active turn. Before swapping libraries CPA asks the plugin to quiesce. An active turn or output stream can refuse replacement rather than losing state mid-response.
 
+### Recovering a detail missing from a summary
+
+On an inline tool-enabled turn, the model can call `search_context({"query":"…"})` to locate a folded block, then `decompress({"blockId":"b1","full":true})` to read its available original content. The result is appended to the next model request. The saved block and earlier messages stay folded. A partial result or an unavailable source is labelled explicitly. A search with no match is distinct from a missing source. Search is lexical by default. With `planAware: true`, matching summaries can be ranked by the latest user request and recent planning-tool calls in the same verified conversation. This uses no additional model and does not search other sessions.
+
+The source is the full history the client sent on this verified branch. Restarting CPA does not prevent recovery if the client sends that history again. A saved summary alone is not an archive of its original messages. There is no file export, image recovery, or separate search model. Requests that keep their native tools, including stored Responses streams and dedicated summary mode, do not acquire these private tools.
+
 ## Supported requests
 
 If a Responses request sets a non-empty `context_management` strategy, or an Anthropic Messages request includes `context_management.edits` with any entries, CPA handles the request normally. The same applies to native compaction items, unknown history types and ambiguous editing directives. Bili does not start a worker, add tools or ask for a summary on these routes. An empty list, `store: true`, or the word “compaction” in conversation text does not opt out. If the payload becomes incompatible after CPA has selected bili, the executor returns an error before calling a model. It cannot restart CPA’s routing.

@@ -81,12 +81,15 @@ function checkClientEvidence(branches) {
 }
 
 const options = parseArgs(process.argv.slice(2));
-if (options.case === 'kernel-version') {
-	if (options.assets || options.out || options.keep) throw new ParityError('kernel-version reads its artifact paths from the environment');
+if (options.case === 'kernel-version' || options.case === 'recover') {
+	if (options.assets || options.out || options.keep) throw new ParityError(`${options.case} reads its artifact paths from the environment`);
 	const cpa = envValue('BILI_TEST_CPA'), library = envValue('BILI_TEST_LIBRARY');
 	if (!cpa || !library) throw new SetupError('BILI_TEST_CPA and BILI_TEST_LIBRARY must point to the local CPA and candidate native library');
-	for (const [file, args] of [['kernel-version.mjs', []], ['smoke.mjs', [cpa, library]]]) {
-		execFileSync(process.execPath, [fileURLToPath(new URL(file, import.meta.url)), ...args], { stdio: 'inherit', windowsHide: true });
+	const url = name => fileURLToPath(new URL(name, import.meta.url));
+	const checks = options.case === 'recover' ? [['--test', url('read-result.mjs'), url('replay-search.mjs'), url('recover-worker.mjs')]] : [[url('kernel-version.mjs')]];
+	checks.push([url('smoke.mjs'), cpa, library]);
+	for (const args of checks) {
+		execFileSync(process.execPath, args, { stdio: 'inherit', windowsHide: true });
 	}
 	process.exit(0);
 }

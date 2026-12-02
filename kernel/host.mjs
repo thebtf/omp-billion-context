@@ -9,6 +9,7 @@ import { summarySegments, evidenceRefs, maxSummarySegments } from './summary.mjs
 import { groupRecovery, maxRecoveryRanges } from './grouped.mjs';
 import { createStore, updateSavings, foldSavings } from './store.mjs';
 import { recordFoldReceipt, bindFoldUses, finalizeFoldUses } from './receipts.mjs';
+import { readTool, readTools, offersReads } from './recover.mjs';
 
 const core = createCore();
 // CPA handles a genuine context refusal. The worker must not silently shorten untouched messages.
@@ -441,6 +442,13 @@ export function createHost(directory) {
 			if (usedTokens + minRenderedSummaryTokens * pendingParts >= remainingTokens) return rejectFold(record, 'The rendered summaries cannot reduce context in these ranges. No fold was saved.');
 			return { ok: true, usedTokens };
 		}
+		if (request.op === 'deferRead') {
+			const record = await store.get(request.session);
+			if (!ownsReplay(record, request.revision)) throw new Error('The request no longer owns this replay revision');
+			record.replay.deferredRead = 'pending';
+			await store.put(record);
+			return {};
+		}
 		if (request.op === 'handoffReply') {
 			const record = await store.get(request.session);
 			if (finishHandoff(record, request, store.handoffConsent)) await store.put(record);
@@ -520,8 +528,15 @@ export function createHost(directory) {
 		const summaryModel = typeof request.summaryModel === 'string' ? request.summaryModel : configuredModel;
 		const summaryEffort = typeof request.summaryModel === 'string' ? (request.summaryEffort ?? '') : configuredEffort;
 		const dedicated = request.dedicated === true || Boolean(summaryModel);
-		const tools = adapter.tools.filter(t => !(request.body.tools ?? []).some(existing => nameOf(existing) === nameOf(t)));
-		const canAutoFold = tools.some(t => nameOf(t) === 'compress');
+		const ownTools = adapter.tools.filter(t => !(request.body.tools ?? []).some(existing => nameOf(existing) === nameOf(t)));
+		const canAutoFold = ownTools.some(t => nameOf(t) === 'compress');
+		// The read tools ride every eligible inline turn, whether or not a fold
+		// exists yet, so their schemas stay a stable prefix. They are withheld
+		// whenever part of the original is out of reach of this request.
+		const offered = ownTools.length > 0 && offersReads({ format: request.format, body: request.body, decoded, dedicated, singleResponse: request.singleResponse === true });
+		// A client that already declares one of these names keeps its own tool: the
+		// read is filtered per name, exactly as the plugin's own tools are.
+		const tools = offered ? [...ownTools, ...readTools(request.format).filter(tool => !(request.body.tools ?? []).some(existing => nameOf(existing) === nameOf(tool)))] : ownTools;
 		const protectedInputRefs = () => new Set(Array.from(immutable.keys(), id => record.state.messageRefs.byRaw[id]));
 		if (request.op === 'overflow') {
 			if (!canAutoFold) return { segments: [] };
@@ -557,8 +572,14 @@ export function createHost(directory) {
 				}
 			}
 			if (request.proof) {
-				const { version, count, full, turn } = request.proof;
-				record.replay = { version, count, digest: full, revision: turn };
+				const { version, count, full, prefix, turn } = request.proof;
+				const prior = record.replay;
+				let deferredRead;
+				if (offered && prior?.deferredRead && prior.digest === prefix) {
+					if (prior.digest === full) deferredRead = prior.deferredRead;
+					else if (count > prior.count && prior.deferredRead === 'pending') deferredRead = 'remind';
+				}
+				record.replay = { version, count, digest: full, revision: turn, ...(deferredRead ? { deferredRead } : {}) };
 			}
 			const named = cleanTitle(request.body.metadata?.session_title);
 			if (named) { record.title = named; record.titleSource = 'explicit'; }
@@ -594,13 +615,22 @@ export function createHost(directory) {
 				const body = turn.state.blocks.some(b => b.active) ? { ...request.body, input: patchResponsesInput(decoded, projected) } : request.body;
 				return { body, ...tracking, ...(handoffTurn ? { handoffTurn } : {}), foldRecommended: canAutoFold && nudge?.shouldInject === true && record.summaryRanges.length > 0 };
 			}
-			return { body: encode(request.format, request.body, decoded, projected, request.feedback, tools), ...tracking, ...(handoffTurn ? { handoffTurn } : {}) };
+			const deferred = offered && record.replay?.deferredRead === 'remind' ? 'A context read was deferred while your client tool ran. If you still need the folded detail, request the read separately.' : '';
+			const feedback = [deferred, request.feedback].filter(Boolean).join('\n');
+			return { body: encode(request.format, request.body, decoded, projected, feedback, tools), ...tracking, ...(handoffTurn ? { handoffTurn } : {}) };
 		}
 		const auxiliary = request.auxiliarySummary === true;
 		if (auxiliary && !canAutoFold || !dedicated && !tools.some(t => nameOf(t) === request.name)) throw new Error('Tool belongs to the calling client');
 		if (request.name === 'acp_status') {
 			const report = core.status(record.state, tokens, config);
 			return { ok: true, feedback: JSON.stringify(report).slice(0, 6000) };
+		}
+		if (request.name === 'search_context' || request.name === 'decompress') {
+			if (!offered || !tools.some(t => nameOf(t) === request.name)) throw new Error('Context read was not offered');
+			return readTool({
+				format: request.format, name: request.name, args: request.args,
+				body: request.body, record, messages, proof: request.readProof, revision: request.revision,
+			});
 		}
 		const reject = reason => {
 			// A rejected operation still spent its calls. The row is written only

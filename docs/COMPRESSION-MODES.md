@@ -5,6 +5,8 @@ plugin actually provides, and what is off, absent, or belongs to CPA. Every row 
 with exactly one status. A mode here is not a route: it acts inside a request the plugin
 already serves. Routes are in [CAPABILITIES.md](./CAPABILITIES.md).
 
+This table is the pinned 0.6.4 baseline. For the native plugin's later inline read tools and their limits, see [Recovering a detail missing from a summary](../README.md#recovering-a-detail-missing-from-a-summary). The later plugin offers optional local plan-aware ranking, without an embedding service or image restoration.
+
 The `Mode` cell is the link to the independent side. `scripts/capabilities-inventory.mjs`
 reads the pinned source at `459b5d23a5463f280e423ca6139c651b0b2a5430` and emits one
 `compression-mode` declaration per mode into `test/fixtures/capabilities/inventory.json`,

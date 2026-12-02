@@ -63,7 +63,7 @@ jobs:
           npm ci --offline --omit=dev --ignore-scripts --no-audit --no-fund
           python scripts/package_runtime.py --target "$GOOS-$GOARCH"
           BILI_TEST_PROTECTED_ENGINE=1 go test ./...
-          node --test test/kernel.mjs
+          node --test test/kernel.mjs test/read-result.mjs test/replay-search.mjs test/recover-worker.mjs
           node test/webui-storage.mjs
           library=$(python scripts/release.py library --target "$GOOS-$GOARCH")
           go build -buildmode=c-shared -o "$library" .
