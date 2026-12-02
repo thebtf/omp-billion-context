@@ -1,0 +1,5 @@
+# The archived session file is compared by SHA-256 in test/kernel-version.mjs.
+# A Windows checkout with core.autocrlf would otherwise rewrite its line
+# endings and break the pinned digest, which is a checkout artifact and not a
+# change to the archive the previous release wrote.
+*.session -text

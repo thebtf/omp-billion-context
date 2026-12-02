@@ -785,8 +785,12 @@ test('a restart keeps one bounded store and a replayed turn does not duplicate t
 // private tools, the injected guidance or the <acp> refs that belong to it.
 const auxAsk = 'Huge latest ask. ' + 'filler words here '.repeat(36000);
 const auxSummary = 'The earlier notes settled the durable file format and the callback contract for the worker.';
+// An older assistant note is one standalone segment: under 0.0.216 a range may
+// not span a user turn (the kernel truncates the fold there and the summary
+// would answer a question before it appears), so a note only reaches the floor
+// on its own if it is large enough by itself.
 const auxHistory = () => [
-	...Array.from({ length: 14 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `Note ${i} ` + 'old decided detail. '.repeat(120) })),
+	...Array.from({ length: 14 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `Note ${i} ` + 'old decided detail. '.repeat(280) })),
 	{ role: 'user', content: auxAsk },
 ];
 const auxBody = format => {
@@ -820,6 +824,27 @@ for (const format of ['openai', 'claude', 'openai-response']) test(`${format}: a
 	assert.deepEqual(names, format === 'openai-response' ? [] : ['client_tool'], 'No private tool reaches the conversation model');
 	assert(wire.includes('Retain me'), 'The caller system text survives the projection');
 	if (format !== 'claude') assert.equal(next.prompt_cache_key, 'explicit');
+});
+
+test('a recovery batch keeps each summary after its own user question', async t => {
+	await mkdir(root, { recursive: true });
+	const dir = await mkdtemp(join(root, 'kernel-causal-')); t.after(() => rm(dir, { recursive: true, force: true }));
+	const api = createHost(dir); await api({ op: 'configure', summaryModel: 'small' });
+	const questions = ['What was decided for the first project?', 'What was decided for the second project?'];
+	const summaries = ['The first project will keep its original deployment date and its independent acceptance check.', 'The second project defers deployment until its own compatibility review has finished.'];
+	const messages = questions.flatMap((question, i) => [{ role: 'user', content: question }, { role: 'assistant', content: `Decision ${i}: `.repeat(300) }]);
+	messages.push(...Array.from({ length: 14 }, (_, i) => ({ role: 'user', content: `Later question ${i}` })), { role: 'user', content: auxAsk });
+	const req = { session: 'ae'.repeat(32), format: 'openai', body: { model: 'main', messages } };
+	await api({ ...req, op: 'prepare' });
+	const { segments } = await api({ ...req, op: 'overflow' });
+	assert.deepEqual(segments.map(s => [s.startId, s.endId]), [['m00002', 'm00002'], ['m00004', 'm00004']]);
+	const content = segments.map(({ startId, endId }, i) => ({ startId, endId, summary: summaries[i] }));
+	const result = await api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content } });
+	assert.equal(result.ok, true, result.feedback);
+	const replay = JSON.stringify((await api({ ...req, op: 'prepare' })).body.messages);
+	const positions = [questions[0], summaries[0], questions[1], summaries[1]].map(s => replay.indexOf(s));
+	assert(positions.every((pos, i) => pos >= 0 && (!i || pos > positions[i - 1])), 'Neither summary may answer a question before the question is sent');
+	assert(!replay.includes('Decision 0: ') && !replay.includes('Decision 1: '));
 });
 
 test('an automatic fold must save context after rendering the summary header', async t => {
@@ -1036,10 +1061,13 @@ test('a rejected standalone probe cannot spend the reserved short-batch budget',
 	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'kernel-reserved-batch-')); t.after(() => rm(dir, { recursive: true, force: true }));
 	const api = createHost(dir), session = '9f'.repeat(32);
 	const messages = [{ role: 'user', content: 'Keep both reports and all user turns.' }];
+	// One report fragment per record, below the per-range floor on its own: the
+	// pair only folds as a batch. A range may not span a user turn under 0.0.216
+	// (the kernel truncates the fold there, #3953), so the two fragments must be
+	// separate ranges rather than one range straddling 397 user turns.
 	for (const [i, char] of ['A', 'B'].entries()) {
-		messages.push({ role: 'assistant', content: char.repeat(2495) });
+		messages.push({ role: 'assistant', content: char.repeat(4990) });
 		messages.push(...Array.from({ length: 397 }, (_, j) => ({ role: 'user', content: `Preserve ${i} prompt ${j}` })));
-		messages.push({ role: 'assistant', content: char.repeat(2495) });
 		messages.push({ role: 'assistant', content: String(i).repeat(129000) });
 	}
 	messages.push({ role: 'assistant', content: [{ type: 'thinking', thinking: 'Private boundary' }, { type: 'text', text: 'abcd' }] });
@@ -1051,13 +1079,17 @@ test('a rejected standalone probe cannot spend the reserved short-batch budget',
 	const detail = () => api({ op: 'dashboard', target: `/__bili/sessions/${session}/detail` });
 	const before = await detail();
 	const { segments, maxSummaryLength } = await api({ ...req, op: 'overflow', proactive: false });
+	// Each fragment is below the per-range floor alone, so the batch qualifies on
+	// its combined size; neither range carries a user turn.
 	assert.equal(segments.length, 2);
-	assert.match(segments[0].content, /A{2495}/);
-	assert.match(segments[1].content, /B{2495}/);
+	assert.match(segments[0].content, /A{4990}/);
+	assert.match(segments[1].content, /B{4990}/);
+	assert(segments.every(segment => !/ user:/.test(segment.content)), 'No segment carries a user turn');
+	assert(segments[0].endId < segments[1].startId, 'Ranges are disjoint and in causal order');
 	assert.deepEqual(await detail(), before);
 	const ranges = segments.map(({ startId, endId }) => ({ startId, endId, summary: auxSummary }));
 	const apply = ranges => api({ ...req, op: 'tool', name: 'compress', auxiliarySummary: true, args: { content: ranges } });
-	assert.equal(await apply([{ ...ranges[0], summary: '😀'.repeat(maxSummaryLength / 2) + 'a' }, ranges[1]]).then(r => r.ok), false);
+	assert.equal(await apply([{ ...ranges[0], summary: '😀'.repeat(maxSummaryLength / 2) + 'a' }, ...ranges.slice(1)]).then(r => r.ok), false);
 	assert.equal((await detail()).blocks.length, 0, 'Worker must reject the entire batch from any caller');
 	const fold = await apply(ranges);
 	assert.equal(fold.ok, true, fold.feedback);
@@ -1073,10 +1105,13 @@ test('eight cheap short ranges cannot displace a qualifying recovery batch', asy
 	const api = createHost(dir), session = '9e'.repeat(32);
 	const messages = [{ role: 'user', content: 'Keep both reports and all user turns.' }];
 	const separate = i => messages.push({ role: 'user', content: `Boundary ${i}` }, { role: 'assistant', content: String(i).repeat(129000) }, { role: 'user', content: `Next ${i}` });
+	// One fragment per report, below the per-range floor alone, so the batch only
+	// qualifies on its combined size. A range may not span a user turn (#3953
+	// truncates the fold there), so each report is one range rather than two
+	// fragments merged across 63 user turns.
 	for (const [i, char] of ['A', 'B'].entries()) {
-		messages.push({ role: 'assistant', content: char.repeat(2495) });
+		messages.push({ role: 'assistant', content: char.repeat(4990) });
 		messages.push(...Array.from({ length: 63 }, (_, j) => ({ role: 'user', content: `Preserve ${i} prompt ${j}` })));
-		messages.push({ role: 'assistant', content: char.repeat(2495) });
 		separate(i);
 	}
 	const name = 'lookup'.padEnd(64, '_');
@@ -1086,7 +1121,7 @@ test('eight cheap short ranges cannot displace a qualifying recovery batch', asy
 		messages.push(...calls.map(call => ({ role: 'tool', tool_call_id: call.id, content: 'ok' })));
 		separate(batch + 2);
 	}
-	messages[1].content = 'Build failed with E_BUILD_FAILED. '.padEnd(2495, 'A');
+	messages[1].content = 'Build failed with E_BUILD_FAILED. '.padEnd(4990, 'A');
 	messages.push(...Array.from({ length: 12 }, (_, i) => ({ role: 'user', content: `Recent ${i}` })));
 	const req = { session, format: 'openai', body: { model: 'main', messages } };
 	await api({ op: 'configure', summaryModel: 'small' });
@@ -1095,9 +1130,13 @@ test('eight cheap short ranges cannot displace a qualifying recovery batch', asy
 	const before = await detail();
 	const plan = () => api({ ...req, op: 'overflow', proactive: false });
 	const { segments, requiredRefs, sourceTokens } = await plan();
+	// Each report is one range below the per-range floor alone; the pair reaches
+	// the threshold together. No range spans a user turn.
 	assert.equal(segments.length, 2);
-	assert.match(segments[0].content, /A{2450}/);
-	assert.match(segments[1].content, /B{2495}/);
+	assert.match(segments[0].content, /A{4956}/);
+	assert.match(segments[1].content, /B{4990}/);
+	assert(segments.every(segment => !/ user:/.test(segment.content)), 'No segment carries a user turn');
+	assert(segments[0].endId < segments[1].startId, 'Ranges are disjoint and in causal order');
 	assert.deepEqual((await plan()).segments, segments);
 	assert.deepEqual(requiredRefs[segments[0].startId], ['E_BUILD_FAILED']);
 	const revision = api.revision(session);
@@ -1126,7 +1165,7 @@ test('eight cheap short ranges cannot displace a qualifying recovery batch', asy
 	assert.equal((await detail()).blocks.length, 2);
 	const projected = (await api({ ...req, op: 'prepare' })).body.messages;
 	assert.deepEqual(projected.filter(m => typeof m.content === 'string' && m.content.startsWith('Preserve ')), messages.filter(m => typeof m.content === 'string' && m.content.startsWith('Preserve ')));
-	assert.doesNotMatch(JSON.stringify(projected), /A{2495}|B{2495}/);
+	assert.doesNotMatch(JSON.stringify(projected), /A{4956}|B{4990}/);
 	const beforeLate = await detail();
 	await assert.rejects(check('stale part'), /no longer owns this replay revision/);
 	await api({ op: 'summaryAttempt', session, revision, model: 'stale-alias', outcome: 'failed' });

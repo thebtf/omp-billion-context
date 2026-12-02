@@ -59,6 +59,17 @@ const outcomes = ['saved', 'failed', 'skipped'];
 // requested id is recorded, so the dashboard never claims a physical backend.
 const validAlias = value => typeof value === 'string' && Buffer.byteLength(value) <= 256 && value.trim() === value && !/\p{Cc}/u.test(value);
 
+// This build writes no schema marker. Its absence therefore means the format
+// written here; any other value is another build's format, and a record in it
+// must never be replaced by state derived without understanding it.
+const knownSchema = value => {
+	if (value === null || typeof value !== 'object') return false;
+	for (const [key, known] of [['schemaVersion', 1], ['recordVersion', 1], ['format', 'kernel-v1']]) {
+		if (value[key] !== undefined && value[key] !== known) return false;
+	}
+	return true;
+};
+
 const validEffort = value => ['', 'low', 'medium', 'high', 'xhigh'].includes(value);
 
 function summaryView(value) {
@@ -132,6 +143,7 @@ export function createStore(root) {
 	const archives = new Map();
 	const caches = new Map();
 	const passthrough = new Map();
+	const readOnlyRecords = new WeakSet();
 	let loaded;
 	let indexed;
 	let visibility = true;
@@ -198,8 +210,12 @@ export function createStore(root) {
 		await ready();
 		let data;
 		try { data = await readFile(join(dir, id + '.session')); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
-		const record = JSON.parse(data.slice(data.indexOf('\n') + 1));
-		if (record.id !== id) throw new Error('Session identity mismatch');
+		const split = data.indexOf('\n');
+		if (split < 0) throw new Error('Incomplete session record');
+		const header = JSON.parse(data.slice(0, split));
+		const record = JSON.parse(data.slice(split + 1));
+		if (header.id !== id || record.id !== id) throw new Error('Session identity mismatch');
+		if (!knownSchema(header) || !knownSchema(record)) readOnlyRecords.add(record);
 		if (!record.savingsCoverage && Array.isArray(record.state?.blocks)) updateSavings(record);
 		return record;
 	}
@@ -217,6 +233,7 @@ export function createStore(root) {
 	async function recordPassthrough(id, usage, phase) {
 		if (!keyPattern.test(id)) throw new Error('Invalid session ID');
 		await ready();
+		await assertWritable(id);
 		const previous = await readPassthrough(id);
 		if (previous === null) throw new Error('Cannot replace unreadable cache measurements');
 		const record = { cacheStats: structuredClone(previous) };
@@ -232,9 +249,24 @@ export function createStore(root) {
 			return meta.boundary ?? { count: 0, revision: '' };
 		} catch (error) { if (error.code === 'ENOENT') return { count: 0, revision: '' }; throw error; }
 	}
+	// The read paths decide what a caller sees; this decides what may be
+	// destroyed. Writing derives fresh state from a record the caller could not
+	// understand, so an existing record in another build's format — or one this
+	// build cannot even parse — is refused here rather than replaced. The check
+	// sits at the write itself, not at the request that reached it, so no
+	// operation (turn, cache observation, handoff, settings) can grow a bypass.
+	async function assertWritable(id) {
+		let header;
+		try { header = JSON.parse(await readFile(join(dir, id + '.session'), true)); }
+		catch (error) { if (error.code === 'ENOENT') return; throw error; }
+		if (header?.id !== id) throw new Error('Session identity mismatch');
+		if (!knownSchema(header)) throw new Error('Unsupported session record version');
+	}
 	async function put(record) {
 		if (!keyPattern.test(record.id)) throw new Error('Invalid session ID');
 		await ready();
+		if (readOnlyRecords.has(record) || !knownSchema(record)) throw new Error('Unsupported session record version');
+		await assertWritable(record.id);
 		if (!record.savingsCoverage) updateSavings(record);
 		// The confirmed-use count rides the same durable write as the request that
 		// proved it, so a crash cannot leave the receipt ahead of its evidence.
@@ -344,5 +376,5 @@ export function createStore(root) {
 		}
 		return coverage;
 	}
-	return { get, put, boundary, recordPassthrough, dashboard, configure, settings, summaryAttempt, get handoffConsent() { return consent; } };
+	return { get, put, isReadOnly: record => readOnlyRecords.has(record), boundary, recordPassthrough, dashboard, configure, settings, summaryAttempt, get handoffConsent() { return consent; } };
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Three-way parity stand (BILI-034). Usage:
 //   node test/standalone-parity.mjs --case reference [--assets DIR] [--out DIR] [--keep]
-// The judge's contract: `--case reference` proves the baseline, any other name
-// fails, and every branch, turn and received request must be present. A flag
+// The `reference` case proves the baseline; `kernel-version` checks an upgrade. Unknown case names
+// fail, and every branch, turn and received request must be present. A flag
 // the caller writes must carry its own value: `--assets` and `--out` with an
 // empty or missing value are refused instead of falling back to the environment
 // or the working directory, and a value that starts with `--` is accepted when
@@ -10,6 +10,8 @@
 
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import {
 	ParityError, SetupError, SCENARIOS, buildReceipt, createReceiver, loadAssets, runTurn,
 	scratchRoot, selectCase, stamp, startCpa, startStandalone, summariseBranch, validateReceipt, FACTS,
@@ -79,6 +81,15 @@ function checkClientEvidence(branches) {
 }
 
 const options = parseArgs(process.argv.slice(2));
+if (options.case === 'kernel-version') {
+	if (options.assets || options.out || options.keep) throw new ParityError('kernel-version reads its artifact paths from the environment');
+	const cpa = envValue('BILI_TEST_CPA'), library = envValue('BILI_TEST_LIBRARY');
+	if (!cpa || !library) throw new SetupError('BILI_TEST_CPA and BILI_TEST_LIBRARY must point to the local CPA and candidate native library');
+	for (const [file, args] of [['kernel-version.mjs', []], ['smoke.mjs', [cpa, library]]]) {
+		execFileSync(process.execPath, [fileURLToPath(new URL(file, import.meta.url)), ...args], { stdio: 'inherit', windowsHide: true });
+	}
+	process.exit(0);
+}
 const startedAt = new Date().toISOString();
 let exitCode = 0;
 let scratch;

@@ -68,6 +68,35 @@ jobs:
           library=$(python scripts/release.py library --target "$GOOS-$GOARCH")
           go build -buildmode=c-shared -o "$library" .
           python scripts/release.py package --target "$GOOS-$GOARCH" --library "$library" --dist dist
+      - name: Check out the standalone kernel reference
+        if: matrix.os == 'linux'
+        uses: actions/checkout@v4
+        with:
+          repository: ranxianglei/billion-context
+          ref: 459b5d23a5463f280e423ca6139c651b0b2a5430
+          path: .work/tmp/standalone
+          sparse-checkout: kernel
+          persist-credentials: false
+      - name: Check out the previous plugin for rollback
+        if: matrix.os == 'linux'
+        uses: actions/checkout@v4
+        with:
+          ref: d870d2e71357111422b2b3aee60baa5fc4227f07
+          path: .work/tmp/previous-plugin
+          sparse-checkout: kernel
+          persist-credentials: false
+      - name: Verify archive replay and rollback with the standalone reference
+        if: matrix.os == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          reference=.work/tmp/standalone/kernel
+          previous=.work/tmp/previous-plugin
+          npm --prefix "$reference" ci --ignore-scripts --no-audit --no-fund
+          npm --prefix "$reference" run build
+          npm --prefix "$previous" ci --omit=dev --ignore-scripts --no-audit --no-fund
+          python scripts/kernel_vendor.py reference --dist "$reference/dist" --source "$reference" --target .work/tmp/reference-package
+          BILI_REFERENCE_KERNEL=.work/tmp/reference-package BILI_LEGACY_RUNTIME="$previous" node test/kernel-version.mjs
       - name: Verify bundled compression and native replacement through CPA
         shell: bash
         env:
