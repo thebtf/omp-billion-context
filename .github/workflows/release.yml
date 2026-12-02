@@ -141,6 +141,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
@@ -179,6 +181,31 @@ jobs:
               else:
                   raise SystemExit("release verifier accepted an unversioned ZIP member")
           PY
+      - name: Verify the previous release upgrades and can serve a chat under storage pressure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          directory=$(mktemp -d "$RUNNER_TEMP/bili-storage-XXXXXXXX")
+          trap 'rm -rf -- "$directory"' EXIT
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git rev-parse --verify HEAD^1 >/dev/null
+            gate_changes=$(git diff --name-only HEAD^1 HEAD -- .github/workflows/release.yml scripts/stage_storage_gate.py scripts/release_storage_gate.py scripts/release.py)
+            if [[ -n "$gate_changes" ]]; then
+              historical=omp-billion-context_0.6.6_linux_amd64.zip
+              gh release download v0.6.6 --repo "$GITHUB_REPOSITORY" --pattern "$historical" --dir "$directory"
+              python scripts/stage_storage_gate.py --repo "$GITHUB_REPOSITORY" --candidate-archive "$directory/$historical" --assets "$directory/control"
+              python scripts/release_storage_gate.py verify-baseline --assets "$directory/control"
+            fi
+            if git diff --quiet HEAD^1 HEAD -- VERSION; then
+              echo 'No new release version in this PR.'
+              exit 0
+            fi
+          fi
+          candidate=$(python scripts/release.py version)
+          previous=$(python scripts/stage_storage_gate.py --repo "$GITHUB_REPOSITORY" --candidate-archive "dist/omp-billion-context_${candidate}_linux_amd64.zip" --assets "$directory/assets")
+          python scripts/release_storage_gate.py check --assets "$directory/assets" --previous "$previous" --candidate "$candidate"
       - name: Create CPA checksums
         working-directory: dist
         run: sha256sum ./*.zip | sed 's|  \./|  |' > checksums.txt
@@ -189,7 +216,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: package
     runs-on: ubuntu-latest
     permissions:

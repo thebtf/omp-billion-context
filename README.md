@@ -119,4 +119,6 @@ Run `go test ./...`, `node --test test/kernel.mjs`, `node test/webui-storage.mjs
 4. The workflow runs Go tests and the real CPA lifecycle smoke on all three platforms. It verifies the actual asset names and ZIP members together and checks rejection of a bad tag and an unversioned member.
 5. Before publication, the workflow checks the tag, all three packages, and their checksums again. It publishes those verified assets through GitHub Releases. It does not install or deploy them to a running CPA instance.
 
-To verify collected packages without publishing, run `python scripts/release.py verify --dist dist --tag v<VERSION>`.
+A version-changing PR, a manual release rehearsal, and the tag build also test the Linux package against the previous published stable release on CPA 8.1.11. The check warms the old version with a real synthetic conversation, upgrades it, and continues the same conversation. It repeats the upgrade with only the session volume out of space. The client must receive its answer from one local provider call. The original session must survive, and the plugin must resume writing when space returns. A registered plugin, or a successful retry after a failed turn, does not pass this check. Failure prevents publication. No external model is involved.
+
+To verify collected package structure without publishing, run `python scripts/release.py verify --dist dist --tag v<VERSION>`. Use the manual **Build CPA plugin** workflow for the full storage rehearsal; it does not publish a release when run against a branch.
