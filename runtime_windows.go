@@ -62,6 +62,40 @@ func unlockRuntime(file *os.File) {
 	C.bili_unlock(C.uintptr_t(file.Fd()))
 }
 
+// Windows system error codes not exported by package syscall.
+// Values match golang.org/x/sys/windows/zerrors_windows.go.
+const (
+	errorWriteProtect      syscall.Errno = 19
+	errorSharingViolation  syscall.Errno = 32
+	errorLockViolation     syscall.Errno = 33
+	errorHandleDiskFull    syscall.Errno = 39
+	errorDiskFull          syscall.Errno = 112
+	errorDiskQuotaExceeded syscall.Errno = 1295
+)
+
+// storageFullErrno is this OS's "no space" code for a failed write, used by tests.
+func storageFullErrno() syscall.Errno {
+	return errorDiskFull
+}
+
+// storageRefusal names a session-store refusal from its Windows error code. A
+// full volume is reported only when the caller proved it owned the store with a
+// write probe: ERROR_HANDLE_DISK_FULL can also come from opening the lock file,
+// where this process owns nothing yet.
+func storageRefusal(errno syscall.Errno, proven bool) error {
+	switch errno {
+	case errorDiskFull, errorHandleDiskFull, errorDiskQuotaExceeded:
+		if proven {
+			return errSessionStoreFull
+		}
+	case syscall.ERROR_ACCESS_DENIED, errorWriteProtect, syscall.ERROR_PRIVILEGE_NOT_HELD:
+		return errSessionStoreDenied
+	case errorSharingViolation, errorLockViolation:
+		return errSessionStoreBusy
+	}
+	return nil
+}
+
 // Share denial survives a parent-only crash until the child closes its copy. LockFileEx is process-owned.
 func trySessionLease(path string) (*os.File, error) {
 	abs, err := filepath.Abs(path)

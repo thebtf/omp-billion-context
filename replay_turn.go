@@ -41,6 +41,11 @@ func (t *kernelTurn) replayProof(ctx context.Context) (*replayProof, error) {
 
 // Forward once without changing the verified branch. Usage is kept outside its record.
 func (t *kernelTurn) forwardReplay(ctx context.Context, emit func([]byte) error, handoffTurn string) ([]byte, *rpcError) {
+	call, settle := t.p.cacheObserved(ctx, t.session, t.req.Format, "passthrough", "", nil, nil, t.p.call)
+	return t.sendReplay(ctx, emit, handoffTurn, call, settle)
+}
+
+func (t *kernelTurn) sendReplay(ctx context.Context, emit func([]byte) error, handoffTurn string, call hostCall, settle func(bool)) ([]byte, *rpcError) {
 	var transport struct {
 		Model  string
 		Stream bool
@@ -56,9 +61,10 @@ func (t *kernelTurn) forwardReplay(ctx context.Context, emit func([]byte) error,
 	if transport.Stream {
 		method = hostModelExecuteStream
 	}
-	call, settle := t.p.cacheObserved(ctx, t.session, t.req.Format, "passthrough", "", nil, nil, t.p.call)
 	completed := false
-	defer func() { settle(completed) }()
+	if settle != nil {
+		defer func() { settle(completed) }()
+	}
 	if failure := call(method, t.request(t.original, transport.Stream), &res); failure != nil {
 		return nil, failure
 	}
