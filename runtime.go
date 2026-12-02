@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -35,7 +34,14 @@ var (
 	errEngineExited   = errors.New("bundled billion-context engine exited")
 	errRuntimeStorage = errors.New("cannot locate persistent CPA plugins storage from the native library path")
 	errRuntimeCorrupt = errors.New("installed runtime is incomplete or corrupt")
-	errSessionStore   = errors.New("shared session store is unavailable")
+	// The class covers every refusal to open the durable session store. The
+	// three specific classes below say which refusal it was, so a caller can act
+	// on a full volume or a busy writer without parsing messages. Each specific
+	// message keeps the general wording: an operator and the release gate read it.
+	errSessionStore       = errors.New("shared session store is unavailable")
+	errSessionStoreFull   = errors.New("shared session store is unavailable: storage is full")
+	errSessionStoreDenied = errors.New("shared session store is unavailable: write access denied")
+	errSessionStoreBusy   = errors.New("shared session store is unavailable: held by another writer")
 )
 
 type runtimeManifest struct {
@@ -143,10 +149,51 @@ type sessionStore struct {
 	once sync.Once
 }
 
+// sessionStoreError keeps the refusal class, the real OS errno and a path-free
+// reason apart. The client sees a class, the caller can inspect the errno, and
+// no directory of the CPA process leaks into the message.
+type sessionStoreError struct {
+	class error
+	errno syscall.Errno
+	why   string
+}
+
+func (e *sessionStoreError) Error() string {
+	if e.why == "" {
+		return e.class.Error()
+	}
+	return e.class.Error() + ": " + e.why
+}
+
+// Unwrap reports the general class as well, so every claim failure answers
+// errors.Is(err, errSessionStore) and a specific one answers its own sentinel.
+func (e *sessionStoreError) Unwrap() []error {
+	if e.errno == 0 {
+		return []error{errSessionStore, e.class}
+	}
+	return []error{errSessionStore, e.class, e.errno}
+}
+
+// newSessionStoreError names why the store could not be opened. The full-volume
+// class needs a write probe inside the durable directory: a failed lock open
+// does not prove that this process owns the store, so it stays generic.
+func newSessionStoreError(cause error, proven bool) error {
+	failure := &sessionStoreError{class: errSessionStore}
+	var errno syscall.Errno
+	if errors.As(cause, &errno) {
+		failure.errno = errno
+		if class := storageRefusal(errno, proven); class != nil {
+			failure.class = class
+		}
+		failure.why = errno.Error()
+	}
+	return failure
+}
+
 func claimSessionStore(ctx context.Context, dataRoot string, wait time.Duration) (*sessionStore, error) {
 	directory := filepath.Join(dataRoot, "sessions")
 	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return nil, fmt.Errorf("%w: %v", errSessionStore, err)
+		return nil, newSessionStoreError(err, false)
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
@@ -159,17 +206,12 @@ func claimSessionStore(ctx context.Context, dataRoot string, wait time.Duration)
 		}
 		lock, err := trySessionLease(path)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", errSessionStore, err)
+			return nil, newSessionStoreError(err, false)
 		}
 		if lock != nil {
-			probe, err := os.CreateTemp(directory, ".write-check-*")
-			if err == nil {
-				_, writeErr := probe.Write([]byte{0})
-				err = errors.Join(writeErr, probe.Close(), os.Remove(probe.Name()))
-			}
-			if err != nil {
+			if err := probeSessionStore(directory); err != nil {
 				_ = lock.Close()
-				return nil, fmt.Errorf("%w: %v", errSessionStore, err)
+				return nil, err
 			}
 			return &sessionStore{dir: directory, lock: lock}, nil
 		}
@@ -178,10 +220,30 @@ func claimSessionStore(ctx context.Context, dataRoot string, wait time.Duration)
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			return nil, fmt.Errorf("%w: %v", errSessionStore, waitCtx.Err())
+			return nil, &sessionStoreError{class: errSessionStoreBusy, why: waitCtx.Err().Error()}
 		case <-ticker.C:
 		}
 	}
+}
+
+// probeSessionStore proves the durable directory accepts a file while the
+// caller holds the lease. Its refusals are the only ones allowed to carry the
+// full-volume class, because only here is this process the store's writer.
+func probeSessionStore(directory string) error {
+	probe, err := os.CreateTemp(directory, ".write-check-*")
+	if err != nil {
+		return newSessionStoreError(err, true)
+	}
+	name := probe.Name()
+	_, writeErr := probe.Write([]byte{0})
+	closeErr := probe.Close()
+	removeErr := os.Remove(name)
+	for _, failure := range []error{writeErr, closeErr, removeErr} {
+		if failure != nil {
+			return newSessionStoreError(failure, true)
+		}
+	}
+	return nil
 }
 
 // release hands the directory to the next writer and must run only after the
@@ -333,6 +395,13 @@ func (e *engineStartupError) Error() string {
 		reason = errRuntimeStorage.Error()
 	case errors.Is(e.cause, errRuntimeCorrupt):
 		reason = errRuntimeCorrupt.Error()
+	case errors.Is(e.cause, errSessionStoreFull), errors.Is(e.cause, errSessionStoreDenied), errors.Is(e.cause, errSessionStoreBusy):
+		var refusal *sessionStoreError
+		if errors.As(e.cause, &refusal) {
+			reason = refusal.class.Error()
+		} else {
+			reason = errSessionStore.Error()
+		}
 	case errors.Is(e.cause, errSessionStore):
 		reason = errSessionStore.Error()
 	case errors.Is(e.cause, context.DeadlineExceeded):

@@ -56,6 +56,26 @@ func unlockRuntime(file *os.File) {
 	C.bili_unlock(C.int(file.Fd()))
 }
 
+// storageFullErrno is this OS's "no space" code for a failed write, used by tests.
+func storageFullErrno() syscall.Errno {
+	return syscall.ENOSPC
+}
+
+// storageRefusal names a session-store refusal from its errno. A full volume is
+// reported only when the caller proved it owned the store with a write probe;
+// the same errno from opening the lock file stays a generic refusal.
+func storageRefusal(errno syscall.Errno, proven bool) error {
+	switch errno {
+	case syscall.ENOSPC, syscall.EDQUOT:
+		if proven {
+			return errSessionStoreFull
+		}
+	case syscall.EACCES, syscall.EPERM, syscall.EROFS:
+		return errSessionStoreDenied
+	}
+	return nil
+}
+
 func trySessionLease(path string) (*os.File, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {

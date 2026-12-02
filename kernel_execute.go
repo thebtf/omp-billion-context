@@ -446,6 +446,12 @@ func (t *kernelTurn) auxiliaryRequest(body []byte, model string, stream bool) ho
 func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, *rpcError) {
 	proof, err := t.replayProof(ctx)
 	if err != nil {
+		var startup *engineStartupError
+		if errors.As(err, &startup) && startup.stage == "storage" && errors.Is(startup, errSessionStoreFull) && len(t.groups) == 0 && smallTextReplay(t.req.Format, t.req.OriginalRequest, t.original) {
+			// The worker never started and nothing has reached the provider. Keep the
+			// session lock, but do not start the unavailable worker again for usage.
+			return t.sendReplay(ctx, emit, "", t.p.call, nil)
+		}
 		return nil, engineFailure(err)
 	}
 	if proof == nil {
