@@ -103,6 +103,7 @@ type plugin struct {
 	streams            sync.WaitGroup
 	streamCount        int
 	streamIdle         chan struct{}
+	incidents          incidentWindow
 	skips              skipReport
 	protectedFallbacks atomic.Uint64
 }
@@ -113,7 +114,7 @@ func newPlugin(call hostCall) *plugin {
 	ctx, cancel := context.WithCancel(context.Background())
 	idle := make(chan struct{})
 	close(idle)
-	return &plugin{call: call, ctx: ctx, cancel: cancel, startEngine: startEngine, streamIdle: idle}
+	return &plugin{incidents: newIncidentWindow(), call: call, ctx: ctx, cancel: cancel, startEngine: startEngine, streamIdle: idle}
 }
 
 func (p *plugin) runningEngine(ctx context.Context) (engine, error) {

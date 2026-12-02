@@ -81,6 +81,9 @@ func (p *plugin) handleManagement(raw []byte) managementResponse {
 	if len(req.Query) != 1 || len(values) != 1 {
 		return managementError(http.StatusBadRequest, "Choose one dashboard resource")
 	}
+	if req.Method == http.MethodGet && values[0] == "/diagnostics" {
+		return p.incidents.response()
+	}
 	if req.Method == http.MethodGet && values[0] == innerRoute {
 		return p.bypassSummary()
 	}

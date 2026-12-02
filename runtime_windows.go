@@ -78,22 +78,20 @@ func storageFullErrno() syscall.Errno {
 	return errorDiskFull
 }
 
-// storageRefusal names a session-store refusal from its Windows error code. A
-// full volume is reported only when the caller proved it owned the store with a
-// write probe: ERROR_HANDLE_DISK_FULL can also come from opening the lock file,
-// where this process owns nothing yet.
-func storageRefusal(errno syscall.Errno, proven bool) error {
+func storageReason(errno syscall.Errno) string {
 	switch errno {
-	case errorDiskFull, errorHandleDiskFull, errorDiskQuotaExceeded:
-		if proven {
-			return errSessionStoreFull
-		}
-	case syscall.ERROR_ACCESS_DENIED, errorWriteProtect, syscall.ERROR_PRIVILEGE_NOT_HELD:
-		return errSessionStoreDenied
+	case errorDiskFull, errorHandleDiskFull:
+		return "full"
+	case errorDiskQuotaExceeded:
+		return "quota"
+	case errorWriteProtect:
+		return "readonly"
+	case syscall.ERROR_ACCESS_DENIED, syscall.ERROR_PRIVILEGE_NOT_HELD:
+		return "denied"
 	case errorSharingViolation, errorLockViolation:
-		return errSessionStoreBusy
+		return "busy"
 	}
-	return nil
+	return "unknown"
 }
 
 // Share denial survives a parent-only crash until the child closes its copy. LockFileEx is process-owned.

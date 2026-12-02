@@ -61,19 +61,20 @@ func storageFullErrno() syscall.Errno {
 	return syscall.ENOSPC
 }
 
-// storageRefusal names a session-store refusal from its errno. A full volume is
-// reported only when the caller proved it owned the store with a write probe;
-// the same errno from opening the lock file stays a generic refusal.
-func storageRefusal(errno syscall.Errno, proven bool) error {
+func storageReason(errno syscall.Errno) string {
 	switch errno {
-	case syscall.ENOSPC, syscall.EDQUOT:
-		if proven {
-			return errSessionStoreFull
-		}
-	case syscall.EACCES, syscall.EPERM, syscall.EROFS:
-		return errSessionStoreDenied
+	case syscall.ENOSPC:
+		return "full"
+	case syscall.EDQUOT:
+		return "quota"
+	case syscall.EROFS:
+		return "readonly"
+	case syscall.EACCES, syscall.EPERM:
+		return "denied"
+	case syscall.EIO:
+		return "io"
 	}
-	return nil
+	return "unknown"
 }
 
 func trySessionLease(path string) (*os.File, error) {

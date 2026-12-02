@@ -59,6 +59,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             python scripts/release.py check-tag --tag "$GITHUB_REF_NAME"
           fi
+          python -B -m unittest discover -s test -p test_capture_incidents.py
           python scripts/kernel_vendor.py verify
           npm ci --offline --omit=dev --ignore-scripts --no-audit --no-fund
           python scripts/package_runtime.py --target "$GOOS-$GOARCH"
