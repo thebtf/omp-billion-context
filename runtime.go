@@ -153,9 +153,10 @@ type sessionStore struct {
 // reason apart. The client sees a class, the caller can inspect the errno, and
 // no directory of the CPA process leaks into the message.
 type sessionStoreError struct {
-	class error
-	errno syscall.Errno
-	why   string
+	operation string
+	class     error
+	errno     syscall.Errno
+	why       string
 }
 
 func (e *sessionStoreError) Error() string {
@@ -174,10 +175,23 @@ func (e *sessionStoreError) Unwrap() []error {
 	return []error{errSessionStore, e.class, e.errno}
 }
 
-// newSessionStoreError names why the store could not be opened. The full-volume
-// class needs a write probe inside the durable directory: a failed lock open
-// does not prove that this process owns the store, so it stays generic.
-func newSessionStoreError(cause error, proven bool) error {
+// Only a probe under the lease can authorize a degraded relay. An ENOSPC on
+// the lock file is diagnostic evidence, but not proof of store ownership.
+func storageRefusal(errno syscall.Errno, proven bool) error {
+	switch storageReason(errno) {
+	case "full", "quota":
+		if proven {
+			return errSessionStoreFull
+		}
+	case "denied", "readonly":
+		return errSessionStoreDenied
+	case "busy":
+		return errSessionStoreBusy
+	}
+	return nil
+}
+
+func newSessionStoreError(cause error, proven bool) *sessionStoreError {
 	failure := &sessionStoreError{class: errSessionStore}
 	var errno syscall.Errno
 	if errors.As(cause, &errno) {
@@ -190,10 +204,16 @@ func newSessionStoreError(cause error, proven bool) error {
 	return failure
 }
 
+func storageOperation(operation string, err error, proven bool) *sessionStoreError {
+	failure := newSessionStoreError(err, proven)
+	failure.operation = operation
+	return failure
+}
+
 func claimSessionStore(ctx context.Context, dataRoot string, wait time.Duration) (*sessionStore, error) {
 	directory := filepath.Join(dataRoot, "sessions")
 	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return nil, newSessionStoreError(err, false)
+		return nil, storageOperation("mkdir_sessions", err, false)
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
@@ -206,7 +226,7 @@ func claimSessionStore(ctx context.Context, dataRoot string, wait time.Duration)
 		}
 		lock, err := trySessionLease(path)
 		if err != nil {
-			return nil, newSessionStoreError(err, false)
+			return nil, storageOperation("open_lease", err, false)
 		}
 		if lock != nil {
 			if err := probeSessionStore(directory); err != nil {
@@ -220,7 +240,7 @@ func claimSessionStore(ctx context.Context, dataRoot string, wait time.Duration)
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			return nil, &sessionStoreError{class: errSessionStoreBusy, why: waitCtx.Err().Error()}
+			return nil, &sessionStoreError{operation: "wait_lease", class: errSessionStoreBusy, why: waitCtx.Err().Error()}
 		case <-ticker.C:
 		}
 	}
@@ -232,16 +252,20 @@ func claimSessionStore(ctx context.Context, dataRoot string, wait time.Duration)
 func probeSessionStore(directory string) error {
 	probe, err := os.CreateTemp(directory, ".write-check-*")
 	if err != nil {
-		return newSessionStoreError(err, true)
+		return storageOperation("create_probe", err, true)
 	}
 	name := probe.Name()
 	_, writeErr := probe.Write([]byte{0})
 	closeErr := probe.Close()
 	removeErr := os.Remove(name)
-	for _, failure := range []error{writeErr, closeErr, removeErr} {
-		if failure != nil {
-			return newSessionStoreError(failure, true)
-		}
+	if writeErr != nil {
+		return storageOperation("write_probe", writeErr, true)
+	}
+	if closeErr != nil {
+		return storageOperation("close_probe", closeErr, true)
+	}
+	if removeErr != nil {
+		return storageOperation("remove_probe", removeErr, true)
 	}
 	return nil
 }

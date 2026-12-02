@@ -39,6 +39,31 @@ Open **Billion Context** in CPA Management Center and enter the CPA **management
 - **Router priority:** acknowledge the reminder to hide it in this browser. This changes only the notice. To change the actual order, edit plugin priorities in CPA.
 - **Lock dashboard:** removes the saved management key from this browser and returns to the login screen. It does not disable the plugin, revoke the key at CPA or delete conversations. Language and notice dismissal are separate browser preferences.
 
+### Diagnosing session storage failures
+
+Open **Diagnostics** in the plugin panel, even if Overview cannot read compression storage. For a refusal containing `[bili:<generation>:<number>]`, find the same reference there. It identifies one execution by this plugin. The operation and reason come from the failing session-store step. If the OS supplied an error number, the receipt preserves that number and platform even for an unrecognized cause. `model_callbacks` counts calls submitted by bili to CPA, not provider acceptance, billing, or delivery to the client. A pending or interrupted callback is not a successful reply. If available, the full CPA trace ID can link the execution to a host trace. Do not join requests on timing or a short access-log ID alone.
+
+The native management read does not start Node or probe the disk. Its in-memory window contains the last 128 **transitions** for client turns that encountered a storage startup error. It excludes requests bypassing bili, unrelated gateway errors and dashboard-only failures. Zero records means no such transition is present in this window. A reload that creates a new generation starts an empty window; disabled or unreachable is not an empty snapshot. No prompts, session identifiers, API keys, headers or filesystem paths are captured.
+
+To retain evidence across restarts, run the optional [local collector](scripts/capture_incidents.py) on a machine outside CPA with Python 3 and a private output directory. Set `BILI_MANAGEMENT_KEY` in its environment, then run `python scripts/capture_incidents.py --base-url https://YOUR-CPA-HOST --output bili-incidents.capture`. Add `--once` for a single observation. Read the resulting SQLite archive offline with `python scripts/capture_incidents.py --output bili-incidents.capture --show`. It only reads the authenticated diagnostics snapshot; it never sends model traffic. A collector that was offline cannot recover overwritten transitions or the tail of an unloaded generation. Keep the diagnostics file inside your own operational environment.
+
+For a host-wide incident, keep the CPA access log as a separate observation. To compare filesystems at the time of a failure on Linux, run the following **inside the CPA container**, using the actual session, log and auth directories from your deployment as arguments. The output contains only a logical label, device number, available blocks, block size and free inodes. The same device number is not proof of a shared quota. A later reading is not evidence that the disk had space during an earlier error.
+
+```sh
+probe() {
+  label=$1; dir=$2
+  if device=$(stat -Lc '%d' -- "$dir" 2>/dev/null) && space=$(stat -f -c 'available_blocks=%a block_bytes=%S free_inodes=%d' -- "$dir" 2>/dev/null); then
+    printf '%s device=%s %s\n' "$label" "$device" "$space"
+  else
+    printf '%s unavailable\n' "$label"
+  fi
+}
+probe sessions /CLIProxyAPI/plugins/omp-billion-context/sessions
+probe logs /CLIProxyAPI/logs
+probe auth /root/.cli-proxy-api
+probe auth_logs /root/.cli-proxy-api/logs
+```
+
 ## Runtime and history
 
 The native library contains a pinned Node interpreter, our private worker, the standalone [acp-kernel](https://github.com/ranxianglei/acp-kernel) library and license notices. Go calls the worker over private standard input/output. Only CPA calls providers. There is no model gateway, HTTP listener, second set of provider credentials or runtime download to configure.

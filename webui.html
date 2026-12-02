@@ -2040,6 +2040,124 @@
 			color: var(--bad);
 		}
 
+		.diag-summary {
+			margin: 1rem 0 0;
+			padding: .85rem 1rem;
+			border-inline-start: 3px solid var(--accent);
+			background: var(--plane-2);
+		}
+
+		.diag-summary-label {
+			margin: 0;
+			color: var(--ink-3);
+			font-size: .75rem;
+			font-weight: 600;
+			letter-spacing: .05em;
+			text-transform: uppercase;
+		}
+
+		.diag-summary-line {
+			margin: .3rem 0 0;
+			color: var(--ink);
+			font-size: 1.0625rem;
+			font-weight: 560;
+			line-height: 1.45;
+			letter-spacing: -.008em;
+			max-width: 72ch;
+		}
+
+		.diag-summary-ref {
+			margin: .4rem 0 0;
+			color: var(--ink-2);
+			font-size: .8125rem;
+			max-width: 72ch;
+		}
+
+		.diag-details {
+			margin: 1.25rem 0 0;
+			padding-top: .9rem;
+			border-top: 1px solid var(--rule);
+		}
+
+		.diag-details>summary {
+			color: var(--accent);
+			font-size: .875rem;
+			cursor: pointer;
+		}
+
+		.diag-details[open]>summary {
+			margin-bottom: .5rem;
+		}
+
+		.diag-facts {
+			display: flex;
+			flex-wrap: wrap;
+			gap: .35rem 2rem;
+			margin: 1rem 0 0;
+			color: var(--ink-2);
+			font-size: .875rem;
+		}
+
+		.diag-facts div {
+			display: flex;
+			gap: .4rem;
+		}
+
+		.diag-facts dt {
+			color: var(--ink-3);
+		}
+
+		.diag-facts dd {
+			margin: 0;
+			color: var(--ink);
+			font-variant-numeric: tabular-nums;
+		}
+
+		.diag-table {
+			margin-top: .8rem;
+			overflow-x: auto;
+		}
+
+		/* The callbacks column ends flush against the trace column, so the last
+		   column carries the gap that the others get from the padding before it. */
+		.diag-table th:last-child,
+		.diag-table td:last-child {
+			padding-inline-start: 1.1rem;
+		}
+
+		.diag-snapshot {
+			display: block;
+			width: 100%;
+			max-height: 14rem;
+			margin: .9rem 0 0;
+			padding: .8rem .9rem;
+			border: 1px solid var(--control-line);
+			border-radius: 2px;
+			background: var(--input);
+			color: var(--ink);
+			font: .8125rem/1.6 var(--mono);
+			white-space: pre-wrap;
+			overflow-wrap: anywhere;
+			overflow: auto;
+			resize: vertical;
+		}
+
+		.diag-os {
+			display: block;
+			margin-top: .15rem;
+			color: var(--ink-2);
+			font: .75rem/1.4 var(--mono);
+			white-space: nowrap;
+		}
+
+		.diag-actions {
+			display: flex;
+			align-items: center;
+			flex-wrap: wrap;
+			gap: .6rem 1rem;
+			margin-top: .65rem;
+		}
+
 		.setting-group+.setting-group {
 			margin-top: 1.5rem;
 			padding-top: 1.25rem;
@@ -2620,6 +2738,71 @@
 					'error.read': 'The dashboard could not read that view. Reload and try again.',
 					'error.status': 'Could not load this view (HTTP {status}). Try again.',
 					'error.offline': 'Could not connect to CPA. Check that CPA is running, then try again.',
+					'diagnostics.heading': 'Diagnostics',
+					'diagnostics.summaryLabel': 'Latest receipt',
+					'diagnostics.summaryEmpty': 'No storage-failure receipt in this window.',
+					'diagnostics.summaryEmptyNote': 'That does not prove there were no failures: the window starts with this run and holds only what bili recorded at the storage boundary.',
+					'diagnostics.summaryLine': '{operation} — {reason}. {outcome}',
+					'diagnostics.summaryRef': 'Quote this receipt in a report',
+					'diagnostics.details': 'What this window shows, and what it does not',
+					'diagnostics.op.mkdir_sessions': 'Creating the sessions directory',
+					'diagnostics.op.open_lease': 'Opening the turn record',
+					'diagnostics.op.wait_lease': 'Waiting for the turn record',
+					'diagnostics.op.create_probe': 'Creating the check file',
+					'diagnostics.op.write_probe': 'Writing the check file',
+					'diagnostics.op.close_probe': 'Closing the check file',
+					'diagnostics.op.remove_probe': 'Removing the check file',
+					'diagnostics.op.unknown': 'A storage operation that was not reported',
+					'diagnostics.reason.full': 'the filesystem reported no space for this operation',
+					'diagnostics.reason.quota': 'the disk quota was reached',
+					'diagnostics.reason.denied': 'permission denied',
+					'diagnostics.reason.readonly': 'the filesystem is read-only',
+					'diagnostics.reason.busy': 'the filesystem was busy',
+					'diagnostics.reason.io': 'an I/O error',
+					'diagnostics.reason.unknown': 'the system did not report a reason',
+					'diagnostics.outcome.refused': 'Bili made no model call.',
+					'diagnostics.outcome.pending': 'Bili had not started a model call at this point.',
+					'diagnostics.outcome.dispatching': 'The request is being sent to CPA; there is no result yet.',
+					'diagnostics.outcome.relayed': 'The request reached the model call.',
+					'diagnostics.outcome.relay_failed': 'The request failed during the model call.',
+					'diagnostics.outcome.unknown': 'The outcome of that request was not recorded.',
+					'diagnostics.lead': 'Receipts that bili writes where a storage operation failed. This view reads them through CPA’s management API and needs neither the compression worker nor the sessions volume nor CPA logs.',
+					'diagnostics.window': 'Fixed window: the newest 128 receipts of this run. Receipts that no longer fit are counted as overwritten and are not listed.',
+					'diagnostics.generationNote': 'A reload or a restart starts a new run with its own numbering. Earlier receipts are not carried over, so a number from one run cannot be paired with another.',
+					'diagnostics.overwrittenNote': '{n} older receipts were overwritten and are no longer listed.',
+					'diagnostics.empty': 'No storage-failure receipt in this window.',
+					'diagnostics.emptyNote': 'An empty window is not proof that no failure happened. It covers only the time since this run started, and only the failures bili recorded at the storage boundary.',
+					'diagnostics.unknownNote': 'pending, dispatching and unknown mean the call never reached a final result. refused, relayed and relay_failed are final. Model callbacks count the actual calls into CPA from that execution; they do not show whether a provider accepted them.',
+					'diagnostics.outcomeNote': 'A final outcome is not evidence that the end client received a reply.',
+					'diagnostics.generation': 'Run',
+					'diagnostics.started': 'Started',
+					'diagnostics.oldest': 'Oldest receipt',
+					'diagnostics.newest': 'Newest receipt',
+					'diagnostics.overwritten': 'Overwritten',
+					'diagnostics.events': 'Receipts in this window',
+					'diagnostics.time': 'Time',
+					'diagnostics.ref': 'Receipt',
+					'diagnostics.protocol': 'Protocol',
+					'diagnostics.stream': 'Stream',
+					'diagnostics.operation': 'Operation',
+					'diagnostics.reason': 'Reason',
+					'diagnostics.outcome': 'Outcome',
+					'diagnostics.callbacks': 'Model callbacks',
+					'diagnostics.trace': 'Trace ID',
+					'diagnostics.osHelp': 'System error recorded with this reason: the operating system and its numeric code. A reason such as unknown with a code here names what the operating system itself reported.',
+					'diagnostics.yes': 'Yes',
+					'diagnostics.no': 'No',
+					'diagnostics.unknown': 'unknown',
+					'diagnostics.snapshot': 'Snapshot for support',
+					'diagnostics.snapshotHelp': 'This JSON holds only the fields shown above: no keys, no messages, no file names and no user identifiers. Copy it and send it with a report.',
+					'diagnostics.copy': 'Copy JSON',
+					'diagnostics.copied': 'Copied to the clipboard.',
+					'diagnostics.copyFailed': 'The browser did not allow the copy. Select the text above and copy it yourself.',
+					'diagnostics.copyUnavailable': 'This browser cannot copy automatically. Select the text above and copy it yourself.',
+					'diagnostics.unreadable': 'CPA answered, but the diagnostics snapshot was not readable. This is not zero failures.',
+					'diagnostics.login': 'Open diagnostics',
+					'diagnostics.loginNote': 'Use this when the overview does not open: it reads only the diagnostics snapshot.',
+					'diagnostics.loading': 'Reading the diagnostics snapshot…',
 					'retry': 'Try again',
 					'credit.text': 'Compression is provided by the acp-kernel library.',
 					'credit.link': 'acp-kernel on GitHub',
@@ -2919,6 +3102,71 @@
 					'error.read': 'Панель не смогла прочитать этот вид. Перезагрузите страницу и повторите попытку.',
 					'error.status': 'Не удалось загрузить вид (HTTP {status}). Повторите попытку.',
 					'error.offline': 'Не удалось подключиться к CPA. Проверьте, что CPA запущен, и повторите попытку.',
+					'diagnostics.heading': 'Диагностика',
+					'diagnostics.summaryLabel': 'Последняя квитанция',
+					'diagnostics.summaryEmpty': 'В этом окне нет квитанций отказа хранилища.',
+					'diagnostics.summaryEmptyNote': 'Это не доказывает, что сбоев не было: окно начинается с этого запуска и содержит только то, что bili записал на границе хранилища.',
+					'diagnostics.summaryLine': '{operation}: {reason}. {outcome}',
+					'diagnostics.summaryRef': 'Укажите эту квитанцию в обращении',
+					'diagnostics.details': 'Что показывает это окно, а что нет',
+					'diagnostics.op.mkdir_sessions': 'Создание каталога сессий',
+					'diagnostics.op.open_lease': 'Открытие записи хода',
+					'diagnostics.op.wait_lease': 'Ожидание записи хода',
+					'diagnostics.op.create_probe': 'Создание проверочного файла',
+					'diagnostics.op.write_probe': 'Запись проверочного файла',
+					'diagnostics.op.close_probe': 'Закрытие проверочного файла',
+					'diagnostics.op.remove_probe': 'Удаление проверочного файла',
+					'diagnostics.op.unknown': 'Операция хранилища без указания',
+					'diagnostics.reason.full': 'файловая система сообщила, что для этой операции нет места',
+					'diagnostics.reason.quota': 'достигнута квота диска',
+					'diagnostics.reason.denied': 'нет прав доступа',
+					'diagnostics.reason.readonly': 'файловая система только для чтения',
+					'diagnostics.reason.busy': 'файловая система была занята',
+					'diagnostics.reason.io': 'ошибка ввода-вывода',
+					'diagnostics.reason.unknown': 'система не сообщила причину',
+					'diagnostics.outcome.refused': 'bili не вызывал модель.',
+					'diagnostics.outcome.pending': 'На этот момент bili ещё не начал вызов модели.',
+					'diagnostics.outcome.dispatching': 'Запрос отправляется в CPA; результата пока нет.',
+					'diagnostics.outcome.relayed': 'Запрос дошёл до вызова модели.',
+					'diagnostics.outcome.relay_failed': 'Запрос не удался во время вызова модели.',
+					'diagnostics.outcome.unknown': 'Исход этого запроса не записан.',
+					'diagnostics.lead': 'Квитанции, которые bili пишет там, где отказала операция хранилища. Этот вид читает их через management API CPA и не требует ни worker сжатия, ни тома сессий, ни журналов CPA.',
+					'diagnostics.window': 'Фиксированное окно: последние 128 квитанций этого запуска. Квитанции, которые не поместились, считаются перезаписанными и не показываются.',
+					'diagnostics.generationNote': 'Перезагрузка или перезапуск начинает новый запуск со своей нумерацией. Прежние квитанции не переносятся, поэтому номер одного запуска нельзя сопоставить с другим.',
+					'diagnostics.overwrittenNote': 'Перезаписано и больше не показано: {n}.',
+					'diagnostics.empty': 'В этом окне нет квитанций отказа хранилища.',
+					'diagnostics.emptyNote': 'Пустое окно не доказывает, что сбоев не было. Оно покрывает только время с начала этого запуска и только отказы, которые bili записал на границе хранилища.',
+					'diagnostics.unknownNote': 'pending, dispatching и unknown означают, что вызов не дошёл до окончательного результата. refused, relayed и relay_failed окончательны. Счётчик вызовов модели считает фактические вызовы в CPA из этого исполнения; принял ли их провайдер, он не показывает.',
+					'diagnostics.outcomeNote': 'Окончательный исход не доказывает, что конечный клиент получил ответ.',
+					'diagnostics.generation': 'Запуск',
+					'diagnostics.started': 'Начат',
+					'diagnostics.oldest': 'Самая старая квитанция',
+					'diagnostics.newest': 'Самая новая квитанция',
+					'diagnostics.overwritten': 'Перезаписано',
+					'diagnostics.events': 'Квитанции в этом окне',
+					'diagnostics.time': 'Время',
+					'diagnostics.ref': 'Квитанция',
+					'diagnostics.protocol': 'Протокол',
+					'diagnostics.stream': 'Поток',
+					'diagnostics.operation': 'Операция',
+					'diagnostics.reason': 'Причина',
+					'diagnostics.outcome': 'Исход',
+					'diagnostics.callbacks': 'Вызовы модели',
+					'diagnostics.trace': 'Trace ID',
+					'diagnostics.osHelp': 'Системная ошибка, записанная вместе с этой причиной: операционная система и её числовой код. Причина вида unknown с кодом здесь называет то, что сообщила сама операционная система.',
+					'diagnostics.yes': 'Да',
+					'diagnostics.no': 'Нет',
+					'diagnostics.unknown': 'неизвестно',
+					'diagnostics.snapshot': 'Снимок для поддержки',
+					'diagnostics.snapshotHelp': 'В этом JSON только поля, показанные выше: ни ключей, ни сообщений, ни имён файлов, ни пользовательских идентификаторов. Скопируйте его и приложите к обращению.',
+					'diagnostics.copy': 'Скопировать JSON',
+					'diagnostics.copied': 'Скопировано в буфер обмена.',
+					'diagnostics.copyFailed': 'Браузер не разрешил копирование. Выделите текст выше и скопируйте его сами.',
+					'diagnostics.copyUnavailable': 'Этот браузер не умеет копировать сам. Выделите текст выше и скопируйте его сами.',
+					'diagnostics.unreadable': 'CPA ответил, но снимок диагностики не читается. Это не нули отказов.',
+					'diagnostics.login': 'Открыть диагностику',
+					'diagnostics.loginNote': 'Используйте это, когда обзор не открывается: читается только снимок диагностики.',
+					'diagnostics.loading': 'Читаем снимок диагностики…',
 					'retry': 'Повторить',
 					'credit.text': 'Сжатие выполняет библиотека acp-kernel.',
 					'credit.link': 'acp-kernel на GitHub',
@@ -3218,6 +3466,71 @@
 					'error.read': '面板无法读取此视图。请重新加载后重试。',
 					'error.status': '无法加载此视图（HTTP {status}）。请重试。',
 					'error.offline': '无法连接 CPA。请确认 CPA 正在运行后重试。',
+					'diagnostics.heading': '诊断',
+					'diagnostics.summaryLabel': '最新回执',
+					'diagnostics.summaryEmpty': '此窗口中没有存储失败回执。',
+					'diagnostics.summaryEmptyNote': '这不能证明没有发生失败：窗口从本次运行开始，只包含 bili 在存储边界记录的内容。',
+					'diagnostics.summaryLine': '{operation}：{reason}。{outcome}',
+					'diagnostics.summaryRef': '在报告中引用此回执',
+					'diagnostics.details': '此窗口显示了什么，又没显示什么',
+					'diagnostics.op.mkdir_sessions': '创建会话目录',
+					'diagnostics.op.open_lease': '打开轮次记录',
+					'diagnostics.op.wait_lease': '等待轮次记录',
+					'diagnostics.op.create_probe': '创建检查文件',
+					'diagnostics.op.write_probe': '写入检查文件',
+					'diagnostics.op.close_probe': '关闭检查文件',
+					'diagnostics.op.remove_probe': '删除检查文件',
+					'diagnostics.op.unknown': '未说明的存储操作',
+					'diagnostics.reason.full': '文件系统报告此次操作空间不足',
+					'diagnostics.reason.quota': '已达到磁盘配额',
+					'diagnostics.reason.denied': '没有访问权限',
+					'diagnostics.reason.readonly': '文件系统为只读',
+					'diagnostics.reason.busy': '文件系统正忙',
+					'diagnostics.reason.io': '输入输出错误',
+					'diagnostics.reason.unknown': '系统未说明原因',
+					'diagnostics.outcome.refused': 'bili 未调用模型。',
+					'diagnostics.outcome.pending': '此时 bili 尚未开始调用模型。',
+					'diagnostics.outcome.dispatching': '请求正在发往 CPA；还没有结果。',
+					'diagnostics.outcome.relayed': '请求已到达模型调用。',
+					'diagnostics.outcome.relay_failed': '请求在模型调用期间失败。',
+					'diagnostics.outcome.unknown': '该请求的结果未记录。',
+					'diagnostics.lead': 'bili 在存储操作失败处写下的回执。此视图通过 CPA 的 management API 读取，不需要压缩 worker、会话卷或 CPA 日志。',
+					'diagnostics.window': '固定窗口：本次运行最近的 128 条回执。放不下的回执计入“已覆盖”，不再列出。',
+					'diagnostics.generationNote': '重新加载或重启会开始一次新的运行并使用新的编号。先前的回执不会带过来，所以一次运行的编号不能与另一次配对。',
+					'diagnostics.overwrittenNote': '已覆盖且不再列出：{n} 条。',
+					'diagnostics.empty': '此窗口中没有存储失败回执。',
+					'diagnostics.emptyNote': '空窗口不能证明没有发生失败。它只覆盖本次运行开始之后的时间，也只包含 bili 在存储边界记录的失败。',
+					'diagnostics.unknownNote': 'pending、dispatching 和 unknown 表示调用尚未得到最终结果。refused、relayed 和 relay_failed 是最终结果。模型回调数统计该执行实际进入 CPA 的调用，不表示提供方是否接受。',
+					'diagnostics.outcomeNote': '最终结果并不证明最终客户端收到了回复。',
+					'diagnostics.generation': '运行',
+					'diagnostics.started': '开始时间',
+					'diagnostics.oldest': '最早回执',
+					'diagnostics.newest': '最新回执',
+					'diagnostics.overwritten': '已覆盖',
+					'diagnostics.events': '此窗口中的回执',
+					'diagnostics.time': '时间',
+					'diagnostics.ref': '回执',
+					'diagnostics.protocol': '协议',
+					'diagnostics.stream': '流式',
+					'diagnostics.operation': '操作',
+					'diagnostics.reason': '原因',
+					'diagnostics.outcome': '结果',
+					'diagnostics.callbacks': '模型回调',
+					'diagnostics.trace': 'Trace ID',
+					'diagnostics.osHelp': '随此原因记录的系统错误：操作系统及其数字代码。原因显示为 unknown 但这里有代码时，这个代码就是操作系统自己报告的内容。',
+					'diagnostics.yes': '是',
+					'diagnostics.no': '否',
+					'diagnostics.unknown': '未知',
+					'diagnostics.snapshot': '供支持用的快照',
+					'diagnostics.snapshotHelp': '此 JSON 只包含上方显示的字段：没有密钥、消息、文件名或用户标识。复制它并随报告一起发送。',
+					'diagnostics.copy': '复制 JSON',
+					'diagnostics.copied': '已复制到剪贴板。',
+					'diagnostics.copyFailed': '浏览器不允许复制。请选中上方文本自行复制。',
+					'diagnostics.copyUnavailable': '此浏览器无法自动复制。请选中上方文本自行复制。',
+					'diagnostics.unreadable': 'CPA 有响应，但诊断快照无法读取。这不是零失败。',
+					'diagnostics.login': '打开诊断',
+					'diagnostics.loginNote': '概览打不开时使用：它只读取诊断快照。',
+					'diagnostics.loading': '正在读取诊断快照…',
 					'retry': '重试',
 					'credit.text': '压缩由 acp-kernel 库提供。',
 					'credit.link': 'GitHub 上的 acp-kernel',
@@ -3408,6 +3721,49 @@
 				return name ? name.slice(0, 48) : t('event.other');
 			}
 
+			// One validator for every read of the diagnostics snapshot. A 200 answer
+			// is accepted only when it has the documented shape: schema 1, a run id
+			// of 32 lowercase hex, a UTC start, non-negative safe counters, at most
+			// 128 receipts and a contiguous numbered range. Anything else is an
+			// unreadable snapshot, which is never drawn as an empty one.
+			const snapshotGeneration = /^[0-9a-f]{32}$/;
+			const snapshotStart = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+			function readSnapshot(data) {
+				if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+				if (data.schema !== 1) return null;
+				if (typeof data.generation !== 'string' || !snapshotGeneration.test(data.generation)) return null;
+				if (typeof data.started_at !== 'string' || !snapshotStart.test(data.started_at)) return null;
+				if (Number.isNaN(new Date(data.started_at).getTime())) return null;
+				const counter = value => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+				const oldest = counter(data.oldest_seq);
+				const newest = counter(data.newest_seq);
+				const overwritten = counter(data.overwritten);
+				if (oldest === null || newest === null || overwritten === null) return null;
+				if (!Array.isArray(data.events) || data.events.length > 128) return null;
+				if (data.events.length === 0) {
+					// A new run reports zeros; a zero count beside a declared range or
+					// beside lost receipts contradicts itself.
+					return oldest === 0 && newest === 0 && overwritten === 0 ? data : null;
+				}
+				if (oldest < 1 || newest < oldest) return null;
+				if (data.events.length !== newest - oldest + 1) return null;
+				// The producer counts every receipt it ever wrote, so a contiguous
+				// window that starts at oldest_seq has lost exactly oldest_seq - 1.
+				// Any other figure contradicts the range it is printed beside.
+				if (overwritten !== oldest - 1) return null;
+				for (let index = 0; index < data.events.length; index++) {
+					const event = data.events[index];
+					if (!event || typeof event !== 'object' || Array.isArray(event)) return null;
+					const seq = counter(event.seq);
+					if (seq !== oldest + index) return null;
+					// A transition points back at the first receipt of its own
+					// execution, which is numbered no later than the transition.
+					const incident = counter(event.incident_seq);
+					if (incident === null || incident < 1 || incident > seq) return null;
+				}
+				return data;
+			}
+
 			function clearSavedKey() {
 				try {localStorage.removeItem(savedKey);} catch { }
 				try {sessionStorage.removeItem(savedKey);} catch { }
@@ -3456,11 +3812,13 @@
 					return {kind: 'sessions', page, q: text(params.get('q')).slice(0, 200)};
 				}
 				if (raw === '#/settings') return {kind: 'settings'};
+				if (raw === '#/diagnostics') return {kind: 'diagnostics'};
 				if (raw === '#/overview' || raw === '') return {kind: 'overview'};
 				return null;
 			}
 
 			function targetFor(view) {
+				if (view.kind === 'diagnostics') return '/diagnostics';
 				if (view.kind === 'settings') return '/__bili/settings';
 				if (view.kind === 'overview') return '/__bili/overview';
 				if (view.kind === 'detail') return '/__bili/sessions/' + view.id + '/detail';
@@ -3618,6 +3976,7 @@
 				if (viewState.phase === 'error') return errorView(viewState.message, viewState.retry);
 				if (viewState.phase === 'loading') return loadingView(viewState.view);
 				if (viewState.phase === 'ready') {
+					if (viewState.view.kind === 'diagnostics') return diagnosticsView(viewState.data);
 					if (viewState.view.kind === 'settings') return settingsView();
 					if (viewState.view.kind === 'overview') return overviewView(viewState.data);
 					if (viewState.view.kind === 'sessions') return sessionsView(viewState.view, viewState.data);
@@ -3637,6 +3996,24 @@
 					status.textContent = message;
 					input.setAttribute('aria-invalid', 'true');
 				}
+				// The overview calls the compression worker, so it is the first thing
+				// to give up when the worker is down. This second action checks the
+				// same key against the diagnostics snapshot alone and never paints an
+				// overview it did not read.
+				const diagnosticSubmit = h('button', {
+					type: 'button', id: 'open-diagnostics', class: 'btn', text: t('diagnostics.login'),
+					onclick: () => {
+						const value = input.value.trim();
+						if (!value) {
+							status.removeAttribute('data-tone');
+							status.textContent = t('login.required');
+							input.setAttribute('aria-invalid', 'true');
+							input.focus();
+							return;
+						}
+						openDiagnostics(value, {input, submit, status});
+					},
+				});
 				const form = h('form', {
 					autocomplete: 'off', onsubmit: event => {
 						event.preventDefault();
@@ -3647,22 +4024,26 @@
 							input.focus();
 							return;
 						}
-						open(value, {input, submit, status});
+						// Landing on #/diagnostics asks for the snapshot, not for the
+						// overview: the overview would need a worker that may be down.
+						if (parseView(location.hash)?.kind === 'diagnostics') openDiagnostics(value, {input, submit, status});
+						else open(value, {input, submit, status});
 					}
 				},
 					h('label', {class: 'field', for: 'management-key'}, t('login.label'), input),
-					submit);
+					h('div', {class: 'diag-actions'}, submit, diagnosticSubmit));
 
 				return h('section', {class: 'login', 'aria-labelledby': 'view-heading'},
 					h('h2', {id: 'view-heading', tabindex: '-1', text: t('login.heading')}),
 					h('p', {class: 'lead', text: t('login.lead')}),
 					form,
+					h('p', {class: 'totals-note', id: 'login-diagnostics-note', text: t('diagnostics.loginNote')}),
 					status);
 			}
 
 			function loadingView(view) {
-				const label = view.kind === 'sessions' ? t('loading.sessions') : view.kind === 'detail' ? t('loading.detail') : t('loading.overview');
-				const heading = view.kind === 'sessions' ? t('sessions.heading') : view.kind === 'detail' ? t('detail.blocks') : t('overview.saved');
+				const label = view.kind === 'diagnostics' ? t('diagnostics.loading') : view.kind === 'sessions' ? t('loading.sessions') : view.kind === 'detail' ? t('loading.detail') : t('loading.overview');
+				const heading = view.kind === 'diagnostics' ? t('diagnostics.heading') : view.kind === 'sessions' ? t('sessions.heading') : view.kind === 'detail' ? t('detail.blocks') : t('overview.saved');
 				return h('section', {'aria-busy': 'true', 'aria-labelledby': 'view-heading'},
 					h('h2', {id: 'view-heading', tabindex: '-1', text: heading}),
 					h('p', {class: 'status', role: 'status', text: label}),
@@ -3680,7 +4061,12 @@
 							onclick: () => load(retryHash ?? location.hash),
 						}),
 						' ',
-						key ? h('button', {type: 'button', class: 'btn', text: t('lock.label'), onclick: lockDashboard}) : null));
+						// The overview needs the compression worker; the receipts do not.
+						// This stays reachable when the worker answers 503.
+						h('a', {class: 'btn', id: 'error-diagnostics', href: '#/diagnostics', text: t('diagnostics.login')}),
+						' ',
+						key ? h('button', {type: 'button', class: 'btn', text: t('lock.label'), onclick: lockDashboard}) : null),
+					h('p', {class: 'totals-note', id: 'error-diagnostics-note', text: t('diagnostics.loginNote')}));
 			}
 
 			function cacheBucket(x) {
@@ -3878,12 +4264,12 @@
 			}
 
 			function ledgerCopy() {
-				return {ru: {journal: 'Журнал свёрток', overview: 'Обзор', sessions: 'Сессии', settings: 'Настройки', last: 'Последняя свёртка', empty: 'Пока нет сохранённых свёрток.', saved: 'Сохранена', block: 'Блок', inspect: 'Открыть сессию'}, en: {journal: 'Compression journal', overview: 'Overview', sessions: 'Sessions', settings: 'Settings', last: 'Latest fold', empty: 'No folds have been saved yet.', saved: 'Saved', block: 'Block', inspect: 'Open session'}, zh: {journal: '压缩日志', overview: '概览', sessions: '会话', settings: '设置', last: '最近一次压缩', empty: '尚无已保存的压缩块。', saved: '已保存', block: '压缩块', inspect: '打开会话'}}[language];
+				return {ru: {journal: 'Журнал свёрток', overview: 'Обзор', sessions: 'Сессии', settings: 'Настройки', diagnostics: 'Диагностика', last: 'Последняя свёртка', empty: 'Пока нет сохранённых свёрток.', saved: 'Сохранена', block: 'Блок', inspect: 'Открыть сессию'}, en: {journal: 'Compression journal', overview: 'Overview', sessions: 'Sessions', settings: 'Settings', diagnostics: 'Diagnostics', last: 'Latest fold', empty: 'No folds have been saved yet.', saved: 'Saved', block: 'Block', inspect: 'Open session'}, zh: {journal: '压缩日志', overview: '概览', sessions: '会话', settings: '设置', diagnostics: '诊断', last: '最近一次压缩', empty: '尚无已保存的压缩块。', saved: '已保存', block: '压缩块', inspect: '打开会话'}}[language];
 			}
 
 			function journalNav() {
 				const copy = ledgerCopy(); const route = parseView(location.hash)?.kind;
-				return h('nav', {class: 'journal-nav', 'aria-label': copy.journal}, ['overview', 'sessions', 'settings'].map(k => h('a', {href: '#/' + k, 'aria-current': (k === route || k === 'sessions' && route === 'detail') ? 'page' : null, text: copy[k]})));
+				return h('nav', {class: 'journal-nav', 'aria-label': copy.journal}, ['overview', 'sessions', 'diagnostics', 'settings'].map(k => h('a', {href: '#/' + k, 'aria-current': (k === route || k === 'sessions' && route === 'detail') ? 'page' : null, text: copy[k]})));
 			}
 
 			// The CPA-wide band reads one period of CPA's own usage records. Its
@@ -4669,6 +5055,185 @@
 						h('a', {class: 'link', id: 'all-sessions', href: '#/sessions', text: t('overview.all')})), latestFoldView(data.latestFold)));
 			}
 
+			function diagnosticsView(data) {
+				const generation = typeof data?.generation === 'string' && /^[0-9a-f]{32}$/.test(data.generation) ? data.generation : null;
+				const events = Array.isArray(data?.events) ? data.events.filter(item => item && typeof item === 'object' && !Array.isArray(item)) : [];
+				const started = text(data?.started_at);
+				const number = value => {
+					const count = finite(value);
+					return count === null ? t('diagnostics.unknown') : formatNumber(count);
+				};
+				const overwritten = finite(data?.overwritten) ?? 0;
+				const fact = (label, value, id) => h('div', {}, h('dt', {text: label}), h('dd', {id, text: value}));
+				const vocabulary = (known, label) => {
+					if (known.includes(label)) return label;
+					return t('diagnostics.unknown') + ' (' + label.slice(0, 32) + ')';
+				};
+				const protocols = ['chat', 'messages', 'responses', 'unknown'];
+				const operations = ['mkdir_sessions', 'open_lease', 'wait_lease', 'create_probe', 'write_probe', 'close_probe', 'remove_probe', 'unknown'];
+				const reasons = ['full', 'quota', 'denied', 'readonly', 'busy', 'io', 'unknown'];
+				const outcomes = ['refused', 'pending', 'dispatching', 'relayed', 'relay_failed', 'unknown'];
+				const trace = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value) ? value : '';
+				// The OS pair is optional and only present when a system code was
+				// recorded. Both halves must be sound before either is shown; a
+				// partial pair would look like a reason that it is not.
+				const osSystems = ['linux', 'darwin', 'windows'];
+				const systemCode = event => {
+					const name = text(event.os);
+					const code = finite(event.os_errno);
+					if (!osSystems.includes(name) || code === null || code < 1 || code > 4294967295 || !Number.isInteger(code)) return null;
+					return {os: name, errno: code};
+				};
+				const perRow = events.map((event, index) => {
+					const seq = finite(event.seq);
+					const incident = finite(event.incident_seq);
+					const at = text(event.at);
+					const callbacks = finite(event.model_callbacks);
+					const shownTrace = trace(event.trace_id);
+					const system = systemCode(event);
+					const cell = name => 'diag-' + index + '-' + name;
+					const reference = seq === null
+						? '—'
+						: '#' + formatNumber(seq) + (incident !== null && incident !== seq ? ' → #' + formatNumber(incident) : '') + (generation ? ' [bili:' + generation + ':' + (incident ?? seq) + ']' : '');
+					return h('tr', {id: 'diag-row-' + index},
+						h('td', {class: 'diag-time', id: cell('time')}, at && formatDate(at) ? h('time', {datetime: at, text: formatDate(at)}) : h('span', {text: t('diagnostics.unknown')})),
+						h('td', {id: cell('ref')}, h('code', {text: reference})),
+						h('td', {id: cell('protocol'), text: vocabulary(protocols, text(event.protocol) || 'unknown')}),
+						h('td', {id: cell('stream'), text: event.stream === true ? t('diagnostics.yes') : event.stream === false ? t('diagnostics.no') : t('diagnostics.unknown')}),
+						h('td', {id: cell('operation')}, h('code', {text: vocabulary(operations, text(event.operation) || 'unknown')})),
+						h('td', {id: cell('reason')},
+							h('code', {text: vocabulary(reasons, text(event.reason) || 'unknown')}),
+							system ? h('span', {class: 'diag-os', id: cell('os'), title: t('diagnostics.osHelp'), text: system.os + ' ' + formatNumber(system.errno)}) : null),
+						h('td', {id: cell('outcome')}, h('code', {text: vocabulary(outcomes, text(event.outcome) || 'unknown')})),
+						h('td', {class: 'num', id: cell('callbacks'), text: callbacks === null ? t('diagnostics.unknown') : formatNumber(callbacks)}),
+						h('td', {id: cell('trace')}, shownTrace ? h('code', {text: shownTrace}) : null));
+				});
+
+				const table = events.length
+					? h('div', {class: 'diag-table'}, h('table', {class: 'table', id: 'diag-events'},
+						h('caption', {class: 'sr-only', text: t('diagnostics.events')}),
+						h('thead', {}, h('tr', {},
+							h('th', {scope: 'col', text: t('diagnostics.time')}),
+							h('th', {scope: 'col', text: t('diagnostics.ref')}),
+							h('th', {scope: 'col', text: t('diagnostics.protocol')}),
+							h('th', {scope: 'col', text: t('diagnostics.stream')}),
+							h('th', {scope: 'col', text: t('diagnostics.operation')}),
+							h('th', {scope: 'col', text: t('diagnostics.reason')}),
+							h('th', {scope: 'col', text: t('diagnostics.outcome')}),
+							h('th', {scope: 'col', class: 'num', text: t('diagnostics.callbacks')}),
+							h('th', {scope: 'col', text: t('diagnostics.trace')}))),
+						h('tbody', {}, perRow)))
+					: h('p', {class: 'empty', id: 'diag-empty', text: t('diagnostics.empty')});
+
+				// The exported text is the payload CPA returned, pretty-printed, and
+				// limited to the documented fields. A field CPA did not report stays
+				// null: a missing reading is never written as a zero. The optional OS
+				// pair travels typed, and only when both halves are sound. The
+				// management key is not part of it and never reaches this text.
+				const exportEvent = event => {
+					const system = systemCode(event);
+					const known = (set, value) => {
+						const term = text(value);
+						return set.includes(term) ? term : 'unknown';
+					};
+					const stamp = text(event.at);
+					const exported = {
+						seq: finite(event.seq),
+						incident_seq: finite(event.incident_seq),
+						at: stamp && formatDate(stamp) ? stamp : null,
+						protocol: known(protocols, event.protocol),
+						// A missing or malformed reading is exported as null: false and
+						// zero are claims the producer never made.
+						stream: event.stream === true ? true : event.stream === false ? false : null,
+						operation: known(operations, event.operation),
+						reason: known(reasons, event.reason),
+						outcome: known(outcomes, event.outcome),
+						model_callbacks: finite(event.model_callbacks),
+					};
+					if (system) {
+						exported.os = system.os;
+						exported.os_errno = system.errno;
+					}
+					const shownTrace = trace(event.trace_id);
+					if (shownTrace) exported.trace_id = shownTrace;
+					return exported;
+				};
+				let snapshot = '';
+				try {
+					snapshot = JSON.stringify({
+						schema: finite(data?.schema),
+						generation,
+						started_at: started || null,
+						oldest_seq: finite(data?.oldest_seq),
+						newest_seq: finite(data?.newest_seq),
+						overwritten: finite(data?.overwritten),
+						events: events.map(exportEvent),
+					}, null, 2);
+				} catch {snapshot = '';}
+				const preview = h('textarea', {id: 'diag-snapshot', class: 'diag-snapshot', readonly: true, rows: '8', spellcheck: 'false', 'aria-label': t('diagnostics.snapshot')});
+				preview.value = snapshot;
+				const status = h('p', {class: 'handoff-status', id: 'diag-copy-status', role: 'status'});
+				const copy = h('button', {
+					type: 'button', id: 'diag-copy', class: 'btn small', text: t('diagnostics.copy'),
+					onclick: () => copyText(preview, status, {ok: 'diagnostics.copied', failed: 'diagnostics.copyFailed', unavailable: 'diagnostics.copyUnavailable'}),
+				});
+
+				// The last receipt is the one thing an operator needs at a glance, so it
+				// is stated in plain words above every explanation. The terms are read
+				// from the fixed vocabulary; an unrecorded or unfinished state is
+				// described as such and never called a refusal.
+				const latest = events.length ? events[events.length - 1] : null;
+				const latestSeq = latest ? finite(latest.seq) : null;
+				const latestIncident = latest ? finite(latest.incident_seq) : null;
+				const latestReference = latest && latestSeq !== null && generation
+					? '[bili:' + generation + ':' + (latestIncident ?? latestSeq) + ']'
+					: '';
+				const summary = latest
+					? h('div', {class: 'diag-summary', id: 'diag-summary'},
+						h('p', {class: 'diag-summary-label', text: t('diagnostics.summaryLabel')}),
+						h('p', {
+							class: 'diag-summary-line', id: 'diag-summary-line', text: t('diagnostics.summaryLine', {
+								operation: t('diagnostics.op.' + (operations.includes(text(latest.operation)) ? text(latest.operation) : 'unknown')),
+								reason: t('diagnostics.reason.' + (reasons.includes(text(latest.reason)) ? text(latest.reason) : 'unknown')),
+								outcome: t('diagnostics.outcome.' + (outcomes.includes(text(latest.outcome)) ? text(latest.outcome) : 'unknown')),
+							})
+						}),
+						latestReference ? h('p', {class: 'diag-summary-ref'}, h('code', {id: 'diag-summary-ref', text: latestReference})) : null)
+					: h('div', {class: 'diag-summary', id: 'diag-summary'},
+						h('p', {class: 'diag-summary-label', text: t('diagnostics.summaryLabel')}),
+						h('p', {class: 'diag-summary-line', id: 'diag-summary-line', text: t('diagnostics.summaryEmpty')}),
+						h('p', {class: 'diag-summary-ref', id: 'diag-summary-ref-note', text: t('diagnostics.summaryEmptyNote')}));
+
+				return h('section', {class: 'journal', 'aria-labelledby': 'view-heading'},
+					h('h1', {class: 'journal-title', id: 'view-heading', tabindex: '-1', text: t('diagnostics.heading')}),
+					summary,
+					overwritten > 0 ? h('p', {class: 'totals-note', id: 'diag-overwritten-note', 'data-tone': 'warn', text: t('diagnostics.overwrittenNote', {n: formatNumber(overwritten)})}) : null,
+					h('details', {class: 'diag-details', id: 'diag-details'},
+						h('summary', {id: 'diag-details-summary', text: t('diagnostics.details')}),
+						h('p', {class: 'legacy-note', text: t('diagnostics.lead')}),
+						h('dl', {class: 'diag-facts'},
+							fact(t('diagnostics.generation'), generation ?? t('diagnostics.unknown'), 'diag-generation'),
+							fact(t('diagnostics.started'), started && formatDate(started) ? formatDate(started) : t('diagnostics.unknown'), 'diag-started'),
+							fact(t('diagnostics.oldest'), number(data?.oldest_seq), 'diag-oldest'),
+							fact(t('diagnostics.newest'), number(data?.newest_seq), 'diag-newest'),
+							fact(t('diagnostics.overwritten'), number(data?.overwritten), 'diag-overwritten'),
+							fact(t('diagnostics.events'), formatNumber(events.length), 'diag-count')),
+						h('p', {class: 'totals-note', id: 'diag-window', text: t('diagnostics.window')}),
+						h('p', {class: 'totals-note', id: 'diag-generation-note', text: t('diagnostics.generationNote')}),
+						events.length ? null : h('p', {class: 'totals-note', id: 'diag-empty-note', text: t('diagnostics.emptyNote')}),
+						h('p', {class: 'totals-note', id: 'diag-unknown-note', text: t('diagnostics.unknownNote')}),
+						h('p', {class: 'totals-note', id: 'diag-outcome-note', text: t('diagnostics.outcomeNote')})),
+					// The summary already states an empty window, so no empty section
+					// repeats it under a heading.
+					events.length ? h('div', {class: 'section-head', id: 'diag-events-head'}, h('h2', {id: 'diag-events-heading', text: t('diagnostics.events')})) : null,
+					table,
+					h('div', {class: 'section-head', id: 'diag-snapshot-head'}, h('h2', {id: 'diag-snapshot-heading', text: t('diagnostics.snapshot')})),
+					h('p', {class: 'totals-note', text: t('diagnostics.snapshotHelp')}),
+					preview,
+					h('div', {class: 'diag-actions'}, copy),
+					status);
+			}
+
 			function sessionsView(view, data) {
 				const rows = Array.isArray(data.sessions) ? data.sessions.filter(item => item && typeof item === 'object') : [];
 				const total = finite(data.total);
@@ -4966,8 +5531,8 @@
 			// second copy of the text, so what is copied cannot drift from what is
 			// shown. The fallback selects that same visible node, so no private DOM
 			// node is created and nothing can outlive a route change.
-			async function copyHandoff(preview, status) {
-				const value = preview.value;
+			async function copyText(node, status, keys) {
+				const value = node.value;
 				let copied = false;
 				try {
 					if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
@@ -4977,10 +5542,10 @@
 				} catch {
 					copied = false;
 				}
-				if (!copied && typeof document.execCommand === 'function' && typeof preview.select === 'function') {
+				if (!copied && typeof document.execCommand === 'function' && typeof node.select === 'function') {
 					try {
-						preview.focus();
-						preview.select();
+						node.focus();
+						node.select();
 						copied = document.execCommand('copy') === true;
 					} catch {
 						copied = false;
@@ -4988,7 +5553,11 @@
 				}
 				if (!status) return;
 				status.setAttribute('data-tone', copied ? 'ok' : 'bad');
-				status.textContent = copied ? t('handoff.copied') : (navigator.clipboard ? t('handoff.copyFailed') : t('handoff.copyUnavailable'));
+				status.textContent = copied ? t(keys.ok) : (navigator.clipboard ? t(keys.failed) : t(keys.unavailable));
+			}
+
+			function copyHandoff(preview, status) {
+				return copyText(preview, status, {ok: 'handoff.copied', failed: 'handoff.copyFailed', unavailable: 'handoff.copyUnavailable'});
 			}
 
 			// A preview holds a whole conversation, so its height follows the text up
@@ -5242,6 +5811,78 @@
 				await load(location.hash, data);
 			}
 
+			// A management key can be checked against the diagnostics snapshot alone.
+			// The worker is not asked anything here: an accepted key opens the
+			// diagnostics view and nothing claims the overview is healthy, because
+			// the overview was never read.
+			async function openDiagnostics(candidate, ui) {
+				const generation = ++openGeneration;
+				const input = ui?.input ?? null;
+				const submit = ui?.submit ?? null;
+				const status = ui?.status ?? null;
+				// Bumping the generation above makes an in-flight normal login return
+				// before it re-enables its own button. This attempt owns the controls
+				// from here on, so it restores them now and keeps them usable on every
+				// outcome, including a refused key or an unreadable snapshot.
+				if (submit) {
+					submit.disabled = false;
+					submit.textContent = t('login.submit');
+				}
+				if (input) input.setAttribute('aria-invalid', 'false');
+				if (status) {
+					status.removeAttribute('data-tone');
+					status.textContent = t('diagnostics.loading');
+				}
+				let response = null;
+				let failed = false;
+				try {
+					response = await read(targetFor({kind: 'diagnostics'}), {candidate, signal: AbortSignal.timeout(20000)});
+				} catch {
+					failed = true;
+				}
+				if (generation !== openGeneration) return;
+				if (input) input.value = '';
+				const restore = message => {
+					if (status) {
+						status.setAttribute('data-tone', 'bad');
+						status.textContent = message;
+					}
+					if (input) {
+						input.setAttribute('aria-invalid', 'true');
+						input.focus();
+					}
+				};
+				if (failed) {
+					restore(t('login.offline'));
+					return;
+				}
+				if (response.status === 401 || response.status === 403) {
+					clearSavedKey();
+					restore(t('login.rejected'));
+					return;
+				}
+				if (!response.ok) {
+					restore(t('login.unreachable', {status: String(response.status)}));
+					return;
+				}
+				let data = null;
+				try {data = await response.json();} catch {data = null;}
+				if (generation !== openGeneration) return;
+				// Authentication alone is not a readable snapshot: a body that is not
+				// the documented shape is an unreadable answer, not zero failures.
+				if (readSnapshot(data) === null) {
+					restore(t('diagnostics.unreadable'));
+					return;
+				}
+				try {localStorage.setItem(savedKey, candidate);} catch { }
+				key = candidate;
+				viewState = {phase: 'ready', view: {kind: 'diagnostics'}, data};
+				if (status) status.textContent = '';
+				if (location.hash !== '#/diagnostics') history.replaceState(null, '', '#/diagnostics');
+				render();
+				focusView();
+			}
+
 			async function load(hash, preload) {
 				// Every entry point invalidates the previous read, including the
 				// early returns below: a stale confirmation or error must not paint
@@ -5312,7 +5953,16 @@
 					render();
 					return;
 				}
-				adoptSettings(data, epoch);
+				// The snapshot route uses the same validator as the login path: an
+				// incomplete 200 is reported as unreadable, never as an empty window.
+				if (view.kind === 'diagnostics' && readSnapshot(data) === null) {
+					viewState = {phase: 'error', message: t('diagnostics.unreadable'), retry: hash};
+					render();
+					return;
+				}
+				// A diagnostics snapshot carries no installation setting; adopting it
+				// would only blank the switches with an unreported value.
+				if (view.kind !== 'diagnostics') adoptSettings(data, epoch);
 				viewState = {phase: 'ready', view, data, summaryEpoch: readSummaryEpoch};
 				render();
 				if (view.kind !== 'overview') focusView();

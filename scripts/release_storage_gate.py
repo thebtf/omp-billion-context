@@ -97,6 +97,53 @@ def call(messages):
     return status, count, data.get('error', {}).get('message', '')
 
 
+def diagnostic_snapshot(key=mgmt):
+    path = '/v0/management/plugins/omp-billion-context/webui-data?target=%2Fdiagnostics'
+    return http(path, headers={'X-Management-Key': key} if key else {})
+
+
+def capture_cli(*args):
+    report = subprocess.run([sys.executable, '-IB', '/capture.py', '--output', str(root / 'operator-receipts.sqlite'), *args],
+                            env={**os.environ, 'BILI_MANAGEMENT_KEY': mgmt}, check=True, capture_output=True, timeout=16)
+    return json.loads(report.stdout)
+
+
+def verify_pressure_receipts(second):
+    before = len(requests_seen)
+    status, snapshot = diagnostic_snapshot()
+    assert status == 200 and snapshot['schema'] == 1
+    generation = snapshot['generation']
+    assert re.fullmatch(r'[0-9a-f]{32}', generation)
+    short = snapshot['events']
+    assert [row['outcome'] for row in short] == ['pending', 'dispatching', 'relayed'], short
+    assert [row['model_callbacks'] for row in short] == [0, 1, 1]
+    assert all(row['incident_seq'] == short[0]['seq'] for row in short)
+    canary = 'private-synthetic-chat-content'
+    long_chat = second + [{'role': 'assistant', 'content': 'fixture-ok'}, {'role': 'user', 'content': canary}] * 2
+    status, calls, message = call(long_chat)
+    assert (status, calls) == (503, 0), 'An unbounded degraded turn must stay refused without a model callback'
+    status, snapshot = diagnostic_snapshot()
+    assert status == 200 and snapshot['generation'] == generation
+    assert snapshot['events'][:-1] == short
+    refusal = snapshot['events'][-1]
+    assert refusal['outcome'] == 'refused' and refusal['model_callbacks'] == 0
+    assert refusal['seq'] == refusal['incident_seq'] == snapshot['newest_seq']
+    assert f"[bili:{generation}:{refusal['incident_seq']}]" in message, 'Client and management must identify the same incident'
+    assert snapshot['oldest_seq'] == short[0]['seq'] and snapshot['overwritten'] == 0
+    for row in snapshot['events']:
+        assert row['operation'] in ('create_probe', 'write_probe', 'close_probe') and row['reason'] == 'full'
+        assert row['protocol'] == 'chat' and row['stream'] is False
+        assert row['os'] == 'linux' and row['os_errno'] == errno.ENOSPC
+    encoded = json.dumps(snapshot)
+    assert all(secret not in encoded for secret in (canary, mgmt, client, 'fixture-stable-key', 'same-conversation', str(sessions)))
+    for expected in (len(snapshot['events']), 0):
+        archived = capture_cli('--base-url', base, '--once')
+        assert archived['status'] == 'ok' and archived['stored'] == expected
+    assert len(requests_seen) == before
+    show(incident_check='pressure', short_transitions=len(short), long_chat_http=503, long_chat_callbacks=0, client_ref_matches=True)
+    return snapshot
+
+
 def fill_private_volume():
     mounts = Path('/proc/self/mountinfo').read_text().splitlines()
     assert any(line.split(' - ')[0].split()[4] == str(sessions) and line.split(' - ')[1].startswith('tmpfs ') for line in mounts)
@@ -169,6 +216,12 @@ openai-compatibility:
         status, _ = http('/v0/management/plugins/omp-billion-context/config', 'PUT', {'enabled': True, 'priority': 12}, {'X-Management-Key': mgmt})
         assert status == 200
         wait_version(versions[1])
+        diagnostics = tuple(map(int, candidate.partition('-')[0].split('.'))) >= (0, 6, 8)
+        if diagnostics:
+            assert diagnostic_snapshot('')[0] in (401, 403)
+            assert diagnostic_snapshot(client)[0] in (401, 403)
+            status, initial = diagnostic_snapshot()
+            assert status == 200 and initial['events'] == [] and initial['newest_seq'] == 0
         if mode == 'pressure':
             ballast = fill_private_volume()
         status, calls, error = call(second)
@@ -180,12 +233,16 @@ openai-compatibility:
         show(mode=mode, prior=versions[0], candidate=versions[1], registered=True, client_http=status, provider_calls=calls, error=error, previous_session_unchanged=unchanged)
         succeeded = status == 200 and calls == 1
         if ballast:
+            recorded = verify_pressure_receipts(second) if diagnostics else None
             ballast.unlink(); ballast = None
             continuation = second + [{'role': 'assistant', 'content': 'fixture-ok'}, {'role': 'user', 'content': 'Check persistence after storage recovery.'}] if succeeded else second
             status, calls, _ = call(continuation)
             assert status == 200 and calls == 1 and managed_turn()
             assert hashlib.sha256(saved[0].read_bytes()).digest() != old_hash
             show(mode=mode, after_freeing_test_space=status, provider_calls=calls)
+            if diagnostics:
+                _, recovered = diagnostic_snapshot()
+                assert recovered['generation'] == recorded['generation'] and recovered['events'] == recorded['events']
         assert list((sessions / 'kernel-v1').glob('*.session')) == saved
         status, settings = http(settings_path, headers={'X-Management-Key': mgmt})
         assert status == 200 and settings['visibilityMarkers'] is False, 'Stored preferences did not survive the upgrade'
@@ -198,6 +255,14 @@ openai-compatibility:
         except subprocess.TimeoutExpired:
             cpa.kill(); cpa.wait()
         log.close(); receiver.shutdown(); receiver.server_close()
+    if succeeded and mode == 'pressure' and diagnostics:
+        archived = capture_cli('--show')
+        rows = archived['events']
+        assert len(rows) == len(recorded['events'])
+        for row, original in zip(rows, recorded['events']):
+            assert row['generation'] == recorded['generation']
+            assert all(row[field] == value for field, value in original.items())
+        show(offline_archive_transitions=len(rows), retained_after_host_exit=True)
     if not succeeded:
         raise SystemExit(2)
 
@@ -218,6 +283,7 @@ def container(mode, previous, candidate, directory):
             '--tmpfs', sessions.as_posix() + ':rw,noexec,size=4m',
             '--mount', f'type=bind,source={directory},target=/assets,readonly',
             '--mount', f'type=bind,source={script},target=/probe.py,readonly',
+            '--mount', f'type=bind,source={script.with_name("capture_incidents.py")},target=/capture.py,readonly',
             '--entrypoint', '/usr/bin/timeout', IMAGE, '-k', '3', '95', '/usr/local/bin/python3', '-IB', '/probe.py',
             'probe', mode, previous, candidate]
     result = subprocess.run(args, stdout=subprocess.PIPE, text=True)
