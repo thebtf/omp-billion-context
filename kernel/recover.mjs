@@ -62,7 +62,6 @@ const turnedDown = (name, args) => refused('unsupported_argument', { arguments: 
 const invalid = () => refused('invalid_arguments');
 
 const TEXT_PARTS = new Set(['text', 'input_text', 'output_text']);
-const MEDIA_PARTS = new Set(['image', 'image_url', 'input_image', 'document', 'input_file', 'file', 'audio', 'input_audio', 'video']);
 
 const textOf = value => typeof value === 'string' ? value : '';
 const bodyOf = message => typeof message?.text === 'string' ? message.text : '';
@@ -89,54 +88,62 @@ const wireItem = (format, body, index) => {
 //    part (each one exact) but join several text parts of one tool result with
 //    a newline (visible, not exact). A media or document part means bytes were
 //    left out of the core text entirely.
+function single(value, text) {
+	const exact = typeof value === 'string' && value === text;
+	return { visible: exact, exact, omitted: false };
+}
+
 function fromParts(parts, text) {
-	if (!Array.isArray(parts)) return { visible: false, exact: false, omitted: false };
+	if (!Array.isArray(parts)) return { visible: false, exact: false, omitted: true };
 	const texts = parts.filter(part => TEXT_PARTS.has(part?.type) && typeof part.text === 'string').map(part => part.text);
-	return { visible: texts.length > 0, exact: texts.some(value => value === text), omitted: parts.some(part => MEDIA_PARTS.has(part?.type)) };
+	const exact = texts.includes(text);
+	return { visible: exact || (texts.length > 1 && texts.join('\n') === text), exact, omitted: texts.length !== parts.length };
 }
 
 // A tool result is bound to its own call by id. Taking the first result in the
 // message would answer for a different call of the same turn.
 function claudeContent(item, message) {
-	if (typeof item?.content === 'string') return { exact: item.content === message.text, omitted: false };
-	if (!Array.isArray(item?.content)) return { exact: false, omitted: false };
+	if (typeof item?.content === 'string') return single(item.content, message.text);
+	if (!Array.isArray(item?.content)) return { visible: false, exact: false, omitted: false };
 	const result = item.content.find(block => block?.type === 'tool_result' && block.tool_use_id === message.toolCallId);
 	if (result) {
-		if (result.is_error === true) return { exact: false, omitted: false };
-		if (typeof result.content === 'string') return { exact: result.content === message.text, omitted: false };
+		// An error result is still an original, but its visible text may be a
+		// projection the host must not present as content.
+		if (result.is_error === true) return { visible: false, exact: false, omitted: false };
+		if (typeof result.content === 'string') return single(result.content, message.text);
 		return fromParts(result.content, message.text);
 	}
 	const call = item.content.find(block => block?.type === 'tool_use' && block.id === message.toolCallId);
-	if (call) return { exact: JSON.stringify(call.input ?? {}) === message.text, omitted: false };
+	if (call) return single(JSON.stringify(call.input ?? {}), message.text);
 	return fromParts(item.content, message.text);
 }
 
 function chatContent(item, message) {
 	const call = Array.isArray(item?.tool_calls) ? item.tool_calls.find(entry => entry?.id === message.toolCallId) : null;
-	if (call) return { exact: (call.function?.arguments ?? '') === message.text, omitted: false };
-	if (typeof item?.content === 'string') return { exact: item.content === message.text, omitted: false };
-	if (!Array.isArray(item?.content)) return { exact: false, omitted: false };
+	if (call) return single((call.function?.arguments ?? ''), message.text);
+	if (typeof item?.content === 'string') return single(item.content, message.text);
+	if (!Array.isArray(item?.content)) return { visible: false, exact: false, omitted: false };
 	return fromParts(item.content, message.text);
 }
 
 function responsesItem(item, message) {
-	if (!item || typeof item !== 'object') return { exact: false, omitted: false };
+	if (!item || typeof item !== 'object') return { visible: false, exact: false, omitted: false };
 	switch (item.type) {
 		case undefined:
-		case 'message': return typeof item.content === 'string' ? { exact: item.content === message.text, omitted: false } : fromParts(item.content, message.text);
-		case 'function_call': return { exact: (item.arguments ?? '') === message.text, omitted: false };
-		case 'custom_tool_call': return { exact: (item.input ?? '') === message.text, omitted: false };
+		case 'message': return typeof item.content === 'string' ? single(item.content, message.text) : fromParts(item.content, message.text);
+		case 'function_call': return single((item.arguments ?? ''), message.text);
+		case 'custom_tool_call': return single((item.input ?? ''), message.text);
 		case 'function_call_output':
 		case 'custom_tool_call_output':
-			if (item.status !== undefined && item.status !== 'completed') return { exact: false, omitted: false };
-			return typeof item.output === 'string' ? { exact: item.output === message.text, omitted: false } : fromParts(item.output, message.text);
-		default: return { exact: false, omitted: false };
+			if (item.status !== undefined && item.status !== 'completed') return { visible: false, exact: false, omitted: false };
+			return typeof item.output === 'string' ? single(item.output, message.text) : fromParts(item.output, message.text);
+		default: return { visible: false, exact: false, omitted: false };
 	}
 }
 
 function exactness(format, body, message) {
 	const item = wireItem(format, body, message.wireIndex);
-	if (!item) return { exact: false, omitted: false };
+	if (!item) return { visible: false, exact: false, omitted: false };
 	if (format === 'openai-response') return responsesItem(item, message);
 	if (format === 'claude') return claudeContent(item, message);
 	return chatContent(item, message);
@@ -156,9 +163,13 @@ function* searchDocuments(format, body, record, messages, coverage) {
 			const index = at.get(id);
 			const message = index === undefined ? null : messages[index];
 			if (!readable(message)) { coverage.missing = true; continue; }
-			const visible = exactness(format, body, message);
-			if (visible.omitted || !visible.exact) coverage.missing = true;
-			if (!visible.exact) continue;
+			const check = exactness(format, body, message);
+			// Searchable is about visible text, not about byte identity: a codec
+			// that joins two text parts with a newline still carries both parts.
+			// A media payload leaves bytes unsearchable, so that is missing
+			// coverage and the answer can never be a bare "no match".
+			if (check.omitted || !check.visible) coverage.missing = true;
+			if (!check.visible) continue;
 			coverage.scanned++;
 			yield { blockId: block.blockId, ref: refOf(record, message), source: 'original', text: bodyOf(message), role: message.role, kind: message.contentType };
 		}
@@ -222,14 +233,17 @@ function decompress({ format, body, record, messages, args }) {
 		if (folded?.has(id)) continue;
 		const index = at.get(id);
 		const message = index === undefined ? null : messages[index];
-		// Thinking and other invisible payloads are never returned, and nothing
-		// is returned whose bytes the wire item cannot prove.
+		// Thinking and other invisible payloads are never returned. Visible text
+		// is returned even when the wire item proves it is not byte-identical
+		// (a joined multi-part result, or one with a media part); such a row is
+		// marked complete:false and the answer can never be labelled exact.
 		if (!message || message.contentType === 'reasoning') { missing++; complete = false; continue; }
 		const check = exactness(format, body, message);
-		if (!check.exact || check.omitted) { omitted++; complete = false; }
+		if (!check.visible) { omitted++; complete = false; continue; }
+		if (!check.exact || check.omitted) { complete = false; if (check.omitted) omitted++; }
 		entries.push({
-			blockId, ref: refOf(record, message), role: message.role, kind: message.contentType,
-			...(check.exact ? { text: bodyOf(message) } : { complete: false }),
+			blockId, ref: refOf(record, message), role: message.role, kind: message.contentType, text: bodyOf(message),
+			...(check.exact && !check.omitted ? {} : { complete: false }),
 		});
 	}
 	const tiers = nested.map(child => ({ blockId: child.blockId, tier: child.tier, topic: textOf(child.topic), summary: textOf(child.summary) }));

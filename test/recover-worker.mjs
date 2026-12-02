@@ -227,6 +227,40 @@ test('the tools are offered on every eligible inline turn and dropped for a clie
 	assert.deepEqual(filtered.body.tools.map(tool => tool.function.name), ['search_context', 'compress', 'acp_status', 'decompress'], 'the client keeps its own tool; ours is not declared twice');
 });
 
+// A Claude tool result with two text parts is joined with a newline by the
+// codec: the text is still visible original text, so search must find it, but
+// it is not byte-identical, so decompress must never call it exact.
+test('a structured multi-part tool result stays searchable but never exact', async t => {
+	const dir = await arena(t, 'recover-claude-');
+	const api = client(dir), session = 'c1'.repeat(32);
+	const toolBody = 'SYNTHETIC_ROWS\r\n' + Array.from({ length: 140 }, (_, i) => `row ${i}: background ledger line, nothing here`).join('\r\n') + '\r\nCANARY_CLAUDE_9: vault rotation finished\r\n';
+	const messages = [
+		{ role: 'user', content: [{ type: 'text', text: 'GOAL' }] },
+		{ role: 'assistant', content: [{ type: 'text', text: 'Reading.' }, { type: 'tool_use', id: 'call_1', name: 'lookup', input: { t: 1 } }] },
+		{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: [{ type: 'text', text: toolBody }, { type: 'text', text: 'TRAILING' }] }] },
+		{ role: 'assistant', content: [{ type: 'text', text: 'Read.' }] },
+		...Array.from({ length: 9 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: [{ type: 'text', text: `Pad ${i}: ` + 'detail. '.repeat(400) }] })),
+		{ role: 'user', content: [{ type: 'text', text: 'Question' }] },
+	];
+	const bodyOf = { model: 'test', max_tokens: 1024, messages };
+	const prepared = await api({ op: 'prepare', session, format: 'claude', body: bodyOf });
+	assert.equal(prepared.untrackedReplay, undefined, prepared.body && 'the Claude fixture is a trackable replay');
+	assert.equal(prepared.body.tools.some(tool => tool.name === 'search_context'), true);
+	const fold = await api({ op: 'tool', session, format: 'claude', body: bodyOf, name: 'compress', args: { content: [{ startId: 'm00003', endId: 'm00005', summary: 'The ledger exchange was read earlier; the transferred detail stayed in the record.' }] } });
+	assert.equal(fold.ok, true, fold.feedback);
+	const call = (name, args) => api({ op: 'tool', session, format: 'claude', body: bodyOf, name, args, readProof: api.proof('claude', bodyOf, messages.length) }).then(r => JSON.parse(r.feedback));
+
+	const found = await call('search_context', { query: 'CANARY_CLAUDE_9' });
+	assert.equal(found.status, 'matches', 'visible original text is searchable even when its bytes were joined');
+	assert.equal(found.matches[0].source, 'original');
+	const detail = await call('decompress', { blockId: 'b1', full: true });
+	assert.equal(detail.status, 'partial', 'a joined multi-part result is not the bytes of the original');
+	assert.equal(detail.reason, 'opaque_parts');
+	const row = detail.entries.find(entry => entry.ref === found.matches[0].ref);
+	assert.equal(row.complete, false);
+	assert(row.text.includes('CANARY_CLAUDE_9') && row.text.includes('TRAILING'), 'the visible text is still returned');
+});
+
 test('a read is withheld when the original cannot be fully replayed', async t => {
 	const dir = await arena(t, 'recover-withheld-');
 	const api = client(dir);
