@@ -265,8 +265,44 @@ func TestReadTailCarriesTheWitnessedGeneration(t *testing.T) {
 	}
 }
 
+func TestFinalReadRoundDeliversResultWithoutOpeningAnotherLoop(t *testing.T) {
+	for _, final := range []bool{false, true} {
+		h := &readHarness{}
+		for i := 0; i < 8; i++ {
+			id := string(rune('a' + i))
+			h.rounds = append(h.rounds, strings.Replace(readCall("search_context", `"{\"query\":\"`+id+`\"}"`), "call-1", id, 1))
+		}
+		last := readFinal
+		if !final {
+			last = readCall("decompress", `"{\"blockId\":\"b1\"}"`)
+		}
+		h.rounds = append(h.rounds, last)
+		turn := recoveryTurn(t, h, readBody, map[string]bool{})
+		out, f := turn.run(context.Background(), nil)
+		if len(h.bodies) != 9 || len(h.tools) != 8 || !bytes.Contains(h.bodies[8], []byte(`"tool_call_id":"h"`)) {
+			t.Fatalf("sends=%d reads=%d", len(h.bodies), len(h.tools))
+		}
+		if final && (f != nil || !bytes.Contains(out, []byte("found it"))) || !final && (f == nil || f.Code != "context_read_limit") {
+			t.Fatalf("final=%t failure=%v", final, f)
+		}
+	}
+}
+
+func TestRepeatedReadRefusalStillAllowsAnAnswer(t *testing.T) {
+	for _, rejected := range []string{`"[]"`, `"{\"blockId\":\"b99\"}"`} {
+		first := readCall("decompress", rejected)
+		h := &readHarness{readErr: `{"status":"unavailable","reason":"unknown_block"}`, rounds: []string{first, strings.Replace(first, "call-1", "call-2", 1), readFinal}}
+		turn := recoveryTurn(t, h, readBody, map[string]bool{})
+		out, f := turn.run(context.Background(), nil)
+		if f != nil || !bytes.Contains(out, []byte("found it")) || len(h.bodies) != 3 || !bytes.Contains(h.bodies[2], []byte(`"tool_call_id":"call-2"`)) {
+			t.Fatalf("%s sends=%d failure=%v", rejected, len(h.bodies), f)
+		}
+	}
+}
+
 func TestReadBudgetAllowsTheModelToFinish(t *testing.T) {
-	padded := `{"text":"` + strings.Repeat("x", maxReadBytes-len(`{"text":""}`)) + `"}`
+	const envelope = `{"status":"exact","text":"`
+	padded := envelope + strings.Repeat("x", maxReadBytes-len(envelope)-2) + `"}`
 	h := &readHarness{readErr: padded}
 	for i := 0; i < 5; i++ {
 		id := string(rune('a' + i))

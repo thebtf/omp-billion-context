@@ -364,6 +364,7 @@ func (t *kernelTurn) answerRead(ctx context.Context, cmd kernelToolCall) (feedba
 	if t.readSeen == nil {
 		t.readSeen = map[string]bool{}
 	}
+	delivered := false
 	// Reserve one small terminal refusal for every call the remaining slots can admit.
 	available := readBudget - t.readBytes - (maxReadTails-len(t.readReplies)-1)*len(exhausted)
 	defer func() {
@@ -373,9 +374,12 @@ func (t *kernelTurn) answerRead(ctx context.Context, cmd kernelToolCall) (feedba
 		if len(feedback) > available || len(feedback) > maxReadBytes {
 			feedback = exhausted
 			t.readExhausted = true
+			delivered = false
 		}
 		t.readBytes += len(feedback)
-		t.readSeen[key] = true
+		if delivered {
+			t.readSeen[key] = true
+		}
 	}()
 	if t.readExhausted || available <= len(exhausted) {
 		return exhausted, nil
@@ -397,9 +401,11 @@ func (t *kernelTurn) answerRead(ctx context.Context, cmd kernelToolCall) (feedba
 	if err := t.p.kernelCall(ctx, "tool", fields, &reply); err != nil {
 		return "", engineFailure(err)
 	}
-	if !json.Valid([]byte(reply.Feedback)) {
+	var result struct{ Status string }
+	if json.Unmarshal([]byte(reply.Feedback), &result) != nil || result.Status == "" {
 		return refusalJSON("worker_refused", nil, "The context worker returned no readable result."), nil
 	}
+	delivered = result.Status != "unavailable"
 	return reply.Feedback, nil
 }
 
@@ -484,7 +490,11 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		unsentTicket = ""
 	}
 	defer releaseUnsent()
-	for loop := 0; loop < 8; loop++ {
+	const workLimit = 8
+	allowFinalReadReply := false
+	for loop := 0; loop < workLimit || allowFinalReadReply; loop++ {
+		finalReadReply := loop == workLimit
+		allowFinalReadReply = false
 		releaseUnsent()
 		if ctx.Err() != nil {
 			return nil, sidecarFailure(ctx.Err())
@@ -640,7 +650,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			return nil, sidecarFailure(err)
 		}
 		if failure != nil {
-			if !advisoryRejected && !requiredTried && !t.client["compress"] && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
+			if !finalReadReply && !advisoryRejected && !requiredTried && !t.client["compress"] && !round.Visible && !fallback && len(t.groups) == 0 && isOverflow(failure) {
 				requiredTried = true
 				attempt, f := t.recoverOverflow(ctx, true, singleResponse)
 				if f != nil {
@@ -673,6 +683,9 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		if len(round.Calls) == 0 {
 			t.reportHandoff(ctx, turn, &answer)
 			return payload, nil
+		}
+		if finalReadReply {
+			return nil, kernelError("context_read_limit", "The final context read was delivered; no further private calls are available this turn", 422)
 		}
 		if fallback {
 			return nil, kernelError("protected_replay", "Cannot apply a fold to an untracked or protected replay", 409)
@@ -754,6 +767,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			output.addClaudeUsage(round.OutputTokens)
 		}
 		if readOnly && len(receipts) == 0 {
+			allowFinalReadReply = loop+1 == workLimit
 			continue
 		}
 		feedback = strings.Join(receipts, "\n")
