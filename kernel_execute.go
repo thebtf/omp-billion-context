@@ -684,7 +684,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			t.reportHandoff(ctx, turn, &answer)
 			return payload, nil
 		}
-		if finalReadReply {
+		if finalReadReply && !round.External {
 			return nil, kernelError("context_read_limit", "The final context read was delivered; no further private calls are available this turn", 422)
 		}
 		if fallback {
@@ -694,7 +694,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			return nil, kernelError("compression_limit", "Too many compression operations in one response", 422)
 		}
 		var receipts []string
-		readOnly := false
+		hasRead := false
 		deferred := false
 		phase = "turn"
 		for _, cmd := range round.Calls {
@@ -708,7 +708,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 					}
 					continue
 				}
-				readOnly = true
+				hasRead = true
 				feedbackText, failure := t.answerRead(ctx, cmd)
 				if failure != nil {
 					return nil, failure
@@ -725,6 +725,10 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 					cmd.Args = json.RawMessage(`{}`)
 				}
 				t.readReplies = append(t.readReplies, recoveryReadReply{Call: cmd, Feedback: feedbackText, Round: loop, Resume: stream && round.Visible})
+				continue
+			}
+			if finalReadReply {
+				// This is an external handoff. No new private work starts on the last delivery.
 				continue
 			}
 			if dedicated && cmd.Name == "compress" {
@@ -766,8 +770,8 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		if stream && t.req.Format == claude {
 			output.addClaudeUsage(round.OutputTokens)
 		}
-		if readOnly && len(receipts) == 0 {
-			allowFinalReadReply = loop+1 == workLimit
+		allowFinalReadReply = hasRead && loop+1 == workLimit
+		if hasRead && len(receipts) == 0 {
 			continue
 		}
 		feedback = strings.Join(receipts, "\n")

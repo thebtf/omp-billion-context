@@ -288,6 +288,33 @@ func TestFinalReadRoundDeliversResultWithoutOpeningAnotherLoop(t *testing.T) {
 	}
 }
 
+func TestLastMixedRoundsDeliverReadAndKeepClientHandoff(t *testing.T) {
+	for _, external := range []bool{false, true} {
+		h := &readHarness{}
+		for i := 0; i < 8; i++ {
+			id := string(rune('a' + i))
+			round := strings.Replace(readCall("search_context", `"{\"query\":\"`+id+`\"}"`), "call-1", id, 1)
+			if i == 7 {
+				round = strings.Replace(round, `"tool_calls":[`, `"tool_calls":[{"id":"status","function":{"name":"acp_status","arguments":"{}"}},`, 1)
+			}
+			h.rounds = append(h.rounds, round)
+		}
+		last := readFinal
+		if external {
+			last = strings.Replace(readCall("decompress", `"{\"blockId\":\"b1\"}"`), `"tool_calls":[`, `"tool_calls":[{"id":"ext","function":{"name":"lookup","arguments":"{}"}},`, 1)
+		}
+		h.rounds = append(h.rounds, last)
+		turn := recoveryTurn(t, h, readBody, map[string]bool{"lookup": true})
+		out, fail := turn.run(context.Background(), nil)
+		if fail != nil || len(h.bodies) != 9 || !bytes.Contains(h.bodies[8], []byte(`"tool_call_id":"h"`)) {
+			t.Fatalf("external=%v sends=%d failure=%v", external, len(h.bodies), fail)
+		}
+		if external && (!strings.Contains(strings.Join(h.ops, ","), "deferRead") || !bytes.Contains(out, []byte("lookup")) || bytes.Contains(out, []byte("decompress"))) {
+			t.Fatalf("external handoff lost: %s ops=%v", out, h.ops)
+		}
+	}
+}
+
 func TestRepeatedReadRefusalStillAllowsAnAnswer(t *testing.T) {
 	for _, rejected := range []string{`"[]"`, `"{\"blockId\":\"b99\"}"`} {
 		first := readCall("decompress", rejected)
