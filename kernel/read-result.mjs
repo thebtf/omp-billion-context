@@ -45,9 +45,8 @@ export function readFeedback(result) {
 	const exact = within(result, byteLimit);
 	if (exact !== null) return { ok: true, feedback: exact };
 	const meta = { status: 'partial', truncated: true };
-	for (const key of ['source', 'blockId']) {
-		if (typeof result[key] === 'string' && result[key].length <= 128) meta[key] = result[key];
-	}
+	if (typeof result.blockId === 'string' && result.blockId.length <= 128) meta.blockId = result.blockId;
+	if (result.source != null && within(result.source, 256) !== null) meta.source = result.source;
 	const field = Array.isArray(result.entries) ? 'entries' : Array.isArray(result.matches) ? 'matches' : null;
 	if (!field) return { ok: true, feedback: JSON.stringify(meta) };
 	const start = JSON.stringify(meta).slice(0, -1) + `,"${field}":[`;

@@ -20,10 +20,12 @@ test('truncation retains ordered source refs and only a valid prefix of the firs
 	for (const field of ['entries', 'matches']) {
 		const one = { blockId: 'b4', ref: 'm00008', text: 'literal\r\n' };
 		const rows = [one, { ref: 'm00009', text }, { ref: 'm00010', text: 'not reached' }];
-		const { feedback } = readFeedback({ status: field === 'entries' ? 'exact' : 'matches', blockId: 'b4', [field]: rows });
+		const source = { protocol: 'openai', revision: '3'.repeat(32) };
+		const { feedback } = readFeedback({ status: field === 'entries' ? 'exact' : 'matches', blockId: 'b4', source, [field]: rows });
 		assert(Buffer.byteLength(feedback) <= 8192);
 		const result = JSON.parse(feedback);
 		assert.equal(result.status, 'partial'); assert.equal(result.truncated, true);
+		assert.deepEqual(result.source, source);
 		assert.deepEqual(result[field][0], one);
 		assert.equal(result[field].length, 2);
 		const last = result[field][1];
