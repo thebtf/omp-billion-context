@@ -29,6 +29,25 @@ test('standalone v0.1.217 payback trace: cold replay, warm cache, then 15 workin
 	assert.deepEqual(paybackView(restored), { blocks: 1, requests: 15, auxiliary: true, firstReplay: null, status: 'paid', rereadTokens: 11000, breakEvenRequests: 15 });
 });
 
+test('Responses keeps positioned instructions when the codec drops reasoning', async t => {
+	await mkdir(root, { recursive: true }); const dir = await mkdtemp(join(root, 'response-layout-'));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const initial = process.env.ACP_REASONING_KEEP;
+	t.after(() => { if (initial === undefined) delete process.env.ACP_REASONING_KEEP; else process.env.ACP_REASONING_KEEP = initial; });
+	const lead = { role: 'developer', content: 'Never publish unapproved changes.' };
+	const reason = { type: 'reasoning', id: 'rs_fixture', summary: [{ type: 'summary_text', text: 'Synthetic deliberation' }] };
+	const mid = { type: 'message', role: 'system', content: 'Keep the review read-only.' };
+	const input = [lead, reason, { role: 'user', content: 'Review this change.' }, mid, { role: 'user', content: 'Report the result.' }];
+	for (const [mode, id] of [['none', session], ['all', other]]) {
+		process.env.ACP_REASONING_KEEP = mode;
+		const { body } = await createHost(dir)({ op: 'prepare', session: id, format: 'openai-response', body: { model: 'main', store: false, input } });
+		assert.deepEqual(body.input[0], lead);
+		assert.deepEqual(body.input.filter(i => i.role === 'developer' || i.role === 'system'), [lead, mid]);
+		assert.deepEqual(body.input.filter(i => i.type === 'reasoning'), mode === 'none' ? [] : [reason]);
+		assert.deepEqual(body.input.filter(i => i.role).map(i => i.role), ['developer', 'user', 'system', 'user']);
+	}
+});
+
 test('only the reserved first reply can supply cache evidence after a restart', () => {
 	const fold = { active: true, blockId: 'b1', compressedTokens: 500, summary: 'retained' };
 	const initial = {}; startPayback(initial, [fold], false);

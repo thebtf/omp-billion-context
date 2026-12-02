@@ -260,10 +260,8 @@ function decodeResponses(body) {
 	// A codec may hoist a LEADING instruction into systemParts (no core message,
 	// no layout slot) while a mid-history one stays a positioned message with its
 	// own slot. Rebuild the positions from the slots the codec actually emitted:
-	// an instruction without a slot keeps its own position. If an ordinary item
-	// finds no slot at its place, the codec dropped it on purpose (forgotten
-	// reasoning) or consumed it differently — keep the codec's own layout rather
-	// than inventing a position for it.
+	// an instruction without a slot keeps its own position. Reasoning omitted
+	// by the codec consumes no slot and must not discard the restored prefix.
 	const layout = [];
 	let slot = 0;
 	for (const item of body.input) {
@@ -276,6 +274,7 @@ function decodeResponses(body) {
 			slot++;
 			continue;
 		}
+		if (item?.type === 'reasoning' && view.droppedReasoning > 0) continue;
 		if (!instruction(item)) return view;
 		layout.push({ original: item });
 	}
@@ -511,7 +510,7 @@ export function createHost(directory) {
 		// natively skips the check.
 		const archive = foldedHistory && !(record.idNamespace === 'native' && sameIds) ? archivedToolView(decoded.msgs, previous) : null;
 		const messages = archive?.messages ?? decoded.msgs;
-		const users = new Map(messages.filter(m => m.role === 'user' && m.contentType !== 'tool-result').map(m => [m.id, m]));
+		const immutable = new Map(messages.filter(m => m.role === 'system' || (m.role === 'user' && m.contentType !== 'tool-result')).map(m => [m.id, m]));
 		// A user turn can span dozens of tool calls. Keep the entire active turn outside a fold.
 		const lastUser = messages.findLastIndex(m => m.role === 'user' && m.contentType !== 'tool-result');
 		const activeLength = lastUser < 0 ? messages.length : messages.length - lastUser;
@@ -523,10 +522,10 @@ export function createHost(directory) {
 		const dedicated = request.dedicated === true || Boolean(summaryModel);
 		const tools = adapter.tools.filter(t => !(request.body.tools ?? []).some(existing => nameOf(existing) === nameOf(t)));
 		const canAutoFold = tools.some(t => nameOf(t) === 'compress');
-		const protectedUserRefs = () => new Set(Array.from(users.keys(), id => record.state.messageRefs.byRaw[id]));
+		const protectedInputRefs = () => new Set(Array.from(immutable.keys(), id => record.state.messageRefs.byRaw[id]));
 		if (request.op === 'overflow') {
 			if (!canAutoFold) return { segments: [] };
-			const { segments, groupSizes } = planSummaries(record, messages, config, protectedUserRefs(), request.proactive);
+			const { segments, groupSizes } = planSummaries(record, messages, config, protectedInputRefs(), request.proactive);
 			return {
 				segments: segments.map(({ startId, endId, content }) => ({ startId, endId, content })),
 				groupSizes,
@@ -553,7 +552,7 @@ export function createHost(directory) {
 			if (foldedHistory) {
 				const covered = coveredMessageIds(record.state);
 				// An ID or first-message fingerprint can be reused for a branch. Only append-only history can inherit saved folds.
-				if ((!sameIds && !archive) || messages.slice(previous.length).some(m => covered.has(m.id)) || messages.some(m => users.has(m.id) && covered.has(m.id))) {
+				if ((!sameIds && !archive) || messages.slice(previous.length).some(m => covered.has(m.id)) || messages.some(m => immutable.has(m.id) && covered.has(m.id))) {
 					return { body: request.body, untrackedReplay: true };
 				}
 			}
@@ -572,8 +571,8 @@ export function createHost(directory) {
 			record.summaryRanges = (nudge?.compressibleRanges ?? []).slice(0, 128).map(r => [r.startRef, r.endRef]);
 			// The kernel marks summaries as system for its internal pruning pipeline. On the wire they carry conversation data, not instructions.
 			const summaryIds = new Set(turn.state.blocks.map(b => 'acp_summary_' + b.blockId));
-			// ACP annotations must not rewrite user-authored text.
-			const retained = turn.messages.map(m => users.get(m.id) ?? (m.role === 'system' && summaryIds.has(m.id) ? { ...m, role: 'user' } : m));
+			// ACP annotations must not rewrite caller instructions or user-authored text.
+			const retained = turn.messages.map(m => immutable.get(m.id) ?? (m.role === 'system' && summaryIds.has(m.id) ? { ...m, role: 'user' } : m));
 			const projection = paybackProjection(record, retained);
 			const projected = archive ? retained.map(m => {
 				const id = archive.wireIds.get(m.id);
@@ -623,7 +622,7 @@ export function createHost(directory) {
 		if (dedicated || auxiliary) {
 			const candidates = new Map(summarySegments(record, messages, config, ranges.length > maxSummarySegments).map(s => [s.startId + ':' + s.endId, s.ids]));
 			planned = new Map();
-			protectedMessageIds = protectedUserRefs();
+			protectedMessageIds = protectedInputRefs();
 			for (const r of ranges) {
 				const key = r.startRef + ':' + r.endRef;
 				const ids = candidates.get(key);
@@ -640,7 +639,7 @@ export function createHost(directory) {
 		const folded = core.applyCompression({ messages, state: structuredClone(record.state), config, ranges, protectedMessageIds });
 		if (folded.result.errors.length || !folded.result.blocksCreated) return reject(folded.result.errors[0] ?? 'No eligible messages in this range. Use acp_status for current references.');
 		const additions = folded.state.blocks.slice(record.state.blocks.length);
-		if (additions.some(b => b.effectiveMessageIds.some(id => users.has(id)))) {
+		if (additions.some(b => b.effectiveMessageIds.some(id => immutable.has(id)))) {
 			return reject('This range includes user messages. Choose completed assistant work or tool results only. No fold was saved.');
 		}
 		if (planned && !matchesSummaryPlan(record.state, folded.state, planned)) {
