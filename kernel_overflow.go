@@ -54,6 +54,14 @@ func (t *kernelTurn) summaryBody(model, content string, stream, wantTitle bool) 
 	if wantTitle {
 		task += " For this segment only, you may precede the sections with a separate first line, Session title: <short subject in the user’s language>. Name the user’s concrete task in 2–8 words, not the wrapper, assistant activity or system instructions. Omit this line if there is no clear task. Do not include personal data or secrets."
 	}
+	return t.auxiliaryBody(model, content, task, stream)
+}
+
+// auxiliaryBody is one standalone prompt carried by its own instruction. The
+// paired excerpt request reuses it with the pair task instead of the summary
+// task, so it keeps the same isolation: no chat system text, tools, cache key
+// or provider targeting of the conversation's own model.
+func (t *kernelTurn) auxiliaryBody(model, content, task string, stream bool) []byte {
 	msg := map[string]any{"model": model, "stream": stream}
 	user := map[string]string{"role": "user", "content": content}
 	withEffort := t.summaryModel != "" && t.summaryEffort != ""
@@ -117,16 +125,67 @@ func (t *kernelTurn) reportSummary(ctx context.Context, outcome string, rejectio
 	_ = t.p.kernelCall(ctx, "summaryAttempt", fields, nil)
 }
 
-// summarize asks one model for one bounded summary and returns the provider's
-// visible text. Claude occasionally answers a non-streaming request with an
-// empty body, so that one refusal is retried in stream form; every other
-// refusal is returned as it came.
-func (t *kernelTurn) summarize(ctx context.Context, model, content string, preferStream *bool, wantTitle bool, op *foldOperation) (string, *rpcError) {
+// maxRecoverySends caps the physical auxiliary requests one required recovery
+// may send. The worker plans at most eight groups, and a Claude empty answer can
+// turn one group into a stream retry, so the count is on sends rather than on
+// ranges: an operator's quota cannot be exceeded by a retry it did not see.
+const maxRecoverySends = 8
+
+// dispatchBudget counts the physical auxiliary requests one recovery may still
+// send. A Claude non-streaming reply that arrives empty costs a second request,
+// so each send is charged: a range count alone would let one attempt exceed the
+// operator's quota after its first refusal.
+type dispatchBudget struct {
+	left int
+	// reserve is how many jobs the plan has not started yet. Their own sends
+	// come first, so a second send for the current job may only use the margin
+	// above that reserve.
+	reserve int
+}
+
+func (b *dispatchBudget) take() bool {
+	if b == nil {
+		return true
+	}
+	if b.left <= 0 {
+		return false
+	}
+	b.left--
+	return true
+}
+
+// retryAllowed reports whether a streamed retry of the current job still leaves
+// one send for every job the plan has not started. Without that margin the run
+// must end in a refusal, so the retry is not paid for.
+func (b *dispatchBudget) retryAllowed() bool {
+	if b == nil {
+		return true
+	}
+	// left already excludes the send that just came back empty: this retry takes
+	// one more and everything still unstarted takes one each.
+	return b.left-1 >= b.reserve
+}
+
+// exhaustedBudget is a definite refusal: the recovery stopped on its own
+// accounting limit, no further paid call was made and nothing was committed.
+func exhaustedBudget() *rpcError {
+	return kernelError("compression_refused", "The summary request budget for this turn is exhausted; no further summary was requested and no fold was saved", 422)
+}
+
+// summarize asks one model for one bounded answer and returns the provider's
+// visible text. The caller supplies the request body, so the same isolation and
+// accounting covers a summary and a paired excerpt request. Claude occasionally
+// answers a non-streaming request with an empty body, so that one refusal is
+// retried in stream form; every other refusal is returned as it came.
+func (t *kernelTurn) summarize(ctx context.Context, model string, build func(stream bool) []byte, preferStream *bool, budget *dispatchBudget, op *foldOperation) (string, *rpcError) {
 	if err := ctx.Err(); err != nil {
 		return "", sidecarFailure(err)
 	}
 	if !*preferStream {
-		body := t.summaryBody(model, content, false, wantTitle)
+		if !budget.take() {
+			return "", exhaustedBudget()
+		}
+		body := build(false)
 		var reply hostModelResponse
 		call, settleUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", "", nil, op, t.p.call)
 		f := call(hostModelExecute, t.auxiliary(model, body, false), &reply)
@@ -143,9 +202,15 @@ func (t *kernelTurn) summarize(ctx context.Context, model, content string, prefe
 		if text := visibleAnswer(t.req.Format, reply.Body); text != "" || t.req.Format != claude {
 			return text, nil
 		}
+		if !budget.retryAllowed() {
+			return "", exhaustedBudget()
+		}
 		*preferStream = true
 	}
-	body := t.summaryBody(model, content, true, wantTitle)
+	if !budget.take() {
+		return "", exhaustedBudget()
+	}
+	body := build(true)
 	var reply hostModelResponse
 	call, finishStreamUsage := t.p.cacheObserved(ctx, t.session, t.req.Format, "auxiliary", "", nil, op, t.p.call)
 	if f := call(hostModelExecuteStream, t.auxiliary(model, body, true), &reply); f != nil {
@@ -202,6 +267,25 @@ func (t *kernelTurn) summarize(ctx context.Context, model, content string, prefe
 		return "", nil
 	}
 	return strings.TrimSpace(visible.String()), nil
+}
+
+// excerptTexts asks one model to shrink a group of consecutive ranges in a
+// single request. The prompt carries each range's own source text, so the chosen
+// excerpt of a range can only quote that range; a reply that names another
+// range's ID, skips an ID, takes every fragment or repeats one is refused here
+// and nothing is committed.
+func (t *kernelTurn) excerptTexts(ctx context.Context, model string, pair *excerptGroup, preferStream *bool, budget *dispatchBudget, op *foldOperation) ([]string, *rpcError) {
+	answer, failure := t.summarize(ctx, model, func(stream bool) []byte {
+		return t.auxiliaryBody(model, pair.prompt, excerptGroupTask, stream)
+	}, preferStream, budget, op)
+	if failure != nil {
+		return nil, failure
+	}
+	texts, err := pair.selectText(answer)
+	if err != nil {
+		return nil, kernelError("compression_refused", "The summary model did not return usable excerpts for each range; no fold was saved", 422)
+	}
+	return texts, nil
 }
 
 func splitSummaryTitle(text string) (summary, title string) {
@@ -265,6 +349,7 @@ func (t *kernelTurn) overflowFields() map[string]any {
 func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleResponse bool) (foldAttempt, *rpcError) {
 	var plan struct {
 		Segments         []overflowSection
+		GroupSizes       []int
 		TitleSegment     string
 		MaxSummaryLength int
 		RequiredRefs     map[string][]string
@@ -283,7 +368,11 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleRespon
 	if t.summaryModel != "" {
 		model = t.summaryModel
 	}
-	if len(plan.Segments) > 8 {
+	// A grouped plan packs several ranges into one physical request. It is a
+	// required-mode device only: an advisory attempt keeps its single range and
+	// ignores any grouping a worker might attach.
+	grouped := len(plan.GroupSizes) > 0 && required
+	if len(plan.Segments) > 128 || len(plan.Segments) > 8 && !grouped {
 		return foldUndecided, kernelError("invalid_projection", "The compression worker returned too many summary segments", 502)
 	}
 	if len(plan.Segments) == 0 {
@@ -299,12 +388,156 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleRespon
 	if !required && len(plan.Segments) > 1 {
 		plan.Segments = plan.Segments[:1]
 	}
+	// A grouped plan packs several ranges into one physical request. It is a
+	// required-mode device only: an advisory attempt keeps its single range.
+	if grouped {
+		if len(plan.GroupSizes) > 8 {
+			return foldUndecided, kernelError("invalid_projection", "The compression worker returned an unusable summary grouping", 502)
+		}
+		sized := 0
+		for _, size := range plan.GroupSizes {
+			if size < 1 || size > 16 {
+				return foldUndecided, kernelError("invalid_projection", "The compression worker returned an unusable summary grouping", 502)
+			}
+			sized += size
+		}
+		if sized != len(plan.Segments) {
+			return foldUndecided, kernelError("invalid_projection", "The compression worker returned an unusable summary grouping", 502)
+		}
+	}
+	groups := make([][]overflowSection, 0, len(plan.Segments))
+	if grouped {
+		for at := 0; at < len(plan.Segments); {
+			size := plan.GroupSizes[len(groups)]
+			groups = append(groups, plan.Segments[at:at+size])
+			at += size
+		}
+	} else {
+		for _, s := range plan.Segments {
+			groups = append(groups, []overflowSection{s})
+		}
+	}
 	ranges := make([]map[string]string, 0, len(plan.Segments))
 	op := newFoldOperation()
 	preferStream := false
-	for i, s := range plan.Segments {
+	// A required recovery is capped by physical sends, not by ranges: the worker
+	// plans at most eight groups, and an empty Claude answer costs a second send.
+	var budget *dispatchBudget
+	if required {
+		budget = &dispatchBudget{left: maxRecoverySends}
+	}
+	// Every grouped job is assembled before the first paid call. Whether a group
+	// is representable at all is known now, and a group that failed that check
+	// must not cancel the operation after earlier ranges were already bought.
+	type excerptJob struct {
+		group []overflowSection
+		pair  *excerptGroup
+	}
+	jobs := make([]excerptJob, 0, len(groups))
+	for _, group := range groups {
+		if len(group) == 1 {
+			jobs = append(jobs, excerptJob{group: group})
+			continue
+		}
+		sources := make([]string, len(group))
+		for i, s := range group {
+			sources[i] = s.Content
+		}
+		pair, err := newExcerptGroup(sources)
+		if err != nil {
+			// Nothing is dropped to make a group fit: the whole plan is refused
+			// before any of it is paid for.
+			return foldRejected, t.summaryFailure(ctx, op, required, kernelError("compression_refused", "The selected ranges cannot be asked of one bounded excerpt request; no fold was saved", 422), "")
+		}
+		jobs = append(jobs, excerptJob{group: group, pair: pair})
+	}
+	// validatePart asks the worker to reject one part on its own: a dropped
+	// identifier, a length breach or a batch that no longer reduces context. A
+	// refusal returns foldRejected so nothing is committed; a broken worker
+	// channel returns foldUndecided because the worker may have kept a receipt.
+	validatePart := func(startID, text string, pending int) (foldAttempt, *rpcError) {
+		var validation struct {
+			OK         bool
+			Feedback   string
+			UsedTokens int
+		}
+		part := map[string]any{"session": t.session, "revision": t.revision, "summary": text, "requiredRefs": plan.RequiredRefs[startID], "remainingTokens": plan.SourceTokens, "pendingParts": pending}
+		if err := t.p.kernelCall(ctx, "validateSummaryPart", part, &validation); err != nil {
+			t.reportSummary(ctx, "failed", "", op)
+			return foldUndecided, engineFailure(err)
+		}
+		if !validation.OK {
+			return foldRejected, kernelError("compression_refused", validation.Feedback, 422)
+		}
+		plan.SourceTokens -= validation.UsedTokens
+		return foldApplied, nil
+	}
+	// validateGroup checks every part of one grouped job in a single worker
+	// operation, including the last: the worker reads each part's own allowlist,
+	// and its pending count covers what the whole plan still has to cover, so a
+	// dropped identifier in any range still ends the operation uncommitted.
+	validateGroup := func(group []overflowSection, texts []string, pending int) (foldAttempt, *rpcError) {
+		var validation struct {
+			OK         bool
+			Feedback   string
+			UsedTokens int
+		}
+		parts := make([]map[string]any, len(group))
+		for i, s := range group {
+			parts[i] = map[string]any{"summary": texts[i], "requiredRefs": plan.RequiredRefs[s.StartID]}
+		}
+		part := map[string]any{"session": t.session, "revision": t.revision, "parts": parts, "remainingTokens": plan.SourceTokens, "pendingParts": pending}
+		if err := t.p.kernelCall(ctx, "validateSummaryPart", part, &validation); err != nil {
+			t.reportSummary(ctx, "failed", "", op)
+			return foldUndecided, engineFailure(err)
+		}
+		if !validation.OK {
+			return foldRejected, kernelError("compression_refused", validation.Feedback, 422)
+		}
+		plan.SourceTokens -= validation.UsedTokens
+		return foldApplied, nil
+	}
+	at := 0
+	for index, job := range jobs {
+		// One send per remaining job is the floor for a complete answer. Spending
+		// a send that leaves fewer must end in a refusal anyway, so it is not paid.
+		if budget != nil {
+			budget.reserve = len(jobs) - index - 1
+			if budget.left < len(jobs)-index {
+				return foldRejected, t.summaryFailure(ctx, op, required, exhaustedBudget(), "")
+			}
+		}
+		if job.pair != nil {
+			texts, failure := t.excerptTexts(ctx, model, job.pair, &preferStream, budget, op)
+			if failure != nil {
+				return foldRejected, t.summaryFailure(ctx, op, required, failure, "")
+			}
+			for _, text := range texts {
+				if rejection, failure := localSummaryRefusal(text, plan.MaxSummaryLength); failure != nil {
+					return foldRejected, t.summaryFailure(ctx, op, required, failure, rejection)
+				}
+			}
+			at += len(job.group)
+			// The group is checked even when it is the last job: every range's own
+			// required identifiers are verified here, so a dropped one in the final
+			// range still stops the operation before anything is committed.
+			status, failure := validateGroup(job.group, texts, len(plan.Segments)-at)
+			if failure != nil {
+				if status == foldUndecided {
+					return status, failure
+				}
+				return foldRejected, t.summaryFailure(ctx, op, required, failure, "")
+			}
+			for i, s := range job.group {
+				ranges = append(ranges, map[string]string{"startId": s.StartID, "endId": s.EndID, "summary": texts[i]})
+			}
+			continue
+		}
+		s := job.group[0]
 		wantTitle := t.summaryModel != "" && plan.TitleSegment != "" && s.StartID == plan.TitleSegment
-		text, failure := t.summarize(ctx, model, s.Content, &preferStream, wantTitle, op)
+		text, failure := t.summarize(ctx, model, func(stream bool) []byte {
+			return t.summaryBody(model, s.Content, stream, wantTitle)
+		}, &preferStream, budget, op)
 		if failure != nil {
 			return foldRejected, t.summaryFailure(ctx, op, required, failure, "")
 		}
@@ -318,21 +551,15 @@ func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleRespon
 		if rejection, failure := localSummaryRefusal(text, plan.MaxSummaryLength); failure != nil {
 			return foldRejected, t.summaryFailure(ctx, op, required, failure, rejection)
 		}
-		if pendingParts := len(plan.Segments) - i - 1; pendingParts > 0 {
-			var validation struct {
-				OK         bool
-				Feedback   string
-				UsedTokens int
+		at++
+		if pending := len(plan.Segments) - at; pending > 0 {
+			status, failure := validatePart(s.StartID, text, pending)
+			if failure != nil {
+				if status == foldUndecided {
+					return status, failure
+				}
+				return foldRejected, t.summaryFailure(ctx, op, required, failure, "")
 			}
-			part := map[string]any{"session": t.session, "revision": t.revision, "summary": text, "requiredRefs": plan.RequiredRefs[s.StartID], "remainingTokens": plan.SourceTokens, "pendingParts": pendingParts}
-			if err := t.p.kernelCall(ctx, "validateSummaryPart", part, &validation); err != nil {
-				t.reportSummary(ctx, "failed", "", op)
-				return foldUndecided, engineFailure(err)
-			}
-			if !validation.OK {
-				return foldRejected, t.summaryFailure(ctx, op, required, kernelError("compression_refused", validation.Feedback, 422), "")
-			}
-			plan.SourceTokens -= validation.UsedTokens
 		}
 		ranges = append(ranges, map[string]string{"startId": s.StartID, "endId": s.EndID, "summary": text})
 	}
