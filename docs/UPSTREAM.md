@@ -13,7 +13,62 @@ Stored Responses streams (omitted or `store: true`) keep one visible provider re
 
 The ABI boundary is exercised against the released CPA binary (`test/smoke.mjs`). A test provider records the actual prompt on first dispatch, replay and next turn. Verify a folded range disappears, its model-written summary persists across restart, authentication and cache identity remain scoped, and an ordinary streaming answer is visible before the provider finishes. A successful answer alone does not prove compression. There is no claim about provider-side cache hit rate without a controlled live-provider experiment.
 
-For a kernel upgrade, pin the npm version and integrity lock, rebuild the platform archive, and inspect its members. It must contain the kernel, interpreter, adapter and licenses, never the full `billion-context` npm application. Run the kernel, persistence and browser checks as well as the real-host smoke before releasing.
+## Pinned kernel distribution
+
+The runtime dependency is a local tarball, `third_party/acp-kernel-0.0.216.tgz`, not a registry version. `acp-kernel` is not published at 0.0.216: `npm view acp-kernel versions` lists 0.0.101 as the newest plain release, and installing `acp-kernel@0.0.216` fails with `ETARGET`. The artifact is therefore assembled from the kernel tree of the pinned standalone commit and locked by integrity, and `package.json` names it as `file:third_party/acp-kernel-0.0.216.tgz`.
+
+| Fact | Value | How it was obtained |
+| --- | --- | --- |
+| Standalone source | `459b5d23a5463f280e423ca6139c651b0b2a5430` (0.1.218) | the release this plugin is measured against |
+| Kernel tree | `e615244d13a43303826aa7576e7540bb7cd72226` | `git rev-parse <sha>:kernel` |
+| Kernel source tree (export digest) | `0099764158f51238ad5c469e8401b8fe74b4d95ab9c616a4866b60d690152ab2` | `git archive <sha>:kernel` over 269 files |
+| Package version | `0.0.216` | `kernel/package.json` at that tree |
+| Lockfile | `d04f15630696039bf9e29d90e17be04bab007158cde488843530ff17cb59c9a9` | upstream `kernel/package-lock.json` |
+| Toolchain | tsup 8.5.1, TypeScript 5.9.3, esbuild 0.27.7 | installed from that lockfile with `npm ci` |
+| Artifact | `8041076c3d42bb38c80ba95835263b2d59181a5478ce921f98fd517608ed87ca` | SHA-256 of the tarball |
+| Lock integrity | `sha512-1NPsCJ191KGrB2z4VQWCxnBhxVbqPl5P1KJNpymsKhLwlwGnUGw4od+gyyDL3xleT5LdTe0G+fpVXWymJHIfWg==` | derived from the artifact and checked by `npm ci` |
+| Code digest | `e6f4f56c9425b6e2f4f480adeaf5306deec9123b41fa5034cc7dda0601557c94` | 93 files under `dist`, path and content |
+
+The artifact carries the four exports the plugin imports and nothing else: `dist/index.js`, `dist/wire/index.js`, `dist/panel/index.js`, `dist/persist/index.js`, the three shared chunks those modules import, 86 declaration files, the upstream `package.json`, and `LICENSE`, `README.md`, `DESIGN.md`, `PROVENANCE.md`. It carries no source map and no module a consumer does not reach, and never the `billion-context` application.
+
+## Rebuilding the artifact
+
+`scripts/kernel_vendor.py` reproduces and verifies it. The build runs on a temporary copy, never inside the source tree: a pre-existing `dist` or `node_modules` there is refused rather than deleted, so the independent reference build at `.work/build/BILI-035/upstream/kernel/dist` stays untouched.
+
+```bash
+# from a checkout at the pinned commit, or a git archive export of kernel/
+git -C <standalone-checkout> rev-parse HEAD                 # must be 459b5d2…
+python scripts/kernel_vendor.py build --source <standalone-checkout>/kernel [--offline]
+python scripts/kernel_vendor.py verify --reference <standalone-checkout>/kernel/dist
+```
+
+`build` runs `npm ci`, then the locked `tsup` and `tsc` with only the map outputs off, assembles the package, packs a gzip/tar with fixed mtime, uid and mode, and writes it only if the artifact SHA-256 and the `dist` digest equal the pinned values. On any mismatch it exits non-zero and publishes nothing; it never overwrites a `third_party/` file whose digest differs. `verify` re-reads the shipped file, checks the member allow-list, the four exports, the MIT field, the license and attribution documents, and the code digest. With `--reference` it also compares an independently built `dist` to the artifact, ignoring only source maps and the content-hashed chunk names tsup derives from them. Two consecutive builds produced the identical artifact digest and the identical code digest.
+
+The two builds were produced with `tsup --no-sourcemap` and `tsc --emitDeclarationOnly --declarationMap false`. The upstream `tsup.config.ts` sets `sourcemap: true`, which would add 1.5 MB of `.map` members and one `sourceMappingURL` comment per module to the runtime; with the maps removed, every one of the 93 files matches the upstream build after that comment and the chunk renames are normalised. The removal changes the packaged bytes, not the executed code.
+
+## Independently built reference for acceptance
+
+The differential stand reads a reference kernel from `BILI_REFERENCE_KERNEL` and requires it to name the tree it was built from. `dist/provenance.json` supplies that. One command produces the directory:
+
+```bash
+python scripts/kernel_vendor.py reference \
+  --dist <standalone-checkout>/kernel/dist \
+  --source <standalone-checkout>/kernel \
+  --target <dir>
+```
+
+`reference` first checks that `--source` is the pinned tree, then runs the full `verify --reference` over the whole `dist`, and only then creates `--target`. A dist that is not the pinned build fails that check with exit 1 and no directory is created; an existing `--target` is refused rather than overwritten. The result copies the `dist` as built (source maps included) and adds the upstream `package.json` and documents plus `dist/provenance.json` with `sourceTree`, `sourceCommit` and the source tree digest. It imports as a normal ESM package (`import … from '<dir>/dist/index.js'`, `…/dist/wire/index.js`), so the stand needs no build step of its own.
+
+## Attribution
+
+The kernel is MIT with an additional attribution term. `LICENSE` ships in the artifact and in the runtime archive, and the plugin's documentation states the provenance:
+
+> Compression is performed by [acp-kernel](https://github.com/ranxianglei/acp-kernel), by ranxianglei, used under the MIT License with its attribution term. The kernel is built from the pinned [billion-context](https://github.com/ranxianglei/billion-context) standalone release 0.1.218, commit `459b5d2…`.
+
+The dashboard credits the library in its interface. The full licence text, including the attribution clause, is in `third_party/acp-kernel-0.0.216.tgz` at `package/LICENSE` and is extracted into every installed runtime.
+
+For a kernel upgrade, change the pin in `scripts/kernel_vendor.py` and `package.json` together, rebuild, run `verify`, re-lock with `npm ci --offline`, repackage, and run the kernel, persistence, differential and real-host checks before releasing.
+
 
 ## Summary operation identity
 

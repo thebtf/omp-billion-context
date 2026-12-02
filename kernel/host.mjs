@@ -3,9 +3,10 @@ import { startPayback, paybackProjection, observePayback, reserveFirstReplay, se
 import { markFold, observeCache } from './cache.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { createCore, createInitialState, defaultConfig, defaultCountTokens, countMessageTokens, coveredMessageIds, prune, createContentStore, createRenderRefsNode, makeIO, runPipeline, parseCompressArgs, COMPRESS_TOOL, COMPRESS_TOOL_OPENAI, COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL, ACP_STATUS_TOOL_OPENAI, ACP_STATUS_TOOL_RESPONSES } from 'acp-kernel';
-import { openaiToCore, coreToOpenai, responsesToCore, patchResponsesInput, anthropicToCore, coreToAnthropic } from 'acp-kernel/wire';
+import { openaiToCore, coreToOpenai, responsesToCore, patchResponsesInput, anthropicToCore, coreToAnthropic, ClusterCounter, deriveMessageId } from 'acp-kernel/wire';
 import { applyRequestTitle, cleanTitle, taskSegment, wantsModelTitle } from './title.mjs';
 import { summarySegments, evidenceRefs, maxSummarySegments } from './summary.mjs';
+import { groupRecovery, maxRecoveryRanges } from './grouped.mjs';
 import { createStore, updateSavings, foldSavings } from './store.mjs';
 import { recordFoldReceipt, bindFoldUses, finalizeFoldUses } from './receipts.mjs';
 
@@ -21,7 +22,11 @@ const advisoryFoldNodes = foldNodes.map(node => node.name !== 'nudge-inject' ? n
 		return node.run(io, { ...ctx, tokenCount });
 	},
 });
-const baseConfig = { ...defaultConfig(200000), neverPreserveRecentTools: [] };
+// The recent-message window is this product's behavior, not the library's
+// default: 0.0.216 lowered that default from 5 to 3, which silently narrows
+// every foldable range the operator sees on upgrade. State it here so a library
+// bump cannot change what the plugin protects or what it recommends.
+const baseConfig = { ...defaultConfig(200000), neverPreserveRecentTools: [], preserveRecentMessages: 5 };
 const formats = {
 	openai: { decode: decodeChat, tools: [COMPRESS_TOOL_OPENAI, ACP_STATUS_TOOL_OPENAI] },
 	'openai-response': { decode: decodeResponses, tools: [COMPRESS_TOOL_RESPONSES, ACP_STATUS_TOOL_RESPONSES] },
@@ -86,11 +91,16 @@ function shortProposal(pool, minimum, remaining, verified) {
 	return null;
 }
 
+// A required recovery plan is a flat, causal order of verified ranges. How
+// many ranges share one physical model call is the caller's decision; the
+// worker only guarantees that every range it offers can be folded, and that a
+// bounded prefix of them can still be used one call each if a grouped request
+// turns out not to fit.
 function planSummaries(record, messages, config, protectedMessageIds, proactive) {
 	const { state } = record;
 	const minimum = config.compress.minCompressRange;
 	const retainedIds = state.blocks.reduce((n, block) => n + block.effectiveMessageIds.length, 0);
-	const candidates = summarySegments(record, messages, config).map(segment => ({
+	const candidates = summarySegments(record, messages, config, !proactive).map(segment => ({
 		...segment,
 		work: messages.length * (segment.end - segment.start + state.blocks.length + 2) + retainedIds,
 	}));
@@ -113,7 +123,7 @@ function planSummaries(record, messages, config, protectedMessageIds, proactive)
 	};
 	if (proactive) {
 		const segment = candidates.find(s => s.rawChars >= minimum && fits([s], config));
-		return segment ? [segment] : [];
+		return { segments: segment ? [segment] : [] };
 	}
 
 	const structural = { ...config, compress: { ...config.compress, minCompressRange: 0 } };
@@ -155,9 +165,9 @@ function planSummaries(record, messages, config, protectedMessageIds, proactive)
 	}
 	if (!strong.length) {
 		verifyFallback(Infinity);
-		return fallback;
+		return { segments: fallback };
 	}
-	if (strong.length === 1) return strong;
+	if (strong.length === 1) return { segments: strong };
 	// Each singleton already passed. Check the largest affordable batch in wire order.
 	let available = remaining;
 	const affordable = [];
@@ -166,8 +176,14 @@ function planSummaries(record, messages, config, protectedMessageIds, proactive)
 		affordable.push(segment);
 		available -= segment.work;
 	}
-	if (affordable.length > 1 && fits(affordable.sort(byStart), config)) return affordable;
-	return [strong.sort(byStart)[0]];
+	if (affordable.length > 1 && fits(affordable.sort(byStart), config)) {
+		if (affordable.length === maxSummarySegments && candidates.length > maxSummarySegments) {
+			const grouped = groupRecovery(candidates.filter(s => s.rawChars >= minimum).sort(byStart), messages);
+			if (grouped && grouped.segments.reduce((n, s) => n + s.rawChars, 0) > affordable.reduce((n, s) => n + s.rawChars, 0) && fits(grouped.segments, config)) return grouped;
+		}
+		return { segments: affordable };
+	}
+	return { segments: [strong.sort(byStart)[0]] };
 }
 
 function summaryPartError(text, refs, { minSummaryLength, maxSummaryLength }) {
@@ -212,19 +228,57 @@ function acceptProof(record, proof) {
 	return validReplay(saved) && proof.count >= saved.count && proof.prefix === saved.digest && (proof.count !== saved.count || proof.full === saved.digest);
 }
 
+// 0.6.4 keyed tool pieces by their wire call ID. Restore that namespace only
+// when every saved ID matches, after the raw-wire replay proof was checked.
+function archivedToolView(messages, previous) {
+	if (!previous.length || previous.length > messages.length) return null;
+	const counter = new ClusterCounter(), wireIds = new Map(), archived = [];
+	for (const [i, message] of messages.entries()) {
+		const { role, contentType, text, toolCallId, toolName } = message;
+		let id = message.id;
+		if (contentType === 'tool-call' || contentType === 'tool-result') {
+			id = counter.next(deriveMessageId(role, contentType, text, { toolCallId, toolName: contentType === 'tool-call' ? toolName : undefined }));
+		}
+		if ((i < previous.length && previous[i] !== id) || wireIds.has(id)) return null;
+		wireIds.set(id, message.id);
+		archived.push(id === message.id ? message : { ...message, id });
+	}
+	return { messages: archived, wireIds };
+}
+
 const guidance = 'ACP context management: summarize only completed assistant work or tool exchanges. Never include user messages in a range. Call compress with message refs and a faithful summary. Keep decisions, constraints, and unresolved work. Use acp_status to inspect the current ranges. The <acp> tags annotate history internally: never copy them into a visible reply. Continue the original task after compression.';
+
+// EasyInputMessage legalises a missing `type`; the codec normalises it, so the
+// slot it emitted holds a copy rather than the caller's own object.
+const easyInput = item => item?.type == null && ['user', 'assistant', 'system', 'developer'].includes(item?.role);
+const sameSlot = (slot, item) => slot === item || (easyInput(item) && slot?.type === 'message' && slot.role === item.role && slot.content === item.content);
 
 function decodeResponses(body) {
 	const view = responsesToCore(body);
 	const instruction = item => (item?.type === 'message' || !item?.type) && (item?.role === 'system' || item?.role === 'developer');
 	if (!Array.isArray(body.input) || !body.input.some(instruction)) return view;
-	// The wire codec consumes inline instructions into systemParts, but patchResponsesInput preserves original positions through layout.
-	let index = 0;
+	// A codec may hoist a LEADING instruction into systemParts (no core message,
+	// no layout slot) while a mid-history one stays a positioned message with its
+	// own slot. Rebuild the positions from the slots the codec actually emitted:
+	// an instruction without a slot keeps its own position. Reasoning omitted
+	// by the codec consumes no slot and must not discard the restored prefix.
 	const layout = [];
+	let slot = 0;
 	for (const item of body.input) {
-		if (instruction(item)) layout.push({ original: item });
-		else if (!(view.droppedReasoning && item.type === 'reasoning')) layout.push(view.layout[index++]);
+		const next = view.layout[slot];
+		if (next && sameSlot(next.original, item)) {
+			// Keep the caller's own item: the codec may have normalised its copy
+			// (an EasyInputMessage gains `type: "message"`), and patchResponsesInput
+			// re-emits slot.original verbatim for an untouched message.
+			layout.push(next.original === item ? next : { ...next, original: item });
+			slot++;
+			continue;
+		}
+		if (item?.type === 'reasoning' && view.droppedReasoning > 0) continue;
+		if (!instruction(item)) return view;
+		layout.push({ original: item });
 	}
+	if (slot !== view.layout.length) return view;
 	return { ...view, layout };
 }
 
@@ -373,12 +427,17 @@ export function createHost(directory) {
 		if (request.op === 'validateSummaryPart') {
 			const record = await store.get(request.session);
 			if (!ownsReplay(record, request.revision)) throw new Error('The request no longer owns this replay revision');
-			const { summary, remainingTokens, pendingParts } = request;
-			const refs = request.requiredRefs ?? [];
-			if (typeof summary !== 'string' || !Number.isSafeInteger(remainingTokens) || remainingTokens <= 0 || !Number.isInteger(pendingParts) || pendingParts < 1 || pendingParts >= maxSummarySegments || !Array.isArray(refs) || refs.length > 12 || refs.some(ref => typeof ref !== 'string' || !/^[A-Z][A-Z0-9_-]{3,47}$/.test(ref))) throw new Error('Invalid summary validation input');
-			const feedback = summaryPartError(summary, refs, baseConfig.compress);
-			if (feedback) return rejectFold(record, feedback);
-			const usedTokens = previewSummaryTokens(summary);
+			const { remainingTokens, pendingParts } = request;
+			const parts = request.parts ?? [request];
+			if (!Number.isSafeInteger(remainingTokens) || remainingTokens <= 0 || !Number.isInteger(pendingParts) || pendingParts < 0 || !Array.isArray(parts) || !parts.length || parts.length > 16 || parts.length + pendingParts > maxRecoveryRanges) throw new Error('Invalid summary validation input');
+			let usedTokens = 0;
+			for (const { summary, requiredRefs } of parts) {
+				const refs = requiredRefs ?? [];
+				if (typeof summary !== 'string' || !Array.isArray(refs) || refs.length > 12 || refs.some(ref => typeof ref !== 'string' || !/^[A-Z][A-Z0-9_-]{3,47}$/.test(ref))) throw new Error('Invalid summary validation input');
+				const feedback = summaryPartError(summary, refs, baseConfig.compress);
+				if (feedback) return rejectFold(record, feedback);
+				usedTokens += previewSummaryTokens(summary);
+			}
 			if (usedTokens + minRenderedSummaryTokens * pendingParts >= remainingTokens) return rejectFold(record, 'The rendered summaries cannot reduce context in these ranges. No fold was saved.');
 			return { ok: true, usedTokens };
 		}
@@ -409,6 +468,10 @@ export function createHost(directory) {
 		const adapter = Object.hasOwn(formats, request.format) && formats[request.format];
 		if (!adapter || !request.body || !['prepare', 'tool', 'overflow'].includes(request.op)) throw new Error('Unsupported kernel operation');
 		const record = await store.get(request.session) ?? { id: request.session, title: '', titleSource: 'none', model: request.body.model, protocol: request.format, blocks: 0, tokensSaved: 0, blockList: [], events: [], state: createInitialState() };
+		if (store.isReadOnly(record)) {
+			if (request.op === 'prepare') return { body: request.body, untrackedReplay: true };
+			throw new Error('Unsupported session record version');
+		}
 		if (request.op === 'prepare' && Object.hasOwn(request, 'proof')) {
 			if (Object.hasOwn(request, 'revision') || !acceptProof(record, request.proof)) return { untrackedReplay: true, body: request.body };
 		} else if (Object.hasOwn(request, 'proof') || !ownsReplay(record, request.revision)) {
@@ -436,8 +499,18 @@ export function createHost(directory) {
 				return { body: request.body, untrackedReplay: true, ...(handoffTurn ? { handoffTurn } : {}) };
 			}
 		} else decoded = adapter.decode(request.body);
-		const messages = decoded.msgs;
-		const users = new Map(messages.filter(m => m.role === 'user' && m.contentType !== 'tool-result').map(m => [m.id, m]));
+		const foldedHistory = record.state.blocks.some(b => b.active);
+		const previous = record.state.lastPassIds ?? [];
+		const sameIds = foldedHistory && previous.length > 0 && previous.every((id, i) => decoded.msgs[i]?.id === id);
+		// A folded record this build did not write may still key tool pieces the
+		// 0.6.4 way. Text ids coincide, so an archive that only ever held text
+		// matches the native decode too, while the first appended tool call does
+		// not. Verify the whole stored prefix in that namespace before the native
+		// one is trusted; only a pass this build wrote and still recognises
+		// natively skips the check.
+		const archive = foldedHistory && !(record.idNamespace === 'native' && sameIds) ? archivedToolView(decoded.msgs, previous) : null;
+		const messages = archive?.messages ?? decoded.msgs;
+		const immutable = new Map(messages.filter(m => m.role === 'system' || (m.role === 'user' && m.contentType !== 'tool-result')).map(m => [m.id, m]));
 		// A user turn can span dozens of tool calls. Keep the entire active turn outside a fold.
 		const lastUser = messages.findLastIndex(m => m.role === 'user' && m.contentType !== 'tool-result');
 		const activeLength = lastUser < 0 ? messages.length : messages.length - lastUser;
@@ -449,22 +522,23 @@ export function createHost(directory) {
 		const dedicated = request.dedicated === true || Boolean(summaryModel);
 		const tools = adapter.tools.filter(t => !(request.body.tools ?? []).some(existing => nameOf(existing) === nameOf(t)));
 		const canAutoFold = tools.some(t => nameOf(t) === 'compress');
-		const protectedUserRefs = () => new Set(Array.from(users.keys(), id => record.state.messageRefs.byRaw[id]));
+		const protectedInputRefs = () => new Set(Array.from(immutable.keys(), id => record.state.messageRefs.byRaw[id]));
 		if (request.op === 'overflow') {
 			if (!canAutoFold) return { segments: [] };
-			const segments = planSummaries(record, messages, config, protectedUserRefs(), request.proactive);
+			const { segments, groupSizes } = planSummaries(record, messages, config, protectedInputRefs(), request.proactive);
 			return {
 				segments: segments.map(({ startId, endId, content }) => ({ startId, endId, content })),
+				groupSizes,
 				maxSummaryLength: config.compress.maxSummaryLength,
 				titleSegment: dedicated && wantsModelTitle(record) ? taskSegment(messages, segments) : '',
-				requiredRefs: segments.length > 1 ? Object.fromEntries(segments.slice(0, -1).map(s => [s.startId, [...evidenceRefs(messages, s.ids)]])) : undefined,
+				requiredRefs: segments.length > 1 ? Object.fromEntries(segments.map(s => [s.startId, [...evidenceRefs(messages.slice(s.start, s.end + 1), s.ids)]])) : undefined,
 				sourceTokens: segments.length > 1 ? sourceTokens(messages, segments) - replayFeedbackTokens(request, dedicated) : undefined,
 			};
 		}
 		const tokens = messages.reduce((n, m) => n + defaultCountTokens(m.text ?? ''), 0);
 		if (request.op === 'prepare') {
 			if (request.format === 'claude') {
-				decoded.toolResults = originalClaudeToolResults(request.body, messages);
+				decoded.toolResults = originalClaudeToolResults(request.body, decoded.msgs);
 				if (!decoded.toolResults) return { body: request.body, untrackedReplay: true };
 			}
 			async function untracked(result) {
@@ -475,11 +549,10 @@ export function createHost(directory) {
 				return result;
 			}
 			if (!tools.length && !dedicated) return untracked({ body: request.body });
-			if (record.state.blocks.some(block => block.active)) {
-				const previous = record.state.lastPassIds ?? [];
+			if (foldedHistory) {
 				const covered = coveredMessageIds(record.state);
 				// An ID or first-message fingerprint can be reused for a branch. Only append-only history can inherit saved folds.
-				if (!previous.length || previous.some((id, i) => messages[i]?.id !== id) || messages.slice(previous.length).some(m => covered.has(m.id)) || messages.some(m => users.has(m.id) && covered.has(m.id))) {
+				if ((!sameIds && !archive) || messages.slice(previous.length).some(m => covered.has(m.id)) || messages.some(m => immutable.has(m.id) && covered.has(m.id))) {
 					return { body: request.body, untrackedReplay: true };
 				}
 			}
@@ -498,12 +571,19 @@ export function createHost(directory) {
 			record.summaryRanges = (nudge?.compressibleRanges ?? []).slice(0, 128).map(r => [r.startRef, r.endRef]);
 			// The kernel marks summaries as system for its internal pruning pipeline. On the wire they carry conversation data, not instructions.
 			const summaryIds = new Set(turn.state.blocks.map(b => 'acp_summary_' + b.blockId));
-			// ACP annotations must not rewrite user-authored text.
-			const projected = turn.messages.map(m => users.get(m.id) ?? (m.role === 'system' && summaryIds.has(m.id) ? { ...m, role: 'user' } : m));
-			const projection = paybackProjection(record, projected);
+			// ACP annotations must not rewrite caller instructions or user-authored text.
+			const retained = turn.messages.map(m => immutable.get(m.id) ?? (m.role === 'system' && summaryIds.has(m.id) ? { ...m, role: 'user' } : m));
+			const projection = paybackProjection(record, retained);
+			const projected = archive ? retained.map(m => {
+				const id = archive.wireIds.get(m.id);
+				return id && id !== m.id ? { ...m, id } : m;
+			}) : retained;
 			const firstReplayTicket = reserveFirstReplay(record, projection);
 			const tracking = { projection, ...(firstReplayTicket ? { firstReplayTicket } : {}) };
 			const handoffTurn = prepareHandoff(record, messages, store.handoffConsent);
+			// A record written here names the id namespace it keeps, so the legacy
+			// verification is not repeated on every later pass.
+			record.idNamespace = archive ? 'legacy' : 'native';
 			record.updatedAt = now;
 			await store.put(record);
 			if (dedicated) {
@@ -540,9 +620,9 @@ export function createHost(directory) {
 		if (!diagnostics.ok || diagnostics.invalidItems || diagnostics.kind !== 'ok' || !ranges.length) return reject('Invalid range. Use content: [{startId:"m00001", endId:"m00006", summary:"..."}] with refs from this conversation.');
 		let planned, protectedMessageIds;
 		if (dedicated || auxiliary) {
-			const candidates = new Map(summarySegments(record, messages, config).map(s => [s.startId + ':' + s.endId, s.ids]));
+			const candidates = new Map(summarySegments(record, messages, config, ranges.length > maxSummarySegments).map(s => [s.startId + ':' + s.endId, s.ids]));
 			planned = new Map();
-			protectedMessageIds = protectedUserRefs();
+			protectedMessageIds = protectedInputRefs();
 			for (const r of ranges) {
 				const key = r.startRef + ':' + r.endRef;
 				const ids = candidates.get(key);
@@ -559,7 +639,7 @@ export function createHost(directory) {
 		const folded = core.applyCompression({ messages, state: structuredClone(record.state), config, ranges, protectedMessageIds });
 		if (folded.result.errors.length || !folded.result.blocksCreated) return reject(folded.result.errors[0] ?? 'No eligible messages in this range. Use acp_status for current references.');
 		const additions = folded.state.blocks.slice(record.state.blocks.length);
-		if (additions.some(b => b.effectiveMessageIds.some(id => users.has(id)))) {
+		if (additions.some(b => b.effectiveMessageIds.some(id => immutable.has(id)))) {
 			return reject('This range includes user messages. Choose completed assistant work or tool results only. No fold was saved.');
 		}
 		if (planned && !matchesSummaryPlan(record.state, folded.state, planned)) {

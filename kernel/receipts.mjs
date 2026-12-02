@@ -1,12 +1,14 @@
 // A fold receipt is bili's own evidence: one operation owns the summary calls it
 // sent. An id is never matched to anything by model, time or a caller trace.
+import { maxRecoveryRanges } from './grouped.mjs';
+
 export const maxReceiptCalls = 16;
 export const maxFoldReceipts = 32;
 const receiptId = /^[a-f0-9]{32}$/;
 const iso = value => typeof value === 'string' && Number.isFinite(new Date(value).valueOf()) ? new Date(value).toISOString() : null;
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const ids = value => Array.isArray(value)
-	? value.filter(id => typeof id === 'string' && id.length > 0 && id.length <= 128).slice(0, maxReceiptCalls)
+	? value.filter(id => typeof id === 'string' && id.length > 0 && id.length <= 128).slice(0, maxRecoveryRanges)
 	: [];
 
 // A missing number stays missing. A partial input keeps its own lower bound, and

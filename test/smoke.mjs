@@ -33,7 +33,7 @@ const foldSummary = 'The earlier test turns discussed workspace setup, model rou
 const preflightModel = 'claude-sonnet-4-5';
 const preflightSummary = 'VISIBLE_PREFLIGHT: Earlier turns selected the synthetic batch size and verified the fixture.';
 const hiddenReasoning = 'SYNTHETIC_REASONING_MUST_NOT_BE_USED_AS_A_SUMMARY';
-let summaryMode, refusalStatus;
+let summaryMode, refusalStatus, swapExcerpts = false;
 let requestedFold = false;
 let repair;
 let streamTail;
@@ -93,6 +93,17 @@ const nativeMessages = createServer(async (req, res) => {
 	}
 });
 
+const excerptPrompt = 'Select excerpts for independent ranges.\n';
+function excerptInputs(body) {
+	const text = body.messages?.find(message => message.role === 'user')?.content;
+	return typeof text === 'string' && text.startsWith(excerptPrompt) ? JSON.parse(text.slice(excerptPrompt.length)) : null;
+}
+
+function syntheticSelection(body) {
+	const selection = excerptInputs(body);
+	return selection ? JSON.stringify({ keep: (swapExcerpts ? [...selection].reverse() : selection).map(parts => [parts[0].id]) }) : null;
+}
+
 const upstream = createServer(async (req, res) => {
 	try {
 		const chunks = [];
@@ -144,7 +155,7 @@ const upstream = createServer(async (req, res) => {
 			res.writeHead(200, { 'content-type': 'text/event-stream' });
 			if (summaryMode && !body.tools?.length) {
 				const chunks = [{ role: 'assistant', reasoning_content: hiddenReasoning }];
-				if (summaryMode === 'visible') chunks.push({ content: preflightSummary });
+				if (summaryMode === 'visible') chunks.push({ content: syntheticSelection(body) ?? preflightSummary });
 				chunks.push({});
 				for (const [i, delta] of chunks.entries()) {
 					const choice = { index: 0, delta, finish_reason: i === chunks.length - 1 ? 'stop' : null };
@@ -168,7 +179,8 @@ const upstream = createServer(async (req, res) => {
 		} else {
 			res.writeHead(200, { 'content-type': 'application/json' });
 			if (summaryMode && !body.tools?.length) {
-				return res.end(JSON.stringify({ ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: summaryMode === 'json' ? preflightSummary : summaryMode === 'nonpositive' ? '決'.repeat(1250) : null, reasoning_content: hiddenReasoning }, finish_reason: 'stop' }] }));
+				const content = summaryMode === 'json' ? syntheticSelection(body) ?? preflightSummary : summaryMode === 'nonpositive' ? '決'.repeat(1250) : null;
+				return res.end(JSON.stringify({ ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content, reasoning_content: hiddenReasoning }, finish_reason: 'stop' }] }));
 			}
 			res.end(JSON.stringify({ ...base, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: 'smoke-ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, prompt_tokens_details: { cached_tokens: 2 }, completion_tokens: 1, total_tokens: 6 } }));
 		}
@@ -409,6 +421,16 @@ try {
 	const runtimeRoot = join(runtimeParent, installed[0].name);
 	const completion = JSON.parse(await readFile(join(runtimeRoot, 'version.json'), 'utf8'));
 	assert.equal(completion.node_version, '24.22.3');
+	const kernelPackage = JSON.parse(await readFile(join(runtimeRoot, 'node_modules/acp-kernel/package.json'), 'utf8'));
+	assert.equal(kernelPackage.name, 'acp-kernel');
+	assert.equal(kernelPackage.version, '0.0.216', 'The native candidate must load the kernel from standalone 0.1.218');
+	assert.equal(completion.kernel_version, kernelPackage.version);
+	for (const name of Object.keys(completion.required)) {
+		if (!name.startsWith('kernel/') && !name.startsWith('node_modules/acp-kernel/')) continue;
+		const expected = await readFile(new URL('../' + name, import.meta.url));
+		const actual = await readFile(join(runtimeRoot, name));
+		assert(actual.equals(expected), `CPA extracted a different kernel package or worker: ${name}`);
+	}
 	const originalRuntime = await runtimeSnapshot(runtimeParent);
 	assert(originalRuntime.some(file => /\/version\.json$/.test(file.name)));
 	assert(originalRuntime.some(file => /\/node(?:\.exe)?$/.test(file.name)));
@@ -684,10 +706,27 @@ try {
 		const main = seen.filter(b => b.stream), auxiliary = seen.filter(b => !b.stream);
 		assert.equal(main.length, 2, 'The fixture refuses one still-oversized projection before recovery');
 		assert.equal(seen[1], main[0], 'Only one advisory summary precedes the provider’s refusal');
-		assert(auxiliary.length > 1 && auxiliary.length <= 9, 'Recovery can use at most eight summaries after the advisory fold');
+		assert(auxiliary.length > 1 && auxiliary.length <= 9, 'Recovery can make at most eight provider calls after the advisory fold');
+		const pairs = auxiliary.map(excerptInputs).filter(Boolean);
+		assert(pairs.length > 0 && pairs.every(group => group.length >= 2 && group.length <= 16), 'At least one paid request must serve disjoint ranges within the configured cap');
+		assert.equal((wire.match(/event: response\.completed\r?\n/g) ?? []).length, 1);
 		const final = seen.at(-1);
 		assert.equal(final, main[1]);
+		assert(JSON.stringify(main[0].messages).length > 750000 && JSON.stringify(final.messages).length <= 750000);
+		assert.deepEqual(final.tools, main[0].tools);
 		assert.deepEqual(final.tools.map(t => t.function?.name ?? t.name), ['lookup']);
+		const expectedUsers = largeStoredInput.filter(m => m.role === 'user').map(m => m.content);
+		const exactUsers = new Set(expectedUsers);
+		assert.deepEqual(final.messages.filter(m => m.role === 'user' && exactUsers.has(m.content)).map(m => m.content), expectedUsers);
+		for (const parts of pairs.flat()) {
+			const part = parts[0].text.trim();
+			const sourceIndex = Number(/STORED_HISTORY_(\d+) /.exec(part)?.[1]);
+			assert(sourceIndex > 0 && sourceIndex % 2 === 1, 'The selected excerpt must belong to an eligible assistant answer');
+			const before = final.messages.findIndex(m => m.content === largeStoredInput[sourceIndex - 1].content);
+			const after = final.messages.findIndex(m => m.content === largeStoredInput[sourceIndex + 1].content);
+			assert(final.messages.slice(before + 1, after).some(m => typeof m.content === 'string' && m.content.includes(part)), 'Its own source excerpt must stay between its question and the next question');
+			assert(!final.messages.some(m => m.content === largeStoredInput[sourceIndex].content));
+		}
 		assert(JSON.stringify(final.messages).includes(preflightSummary)); assert(JSON.stringify(final.messages).includes('STORED_HISTORY_0 '.repeat(10))); assert(!JSON.stringify(final.messages).includes('STORED_HISTORY_1 '.repeat(10))); assert(JSON.stringify(final.messages).includes('Return the final answer.'));
 		const onlyUser = 'do not rewrite this instruction '.repeat(30000);
 		const start = requests.length;
@@ -695,8 +734,18 @@ try {
 		await refused.text(); assert(refused.status >= 400, 'Do not fabricate a successful fold when only user text exceeds the limit');
 		const attempts = requests.slice(start);
 		assert.equal(attempts.length, 1); assert(attempts[0].body.messages.some(m => m.role === 'user' && m.content === onlyUser));
-		console.log('stored Responses: one visible answer for reducible history; an oversized user-only request stays intact');
-	} finally { summaryMode = undefined; }
+		const existing = new Set((await savedSessions()).map(row => row.id));
+		const beforeInvalid = requests.length;
+		swapExcerpts = true;
+		const invalid = await call('responses', { model, input: largeStoredInput, stream: true, tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object', properties: {} } }] }, { 'x-acp-session': 'stored-recovery-crossed-excerpts' });
+		await invalid.text(); assert(invalid.status >= 400, 'Never accept an excerpt selected from the other range');
+		const invalidCalls = requests.slice(beforeInvalid).map(r => r.body);
+		assert.equal(invalidCalls.filter(b => b.stream).length, 1, 'No main retry after an invalid selection');
+		assert(invalidCalls.length <= 10 && excerptInputs(invalidCalls.at(-1)), 'The invalid selection stops further spending');
+		const added = (await savedSessions()).filter(row => !existing.has(row.id));
+		assert.equal(added.length, 1); assert.equal(added[0].blocks, 1, 'Keep only the earlier advisory fold; nothing from the rejected recovery batch');
+		console.log('stored Responses: safe pooled recovery, atomic refusal of crossed excerpts, no fold for user-only input');
+	} finally { summaryMode = undefined; swapExcerpts = false; }
 
 	summaryMode = 'nonpositive';
 	try {
@@ -941,7 +990,7 @@ try {
 	// decision label.
 	const witnessTool = { name: 'lookup', description: 'Synthetic witness lookup', input_schema: { type: 'object', properties: { query: { type: 'string' } } } };
 	const witnessCallId = 'toolu_witness_fixture';
-	const witnessResult = 'synthetic tool output witnessresult ' + 'row evidence '.repeat(1500);
+	const witnessResult = `synthetic tool output witnessresult: ${decision} ` + 'row evidence '.repeat(1500);
 	const witnessHistory = isError => [
 		{ role: 'user', content: `${decision} Keep this instruction.` },
 		{ role: 'assistant', content: [{ type: 'tool_use', id: witnessCallId, name: 'lookup', input: { query: 'synthetic rows' } }] },
@@ -994,7 +1043,7 @@ try {
 	const witnessWire = JSON.stringify(witnessReplay.messages);
 	assert(witnessWire.includes(summaryReceipt), 'The folded turn must publish its summary to the provider');
 	assert(!witnessWire.includes('synthetic tool output'), 'The folded tool result must leave the provider wire');
-	assert(!witnessWire.includes(`witness_3 `.repeat(50)), 'The folded old range must leave the provider wire');
+	assert(witnessWire.indexOf(`witness_3 `.repeat(50)) > witnessWire.indexOf(summaryReceipt), 'An answer after another user question must remain after the folded tool exchange');
 	assert.deepEqual(toolNamesOf(witnessReplay), ['lookup'], 'A folded turnaround keeps only the client tool');
 	const witnessAnchor = witnessReplay.messages.findIndex(item => JSON.stringify(item).includes(summaryReceipt));
 	assert(witnessAnchor >= 0, 'The folded replay must carry one summary anchor');
@@ -1311,8 +1360,31 @@ try {
 			assert.match(text, /smoke-ok/);
 			assert.equal(answers.length, 1);
 			const historySent = JSON.stringify(answers[0].messages);
-			assert(historySent.includes(preflightSummary) && historySent.includes('cases210p469'));
+			assert(probes.length <= 8, 'A required recovery may spend at most eight physical calls, including a switch to streaming');
+			const groups = probes.map(excerptInputs).filter(Boolean);
+			assert(groups.length && groups.some(group => group.length > 2), 'Long histories need multiple causal ranges per call');
+			for (const parts of groups.flat()) {
+				const first = parts[0].text.trim();
+				assert(historySent.includes(first), 'The projected history must actually carry the selected excerpt');
+			}
+			assert(historySent.includes('cases210p469'));
+			const questions = history.filter(m => m.role === 'user').map(m => m.content);
+			const receivedQuestions = answers[0].messages.filter(m => m.role === 'user').flatMap(m => typeof m.content === 'string' ? m.content : m.content.map(part => part.text ?? '')).join('\n');
+			let cursor = 0;
+			for (const question of questions) {
+				const start = receivedQuestions.indexOf(question, cursor);
+				assert(start >= cursor, 'Every original user question must arrive in order');
+				cursor = start + question.length;
+			}
 			assert(!historySent.includes(hiddenReasoning));
+			const fresh = (await savedSessions()).filter(row => !knownSessions.has(row.id));
+			assert.equal(fresh.length, 1);
+			const detail = await (await readWebUI(`/__bili/sessions/${fresh[0].id}/detail`)).json();
+			const receipts = detail.foldReceipts.filter(receipt => receipt.outcome === 'saved');
+			assert.equal(receipts.length, 1);
+			assert.equal(receipts[0].calls.length, probes.length);
+			assert(receipts[0].blockIds.length > 32, 'The receipt must name the complete operation, not just its first few blocks');
+			assert.deepEqual(new Set(receipts[0].blockIds), new Set(detail.blocks.map(block => block.id)));
 		} else {
 			assert.equal(reply.status, 422, text);
 			assert.equal(answers.length, 0, 'Do not dispatch oversized history without a summary');

@@ -1,7 +1,11 @@
 import { coveredMessageIds, hasMediaPayload } from 'acp-kernel';
+import { maxRecoveryRanges } from './grouped.mjs';
 
 const segmentBytes = 128000;
 export const maxSummarySegments = 8;
+// Required recovery may carry several standalone answers in one model call, so
+// it can offer far more ranges than eight without spending more paid calls. The
+// advisory path and its bounded short-batch planner keep their own limit.
 const maxCandidates = 4 * maxSummarySegments;
 const injected = /^\s*<(?:system[-_](?:reminder|notice|instruction)|developer[-_](?:message|instruction)|environment_context|permissions instructions|turn_aborted|subagent_notification)(?:\s|>)/im;
 
@@ -44,7 +48,8 @@ export function evidenceRefs(messages, ids) {
 	return refs;
 }
 
-export function summarySegments(record, messages, config) {
+export function summarySegments(record, messages, config, extended = false) {
+	const strongLimit = extended ? maxRecoveryRanges : maxCandidates;
 	const state = record.state, refs = state.messageRefs.byRaw;
 	const last = state.lastPassIds;
 	if (!Array.isArray(last) || last.length !== messages.length || last.some((id, i) => id !== messages[i].id)) return [];
@@ -70,18 +75,23 @@ export function summarySegments(record, messages, config) {
 			const i = short.findIndex(s => s.rawChars < segment.rawChars);
 			short.splice(i < 0 ? short.length : i, 0, segment);
 		}
-		short.length = Math.min(short.length, maxCandidates - standalone.length);
+		short.length = Math.min(short.length, Math.max(0, maxCandidates - standalone.length));
 	};
 	for (const { start, end } of intervals) {
 		let current, bytes = 0;
 		const flush = () => {
-			if (current && standalone.length < maxCandidates) keep(current);
+			if (current && standalone.length < strongLimit) keep(current);
 			current = null; bytes = 0;
 		};
-		for (let i = start; i <= end && standalone.length < maxCandidates; i++) {
+		for (let i = start; i <= end && standalone.length < strongLimit; i++) {
 			const m = messages[i];
-			// User messages remain in place between selected assistant/tool entries.
-			if (m.role === 'user' && m.contentType !== 'tool-result') continue;
+			// 0.0.216 (#3953) truncates a fold at the first protected message
+			// interior to the range instead of carving it out, because a summary
+			// anchored before a question would answer it before it was asked. A
+			// range must therefore never span a user turn: end the segment there
+			// and let the batch carry each assistant run as its own range. The
+			// batch's combined size still has to clear minCompressRange.
+			if (m.role === 'user' && m.contentType !== 'tool-result') { flush(); continue; }
 			if (!eligible(m, covered) || m.contentType === 'tool-result') { flush(); continue; }
 			let to = i;
 			if (m.contentType === 'tool-call') {
@@ -103,7 +113,7 @@ export function summarySegments(record, messages, config) {
 			current.endId = refs[messages[to].id]; current.end = to; current.content += line; bytes += size;
 		}
 		flush();
-		if (standalone.length === maxCandidates) break;
+		if (standalone.length === strongLimit) break;
 	}
 	return [...standalone, ...short].sort((a, b) => a.start - b.start);
 }
