@@ -83,7 +83,7 @@ class Fixture(BaseHTTPRequestHandler):
         for name, value in headers.items():
             self.send_header(name, value)
         self.send_header("Content-Type", "application/json")
-        if "Transfer-Encoding" not in headers and "Content-Length" not in headers:
+        if "Transfer-Encoding" not in headers and "Content-Length" not in headers and not getattr(self.server, "omit_length", False):
             self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -146,7 +146,7 @@ class CaptureTest(unittest.TestCase):
         return json.loads(lines[-1])
 
     def rows(self, query, parameters=()):
-        connection = sqlite3.connect("file:%s?mode=ro" % self.output.as_posix(), uri=True)
+        connection = sqlite3.connect(self.output.resolve().as_uri() + "?mode=ro", uri=True)
         try:
             return connection.execute(query, parameters).fetchall()
         finally:
@@ -425,7 +425,7 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(self.rows("SELECT COUNT(*) FROM events")[0][0], 0)
 
         # A body without a usable Content-Length is bounded by the reader.
-        self.fixture(answer(b'{"schema":1,"padding":"' + b"y" * (300 * 1024) + b'"}'))
+        self.fixture(answer(b'{"schema":1,"padding":"' + b"y" * (300 * 1024) + b'"}')).omit_length = True
         streamed = self.run_capture(base=self.base_for(self.servers[-1]))
         self.assertEqual(streamed.returncode, 4, streamed.stderr)
 
@@ -524,6 +524,11 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(statuses, ["ok", "malformed"])
         self.assertEqual(len(self.servers[0].seen), 2)
 
+    def test_invalid_ipv6_origin_is_a_usage_error(self):
+        run = self.run_capture(base="http://[127.0.0.1")
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+
     def test_an_interval_outside_the_bounds_is_refused(self):
         self.fixture(answer(snapshot([receipt(1)], oldest=1, newest=1)))
         for arguments, message in (
@@ -532,6 +537,9 @@ class CaptureTest(unittest.TestCase):
             (("--timeout", "0"), "between 1 and 120"),
             (("--timeout", "600"), "between 1 and 120"),
             (("--max-events", "0"), "positive integer"),
+            (("--limit", str(1 << 80)), "positive integer"),
+            (("--max-events", "5001"), "retention limits"),
+            (("--max-polls", "2001"), "retention limits"),
         ):
             with self.subTest(arguments=arguments):
                 completed = self.run_capture(*arguments)
@@ -542,22 +550,19 @@ class CaptureTest(unittest.TestCase):
     def test_unattended_run_survives_transient_failures_and_recovers(self):
         server = self.fixture(answer(snapshot([], generation=GENERATION, oldest=0, newest=0)),
                               (503, b"", {}),
-                              answer(snapshot([receipt(1)], oldest=1, newest=1)))
+                              answer(snapshot([receipt(1)], oldest=1, newest=1)),
+                              answer({}, status=401))
         errors = {k: v for k, v in os.environ.items() if "PROXY" not in k.upper()}
         errors["BILI_MANAGEMENT_KEY"] = KEY
         command = [sys.executable, "-B", str(SCRIPT), "--base-url", self.base_for(server),
                    "--output", str(self.output), "--interval", "5", "--timeout", "5"]
-        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True, env=errors) as process:
-            self.assertIsNotNone(process.stdout)
-            lines = [json.loads(process.stdout.readline()) for _ in range(3)]
-            process.terminate()
-            _, stderr = process.communicate(timeout=60)
-        self.assertEqual(stderr, "")
-        self.assertEqual([line["status"] for line in lines], ["ok", "unreachable", "ok"])
+        run = subprocess.run(command, capture_output=True, text=True, env=errors, timeout=60)
+        self.assertEqual(run.returncode, 6, run.stderr)
+        lines = [json.loads(line) for line in run.stdout.splitlines()]
+        self.assertEqual([line["status"] for line in lines], ["ok", "unreachable", "ok", "unauthorized"])
         self.assertEqual(lines[2]["stored"], 1)
         self.assertIn("recovered", lines[2]["notes"])
-        self.assertEqual(len(server.seen), 3)
+        self.assertEqual(len(server.seen), 4)
 
     def test_interrupted_http_frames_are_recorded_and_retried(self):
         server = self.fixture((200, b'10\r\nshort', {'Transfer-Encoding': 'chunked'}),
@@ -690,7 +695,7 @@ class CaptureTest(unittest.TestCase):
         trimmed = self.report(self.run_capture("--max-events", "1", "--max-polls", "1",
                                               base=self.base_for(self.servers[-1])))
         self.assertEqual(trimmed["archive"], {"events": 1, "polls": 1})
-        cursor = sqlite3.connect("file:%s?mode=ro" % self.output.as_posix(), uri=True)
+        cursor = sqlite3.connect(self.output.resolve().as_uri() + "?mode=ro", uri=True)
         try:
             generations = cursor.execute("SELECT generation FROM generations").fetchall()
         finally:
@@ -722,6 +727,26 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(completed.returncode, 3, completed.stderr)
         self.assertEqual(self.report(completed)["failure"], "timeout")
         self.assertLess(elapsed, 8, "the body read ignored the deadline")
+
+    def test_trickled_headers_cannot_hold_the_poll(self):
+        class SlowHeaders(Fixture):
+            def do_GET(self):
+                try:
+                    self.wfile.write(b'HTTP/1.0 200 OK\r\nX-Hold: ')
+                    for _ in range(80):
+                        self.wfile.write(b'1')
+                        self.wfile.flush()
+                        time.sleep(.1)
+                except OSError:
+                    pass
+        server = Server(('127.0.0.1', 0), SlowHeaders)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.servers.append(server)
+        start = time.monotonic()
+        result = self.run_capture('--timeout', '1', base=self.base_for(server))
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(self.report(result)['failure'], 'timeout')
+        self.assertLess(time.monotonic() - start, 5)
 
     def test_the_errno_pair_is_kept_only_as_a_strict_pair(self):
         payload = snapshot([

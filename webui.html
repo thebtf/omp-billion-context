@@ -3747,11 +3747,19 @@
 				}
 				if (oldest < 1 || newest < oldest) return null;
 				if (data.events.length !== newest - oldest + 1) return null;
+				// The producer counts every receipt it ever wrote, so a contiguous
+				// window that starts at oldest_seq has lost exactly oldest_seq - 1.
+				// Any other figure contradicts the range it is printed beside.
+				if (overwritten !== oldest - 1) return null;
 				for (let index = 0; index < data.events.length; index++) {
 					const event = data.events[index];
 					if (!event || typeof event !== 'object' || Array.isArray(event)) return null;
-					if (counter(event.seq) !== oldest + index) return null;
-					if (counter(event.incident_seq) === null) return null;
+					const seq = counter(event.seq);
+					if (seq !== oldest + index) return null;
+					// A transition points back at the first receipt of its own
+					// execution, which is numbered no later than the transition.
+					const incident = counter(event.incident_seq);
+					if (incident === null || incident < 1 || incident > seq) return null;
 				}
 				return data;
 			}
@@ -5134,11 +5142,13 @@
 						incident_seq: finite(event.incident_seq),
 						at: stamp && formatDate(stamp) ? stamp : null,
 						protocol: known(protocols, event.protocol),
-						stream: event.stream === true,
+						// A missing or malformed reading is exported as null: false and
+						// zero are claims the producer never made.
+						stream: event.stream === true ? true : event.stream === false ? false : null,
 						operation: known(operations, event.operation),
 						reason: known(reasons, event.reason),
 						outcome: known(outcomes, event.outcome),
-						model_callbacks: finite(event.model_callbacks) ?? 0,
+						model_callbacks: finite(event.model_callbacks),
 					};
 					if (system) {
 						exported.os = system.os;
@@ -5808,7 +5818,16 @@
 			async function openDiagnostics(candidate, ui) {
 				const generation = ++openGeneration;
 				const input = ui?.input ?? null;
+				const submit = ui?.submit ?? null;
 				const status = ui?.status ?? null;
+				// Bumping the generation above makes an in-flight normal login return
+				// before it re-enables its own button. This attempt owns the controls
+				// from here on, so it restores them now and keeps them usable on every
+				// outcome, including a refused key or an unreadable snapshot.
+				if (submit) {
+					submit.disabled = false;
+					submit.textContent = t('login.submit');
+				}
 				if (input) input.setAttribute('aria-invalid', 'false');
 				if (status) {
 					status.removeAttribute('data-tone');

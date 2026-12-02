@@ -17,6 +17,7 @@ Limits (all fixed in this file, see ``--help``):
 import argparse
 import http.client
 import json
+import multiprocessing
 import os
 import re
 import socket
@@ -198,7 +199,10 @@ def _is_loopback(host):
 
 
 def endpoint_url(raw):
-    candidate = urllib.parse.urlsplit(raw)
+    try:
+        candidate = urllib.parse.urlsplit(raw)
+    except ValueError:
+        raise UsageRefused("--base-url is not a valid URL") from None
     if candidate.scheme not in ("http", "https"):
         raise UsageRefused("--base-url must start with https:// or http://")
     if candidate.username is not None or candidate.password is not None:
@@ -363,7 +367,36 @@ def _failure(status, failure, http_status):
     }
 
 
+def _poll_worker(sink, url, key, timeout):
+    with sink:
+        sink.send(_network_snapshot(url, key, timeout))
+
+
 def fetch_snapshot(url, key, timeout):
+    # Socket timeouts are idle limits. DNS and a trickle of HTTP headers can
+    # outlive them, so an isolated network reader owns the whole poll.
+    deadline = time.monotonic() + timeout
+    ctx = multiprocessing.get_context("spawn")
+    source, sink = ctx.Pipe(duplex=False)
+    process = ctx.Process(target=_poll_worker, args=(sink, url, key, timeout), daemon=True)
+    with source, sink:
+        process.start()
+        try:
+            sink.close()
+            if not source.poll(max(0, deadline - time.monotonic())):
+                return None, _failure("unreachable", "timeout", None)
+            try:
+                return source.recv()
+            except EOFError:
+                return None, _failure("unreachable", "network", None)
+        finally:
+            if process.is_alive():
+                process.kill()
+            process.join()
+            process.close()
+
+
+def _network_snapshot(url, key, timeout):
     deadline = time.monotonic() + timeout
     request = urllib.request.Request(url, method="GET")
     request.add_header(KEY_HEADER, key)
@@ -587,77 +620,77 @@ def _insert_poll(connection, observed, status, failure, http_status, snapshot, r
 
 
 def record_poll(connection, observed, snapshot, failure, max_events, max_polls):
-    connection.execute("BEGIN IMMEDIATE")
-    try:
-        last_poll = connection.execute("SELECT status FROM polls ORDER BY id DESC LIMIT 1").fetchone()
-        if snapshot is None:
-            _insert_poll(connection, observed, failure["status"], failure["failure"],
-                         failure["http_status"], None, 0, 0, 0, [])
-            _prune(connection, "polls", max_polls)
-            counts = _archive_counts(connection)
-            connection.execute("COMMIT")
-            report = dict(failure)
-            report.update(at=observed, notes=[], archive=counts)
-            return report
-        cursor = connection.execute(
-            "SELECT * FROM generations WHERE generation = ?", (snapshot.generation,)
-        ).fetchone()
-        notes = []
-        if last_poll is not None and last_poll["status"] != "ok":
-            notes.append("recovered")
-        if cursor is None:
-            known = connection.execute("SELECT COUNT(*) FROM generations").fetchone()[0]
-            notes.append("restarted" if known else "first")
-            if snapshot.overwritten > 0 or snapshot.oldest_seq > 1:
-                notes.append("overwritten")
-        elif snapshot.oldest_seq > cursor["last_seq"] + 1:
-            # The endpoint dropped receipts between the last confirmed seq and
-            # this window; the archive records the hole instead of closing it.
-            notes.append("gap")
-        if cursor is not None and snapshot.overwritten > cursor["last_overwritten"]:
-            notes.append("overwritten")
-        if not snapshot.events and snapshot.newest_seq == 0:
-            notes.append("empty")
-        # The confirmed cursor decides identity, not the current rows: a
-        # receipt pruned from this archive or evicted from the endpoint window
-        # must not be stored again when it reappears.
-        confirmed = cursor["last_seq"] if cursor is not None else 0
-        fresh = [receipt for receipt in snapshot.events if receipt.seq > confirmed]
-        inserted = sum(_insert_event(connection, snapshot.generation, receipt, observed)
-                       for receipt in fresh)
-        duplicates = len(snapshot.events) - inserted
-        for receipt in fresh:
-            if receipt.incident_seq == receipt.seq:
-                continue
-            head = connection.execute(
-                "SELECT 1 FROM events WHERE generation = ? AND seq = ?",
-                (snapshot.generation, receipt.incident_seq),
-            ).fetchone()
-            if head is None:
-                if "tail_without_start" not in notes:
-                    notes.append("tail_without_start")
-                break
-        last_seq = max(cursor["last_seq"] if cursor is not None else 0, snapshot.newest_seq)
-        last_overwritten = max(cursor["last_overwritten"] if cursor is not None else 0,
-                               snapshot.overwritten)
-        connection.execute(
-            "INSERT INTO generations (generation, started_at, last_seq, last_overwritten,"
-            " first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)"
-            " ON CONFLICT (generation) DO UPDATE SET started_at = excluded.started_at,"
-            " last_seq = excluded.last_seq, last_overwritten = excluded.last_overwritten,"
-            " last_seen_at = excluded.last_seen_at",
-            (snapshot.generation, snapshot.started_at, last_seq, last_overwritten, observed, observed),
-        )
-        _insert_poll(connection, observed, "ok", None, 200, snapshot,
-                     len(snapshot.events), inserted, snapshot.trace_rejected, notes)
+    """Apply one poll inside the caller's write transaction."""
+    last_poll = connection.execute("SELECT status FROM polls ORDER BY id DESC LIMIT 1").fetchone()
+    if snapshot is None:
+        _insert_poll(connection, observed, failure["status"], failure["failure"],
+                     failure["http_status"], None, 0, 0, 0, [])
+        # Retention is a property of the archive, not of a successful fetch:
+        # a long outage must still apply a lowered --max-events.
         _prune(connection, "events", max_events)
         _prune(connection, "polls", max_polls)
         _prune_cursors(connection)
         counts = _archive_counts(connection)
-        connection.execute("COMMIT")
-    except BaseException:
-        connection.execute("ROLLBACK")
-        raise
+        report = dict(failure)
+        report.update(at=observed, notes=[], archive=counts)
+        return report
+    cursor = connection.execute(
+        "SELECT * FROM generations WHERE generation = ?", (snapshot.generation,)
+    ).fetchone()
+    notes = []
+    if last_poll is not None and last_poll["status"] != "ok":
+        notes.append("recovered")
+    if cursor is None:
+        known = connection.execute("SELECT COUNT(*) FROM generations").fetchone()[0]
+        notes.append("restarted" if known else "first")
+        if snapshot.overwritten > 0 or snapshot.oldest_seq > 1:
+            notes.append("overwritten")
+    elif snapshot.oldest_seq > cursor["last_seq"] + 1:
+        # The endpoint dropped receipts between the last confirmed seq and
+        # this window; the archive records the hole instead of closing it.
+        notes.append("gap")
+    if cursor is not None and snapshot.overwritten > cursor["last_overwritten"]:
+        notes.append("overwritten")
+    if not snapshot.events and snapshot.newest_seq == 0:
+        notes.append("empty")
+    # The confirmed cursor decides identity, not the current rows: a
+    # receipt pruned from this archive or evicted from the endpoint window
+    # must not be stored again when it reappears.
+    confirmed = cursor["last_seq"] if cursor is not None else 0
+    fresh = [receipt for receipt in snapshot.events if receipt.seq > confirmed]
+    inserted = sum(_insert_event(connection, snapshot.generation, receipt, observed)
+                   for receipt in fresh)
+    duplicates = len(snapshot.events) - inserted
+    last_seq = max(cursor["last_seq"] if cursor is not None else 0, snapshot.newest_seq)
+    last_overwritten = max(cursor["last_overwritten"] if cursor is not None else 0,
+                           snapshot.overwritten)
+    connection.execute(
+        "INSERT INTO generations (generation, started_at, last_seq, last_overwritten,"
+        " first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT (generation) DO UPDATE SET started_at = excluded.started_at,"
+        " last_seq = excluded.last_seq, last_overwritten = excluded.last_overwritten,"
+        " last_seen_at = excluded.last_seen_at",
+        (snapshot.generation, snapshot.started_at, last_seq, last_overwritten, observed, observed),
+    )
+    _prune(connection, "events", max_events)
+    # A transition whose start was pruned just now leaves only the tail, and
+    # the report must say so; the check therefore runs on surviving rows.
+    for receipt in fresh:
+        if receipt.incident_seq == receipt.seq:
+            continue
+        head = connection.execute(
+            "SELECT 1 FROM events WHERE generation = ? AND seq = ?",
+            (snapshot.generation, receipt.incident_seq),
+        ).fetchone()
+        if head is None:
+            if "tail_without_start" not in notes:
+                notes.append("tail_without_start")
+            break
+    _insert_poll(connection, observed, "ok", None, 200, snapshot,
+                 len(snapshot.events), inserted, snapshot.trace_rejected, notes)
+    _prune(connection, "polls", max_polls)
+    _prune_cursors(connection)
+    counts = _archive_counts(connection)
     return {
         "at": observed,
         "status": "ok",
@@ -704,10 +737,20 @@ def capture(arguments):
         return EXIT_ARCHIVE
     try:
         while True:
-            observed = utc_now()
-            snapshot, failure = fetch_snapshot(url, key, arguments.timeout)
-            report = record_poll(connection, observed, snapshot, failure,
-                                 arguments.max_events, arguments.max_polls)
+            # The window is fetched and committed under one archive lock, so a
+            # collector behind this one cannot advance the cursor past receipts
+            # this fetch has already seen. The lock is bounded by the request
+            # deadline and is not held by any browser or model path.
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                observed = utc_now()
+                snapshot, failure = fetch_snapshot(url, key, arguments.timeout)
+                report = record_poll(connection, observed, snapshot, failure,
+                                     arguments.max_events, arguments.max_polls)
+                connection.execute("COMMIT")
+            except BaseException:
+                connection.execute("ROLLBACK")
+                raise
             _emit(report)
             if arguments.once:
                 return _exit_code(report)
@@ -748,6 +791,18 @@ def _event_payload(row):
 
 
 def read_archive(connection, generation, limit):
+    """Build one report from a single read snapshot."""
+    connection.execute("BEGIN")
+    try:
+        report = _read_report(connection, generation, limit)
+        connection.execute("COMMIT")
+    except BaseException:
+        connection.execute("ROLLBACK")
+        raise
+    return report
+
+
+def _read_report(connection, generation, limit):
     if generation:
         rows = connection.execute(
             "SELECT * FROM events WHERE generation = ? ORDER BY seq LIMIT ?", (generation, limit)
@@ -814,8 +869,8 @@ def _positive(text):
         value = int(text)
     except ValueError:
         raise argparse.ArgumentTypeError("expected a positive integer")
-    if value < 1:
-        raise argparse.ArgumentTypeError("expected a positive integer")
+    if not 1 <= value <= (1 << 63) - 1:
+        raise argparse.ArgumentTypeError("expected a positive integer within the SQLite limit")
     return value
 
 
@@ -911,6 +966,8 @@ def parse_arguments(argv):
                         help="receipts printed by --show")
     parser.add_argument("--generation", help="restrict --show to one 32-hex generation")
     arguments = parser.parse_args(argv)
+    if arguments.max_events > DEFAULT_MAX_EVENTS or arguments.limit > DEFAULT_MAX_EVENTS or arguments.max_polls > DEFAULT_MAX_POLLS:
+        parser.error("counts exceed archive retention limits (5000 events, 2000 polls)")
     if arguments.show:
         if arguments.base_url is not None:
             parser.error("--show reads the archive; drop --base-url")

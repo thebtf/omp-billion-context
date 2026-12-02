@@ -1814,14 +1814,16 @@ console.log('Verified that the payback verdict states it is counted before the f
 // the snapshot, never an overview, and a refused read of it must not start the
 // worker or claim the overview is healthy.
 const generation = '0123456789abcdef0123456789abcdef';
+// Receipts are numbered from a nonzero base so the window really looks like one
+// that lost earlier receipts: `overwritten` must equal `oldest_seq - 1`.
 const incident = at => [
-	{ seq: 1, incident_seq: 1, at, protocol: 'chat', stream: false, operation: 'create_probe', reason: 'full', outcome: 'pending', model_callbacks: 0 },
-	{ seq: 2, incident_seq: 1, at, protocol: 'chat', stream: false, operation: 'write_probe', reason: 'full', outcome: 'dispatching', model_callbacks: 1 },
-	{ seq: 3, incident_seq: 1, at, protocol: 'messages', stream: true, operation: 'write_probe', reason: 'full', outcome: 'relay_failed', model_callbacks: 1, trace_id: '0192f6b1-2c34-7abc-8def-0123456789ab' },
-	{ seq: 4, incident_seq: 4, at, protocol: 'responses', stream: false, operation: 'open_lease', reason: 'readonly', outcome: 'refused', model_callbacks: 0 },
-	{ seq: 5, incident_seq: 5, at, protocol: 'unknown', stream: false, operation: 'write_probe', reason: 'unknown', outcome: 'unknown', model_callbacks: 0, os: 'linux', os_errno: 28 },
+	{ seq: 6, incident_seq: 6, at, protocol: 'chat', stream: false, operation: 'create_probe', reason: 'full', outcome: 'pending', model_callbacks: 0 },
+	{ seq: 7, incident_seq: 6, at, protocol: 'chat', stream: false, operation: 'write_probe', reason: 'full', outcome: 'dispatching', model_callbacks: 1 },
+	{ seq: 8, incident_seq: 6, at, protocol: 'messages', stream: true, operation: 'write_probe', reason: 'full', outcome: 'relay_failed', model_callbacks: 1, trace_id: '0192f6b1-2c34-7abc-8def-0123456789ab' },
+	{ seq: 9, incident_seq: 9, at, protocol: 'responses', stream: false, operation: 'open_lease', reason: 'readonly', outcome: 'refused', model_callbacks: 0 },
+	{ seq: 10, incident_seq: 10, at, protocol: 'unknown', stream: false, operation: 'write_probe', reason: 'unknown', outcome: 'unknown', model_callbacks: 0, os: 'linux', os_errno: 28 },
 ];
-const snapshotOf = rows => ({ schema: 1, generation, started_at: '2026-12-02T13:34:00Z', oldest_seq: rows[0].seq, newest_seq: rows[rows.length - 1].seq, overwritten: 3, events: rows });
+const snapshotOf = rows => ({ schema: 1, generation, started_at: '2026-12-02T13:34:00Z', oldest_seq: rows[0].seq, newest_seq: rows[rows.length - 1].seq, overwritten: rows[0].seq - 1, events: rows });
 
 let workerTouched = 0, diagnosticReads = 0;
 const diagnosticsTab = tab(async (url, init) => {
@@ -1845,20 +1847,20 @@ assert.equal(diagnosticsTab.persisted.get(keyName), fixtureKey, 'A working key i
 assert.equal(diagnosticsTab.item('view-heading').textContent, 'Diagnostics');
 assert.equal(diagnosticsTab.item('diag-generation').textContent, generation, 'The run is named');
 assert.equal(diagnosticsTab.item('diag-count').textContent, '5');
-assert.equal(diagnosticsTab.item('diag-overwritten').textContent, '3');
+assert.equal(diagnosticsTab.item('diag-overwritten').textContent, '5');
 assert(diagnosticsTab.item('diag-overwritten-note'), 'Overwritten receipts are named as loss, not as zero');
 assert.equal(diagnosticsTab.item('diag-empty'), undefined, 'A nonempty window draws the table');
 assert(diagnosticsTab.item('diag-row-2'), 'The incident rows are drawn');
 assert.equal(workerTouched, 0, 'A diagnostics answer never needs the overview');
 assert.equal(diagnosticsTab.item('diag-4-os').textContent, 'linux 28', 'An unknown reason with a system code shows the code beside it');
 assert.equal(diagnosticsTab.item('diag-0-os'), undefined, 'A receipt without a system code shows no code');
-assert.equal(diagnosticsTab.item('diag-0-ref').childNodes[0].textContent, '#1 [bili:0123456789abcdef0123456789abcdef:1]', 'A first receipt shows the stable public reference');
-assert.equal(diagnosticsTab.item('diag-1-ref').childNodes[0].textContent, '#2 → #1 [bili:0123456789abcdef0123456789abcdef:1]', 'A transition points at its first receipt');
+assert.equal(diagnosticsTab.item('diag-0-ref').childNodes[0].textContent, '#6 [bili:0123456789abcdef0123456789abcdef:6]', 'A first receipt shows the stable public reference');
+assert.equal(diagnosticsTab.item('diag-1-ref').childNodes[0].textContent, '#7 → #6 [bili:0123456789abcdef0123456789abcdef:6]', 'A transition points at its first receipt');
 assert.equal(diagnosticsTab.item('diag-2-trace').childNodes[0].textContent, '0192f6b1-2c34-7abc-8def-0123456789ab', 'A canonical trace id is shown');
 assert.equal(diagnosticsTab.item('diag-3-trace').childNodes.length, 0, 'A receipt without a trace id shows no invented one');
 assert.equal(diagnosticsTab.item('diag-2-stream').textContent, 'Yes', 'A streamed execution says so');
 assert.equal(diagnosticsTab.item('diag-2-outcome').childNodes[0].textContent, 'relay_failed', 'The outcome is printed as its own term');
-assert.equal(diagnosticsTab.item('diag-3-ref').childNodes[0].textContent, '#4 [bili:0123456789abcdef0123456789abcdef:4]', 'A single-receipt incident reuses its own number');
+assert.equal(diagnosticsTab.item('diag-3-ref').childNodes[0].textContent, '#9 [bili:0123456789abcdef0123456789abcdef:9]', 'A single-receipt incident reuses its own number');
 // A refused receipt says in words that nothing was sent to CPA; the raw terms
 // stay in the table, and the summary does not invent a cause.
 const refusedSnapshot = {
@@ -1895,7 +1897,7 @@ console.log('Verified the diagnostics view: its own read, stable references, tra
 assert.equal(diagnosticsTab.item('diag-summary-line').textContent,
 	'Writing the check file — the system did not report a reason. The outcome of that request was not recorded.', 'The last receipt speaks in plain words, not in enums');
 assert.doesNotMatch(diagnosticsTab.item('diag-summary-line').textContent, /refus|reject/i, 'An unfinished receipt is never called a refusal');
-assert.equal(diagnosticsTab.item('diag-summary-ref').textContent, '[bili:0123456789abcdef0123456789abcdef:5]', 'The summary carries the stable public reference');
+assert.equal(diagnosticsTab.item('diag-summary-ref').textContent, '[bili:0123456789abcdef0123456789abcdef:10]', 'The summary carries the stable public reference');
 assert.equal(diagnosticsTab.item('diag-details').tag, 'details', 'The long explanations sit in a native disclosure');
 assert.equal(diagnosticsTab.item('diag-details').attrs.open, undefined, 'The disclosure starts closed');
 assert.equal(diagnosticsTab.item('diag-details').childNodes[0].textContent, 'What this window shows, and what it does not');
@@ -2100,6 +2102,160 @@ assert.equal(validDirect.item('diag-count').textContent, '5', 'The documented sn
 assert.equal(validDirect.persisted.get(keyName), fixtureKey);
 console.log('Verified one snapshot validator at both entry points: incomplete 200 is unreadable, the documented shape still opens.');
 
+// overwritten is the count the producer lost, which for a contiguous window is
+// exactly oldest_seq - 1. A figure beside the range that contradicts it makes
+// the snapshot unreadable instead of claiming receipts that never existed.
+const overwrittenBodies = [
+	{ schema: 1, generation, started_at: '2026-12-02T13:30:00Z', oldest_seq: 1, newest_seq: 1, overwritten: 100,
+		events: [{ seq: 1, incident_seq: 1, at: '2026-12-02T13:34:12Z', protocol: 'chat', stream: false, operation: 'write_probe', reason: 'full', outcome: 'refused', model_callbacks: 0 }] },
+	{ schema: 1, generation, started_at: '2026-12-02T13:30:00Z', oldest_seq: 6, newest_seq: 6, overwritten: 0,
+		events: [{ seq: 6, incident_seq: 6, at: '2026-12-02T13:34:12Z', protocol: 'chat', stream: false, operation: 'write_probe', reason: 'full', outcome: 'refused', model_callbacks: 0 }] },
+	{ schema: 1, generation, started_at: '2026-12-02T13:30:00Z', oldest_seq: 6, newest_seq: 7, overwritten: 3,
+		events: [
+			{ seq: 6, incident_seq: 6, at: '2026-12-02T13:34:12Z', protocol: 'chat', stream: false, operation: 'write_probe', reason: 'full', outcome: 'refused', model_callbacks: 0 },
+			{ seq: 7, incident_seq: 6, at: '2026-12-02T13:34:12Z', protocol: 'chat', stream: false, operation: 'write_probe', reason: 'full', outcome: 'refused', model_callbacks: 0 },
+		] },
+];
+for (const body of overwrittenBodies) {
+	const screen = tab(async (url) => {
+		const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+		if (target === '/diagnostics') return response(200, body);
+		return response(200, overview);
+	}, new Map([[keyName, fixtureKey]]));
+	await tick();
+	screen.go('#/diagnostics');
+	await tick();
+	await tick();
+	assert.equal(screen.item('diag-summary'), undefined, 'A contradictory overwritten count draws no summary: ' + JSON.stringify(body.events.length));
+	assert.equal(screen.item('diag-overwritten'), undefined, 'A contradictory overwritten count is not printed');
+	assert.equal(screen.item('view-heading').textContent, 'Could not open the dashboard');
+}
+
+// incident_seq points at the first receipt of one execution, so it is a real
+// receipt number no later than its own row. Zero, a future number or a
+// fractional value is a contradiction, not a receipt.
+const incidentBodies = [
+	{ seq: 6, incident_seq: 0 },
+	{ seq: 6, incident_seq: 7 },
+	{ seq: 6, incident_seq: 6.5 },
+	{ seq: 6, incident_seq: -1 },
+];
+for (const broken of incidentBodies) {
+	const screen = tab(async (url) => {
+		const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+		if (target === '/diagnostics') return response(200, {
+			schema: 1, generation, started_at: '2026-12-02T13:30:00Z', oldest_seq: 6, newest_seq: 6, overwritten: 5,
+			events: [{ at: '2026-12-02T13:34:12Z', protocol: 'chat', stream: false, operation: 'write_probe', reason: 'full', outcome: 'refused', model_callbacks: 0, ...broken }],
+		});
+		return response(200, overview);
+	}, new Map([[keyName, fixtureKey]]));
+	await tick();
+	screen.go('#/diagnostics');
+	await tick();
+	await tick();
+	assert.equal(screen.item('diag-summary'), undefined, 'An impossible incident_seq opens no view: ' + JSON.stringify(broken));
+	assert.equal(screen.item('diag-0-ref'), undefined, 'An impossible incident_seq draws no reference');
+}
+// A transition that starts its own execution is still a valid receipt: the
+// first row of an execution uses its own number as incident_seq.
+const selfIncident = tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/diagnostics') return response(200, {
+		schema: 1, generation, started_at: '2026-12-02T13:30:00Z', oldest_seq: 6, newest_seq: 6, overwritten: 5,
+		events: [{ seq: 6, incident_seq: 6, at: '2026-12-02T13:34:12Z', protocol: 'chat', stream: false, operation: 'write_probe', reason: 'full', outcome: 'refused', model_callbacks: 0 }],
+	});
+	return response(200, overview);
+}, new Map([[keyName, fixtureKey]]));
+await tick();
+selfIncident.go('#/diagnostics');
+await tick();
+await tick();
+assert(selfIncident.item('diag-summary'), 'A first receipt naming itself still opens');
+assert.equal(selfIncident.item('diag-0-ref').childNodes[0].textContent, '#6 [bili:0123456789abcdef0123456789abcdef:6]');
+console.log('Verified overwritten must equal oldest_seq - 1 and incident_seq must be a real receipt no later than its row.');
+
+// Unknown booleans and counts stay unknown in the export: the table already
+// calls them unknown, and false/0 would be claims the producer never made.
+// An explicit false and an explicit 0 survive unchanged.
+const unknownExportTab = tab(async (url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/diagnostics') return response(200, {
+		schema: 1, generation, started_at: '2026-12-02T13:30:00Z', oldest_seq: 6, newest_seq: 8, overwritten: 5,
+		events: [
+			{ seq: 6, incident_seq: 6, at: '2026-12-02T13:34:12Z', protocol: 'chat', operation: 'write_probe', reason: 'full', outcome: 'pending' },
+			{ seq: 7, incident_seq: 6, at: '2026-12-02T13:34:12Z', protocol: 'chat', stream: 'yes', operation: 'write_probe', reason: 'full', outcome: 'dispatching', model_callbacks: '2' },
+			{ seq: 8, incident_seq: 6, at: '2026-12-02T13:34:12Z', protocol: 'chat', stream: false, operation: 'write_probe', reason: 'full', outcome: 'refused', model_callbacks: 0 },
+		],
+	});
+	return response(200, overview);
+}, new Map([[keyName, fixtureKey]]));
+await tick();
+unknownExportTab.go('#/diagnostics');
+await tick();
+await tick();
+const unknownExport = JSON.parse(unknownExportTab.item('diag-snapshot').value).events;
+assert.equal(unknownExport[0].stream, null, 'An unrecorded stream is exported as null');
+assert.equal(unknownExport[0].model_callbacks, null, 'An unrecorded callback count is exported as null');
+assert.equal(unknownExport[1].stream, null, 'A malformed stream is exported as null');
+assert.equal(unknownExport[1].model_callbacks, null, 'A malformed callback count is exported as null');
+assert.equal(unknownExport[2].stream, false, 'An explicit false survives unchanged');
+assert.equal(unknownExport[2].model_callbacks, 0, 'An explicit zero survives unchanged');
+assert.equal(unknownExportTab.item('diag-0-stream').textContent, 'unknown', 'The table also says unknown');
+assert.equal(unknownExportTab.item('diag-0-callbacks').textContent, 'unknown');
+console.log('Verified the export keeps unknown readings as null and explicit false/zero intact.');
+
+// Switching from a normal login to diagnostics while the first request is in
+// flight must leave the normal sign-in usable again, whatever the second
+// attempt returns.
+for (const failure of [
+	{ name: '403', reply: () => response(403) },
+	{ name: 'network error', reply: () => { throw Error('offline'); } },
+	{ name: 'unreadable snapshot', reply: () => response(200, {}) },
+]) {
+	let release = null;
+	const screen = tab((url) => {
+		const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+		if (target === '/__bili/overview') return new Promise(resolve => { release = resolve; });
+		if (target === '/diagnostics') { try { return Promise.resolve(failure.reply()); } catch (error) { return Promise.reject(error); } }
+		return Promise.resolve(response(200, overview));
+	});
+	await tick();
+	screen.login(fixtureKey);
+	await tick();
+	assert.equal(screen.item('open').disabled, true, 'A normal login disables its own button');
+	screen.click('open-diagnostics');
+	await tick();
+	await tick();
+	assert.equal(screen.item('open').disabled, false, 'Taking over restores the normal sign-in button after ' + failure.name);
+	assert.equal(screen.item('open').textContent, 'Open dashboard', 'The normal sign-in label is restored after ' + failure.name);
+	assert.equal(screen.item('management-key').attrs['aria-invalid'], 'true', 'The field is marked for correction after ' + failure.name);
+	release?.(response(200, overview));
+	await tick();
+	await tick();
+	assert.equal(screen.persisted.has(keyName), false, 'Neither the stale login nor the failed attempt saves a key');
+}
+
+// The same takeover must make the diagnostics action itself usable again, so a
+// second press can try a corrected key.
+let holdDiagnostics = null;
+const retryScreen = tab((url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/diagnostics') return new Promise(resolve => { holdDiagnostics = resolve; });
+	return Promise.resolve(response(200, overview));
+});
+await tick();
+retryScreen.go('#/diagnostics');
+await tick();
+retryScreen.login(fixtureKey);
+await tick();
+assert.equal(retryScreen.item('open-diagnostics').disabled, undefined, 'The diagnostics action stays pressable while its request is open');
+holdDiagnostics(response(200, {}));
+await tick();
+await tick();
+assert.equal(retryScreen.item('open').disabled, false, 'An unreadable snapshot still restores the normal sign-in');
+assert.equal(retryScreen.item('open-diagnostics').disabled, undefined, 'And the diagnostics action remains pressable');
+console.log('Verified the login controls survive a switch to diagnostics, for a refusal, a network error and an unreadable answer.');
+
 // All three languages render the view with their own wording and no raw keys.
 const localizedDiagnostics = tab(async (url) => {
 	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
@@ -2125,7 +2281,7 @@ assert.equal(diagnosticsHeadings.zh, '诊断');
 for (const code of ['ru', 'zh']) {
 	localizedDiagnostics.click('lang-' + code);
 	await tick();
-	assert.equal(localizedDiagnostics.item('diag-0-ref').childNodes[0].textContent.includes('[bili:0123456789abcdef0123456789abcdef:1]'), true, 'The public reference stays machine-readable in ' + code);
+	assert.equal(localizedDiagnostics.item('diag-0-ref').childNodes[0].textContent.includes('[bili:0123456789abcdef0123456789abcdef:6]'), true, 'The public reference stays machine-readable in ' + code);
 }
 console.log('Verified the diagnostics view in EN, RU and ZH with no raw message keys.');
 

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -426,6 +427,8 @@ func TestIncidentHeldCallbackIsVisibleWhileItRuns(t *testing.T) {
 	host := &degradedHost{response: hostModelResponse{StatusCode: http.StatusOK, Body: []byte(`{"choices":[{"index":0,"message":{"role":"assistant","content":"answer"},"finish_reason":"stop"}]}`)}}
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
 	p, starts := newIncidentPlugin(t, host, func(hostModelRequest) {
 		entered <- struct{}{}
 		<-release
@@ -455,7 +458,7 @@ func TestIncidentHeldCallbackIsVisibleWhileItRuns(t *testing.T) {
 	if held.Events[0].Incident != held.Events[1].Incident {
 		t.Fatalf("transitions of one execution disagree on the incident: %+v", held.Events)
 	}
-	close(release)
+	unblock()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
