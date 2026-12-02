@@ -3969,7 +3969,15 @@
 
 			};
 			let lastSessionsHash = '#/sessions';
-			let viewState = {phase: 'login', message: ''};
+			// A login attempt does not own the form's nodes: a language switch
+			// rebuilds the form while the answer is still in flight, so the outcome
+			// lives here and whichever form is on screen reads it back.
+			let loginBusy = false;
+			// The login copy is kept as its own key and variables, not as resolved
+			// text: a message captured in one language would stay in that language
+			// after the reader switches, which is exactly the rerender this state
+			// exists to survive.
+			let viewState = {phase: 'login', messageKey: '', messageVars: null, messageTone: ''};
 			let expandedOverview = [];
 			let noticeDismissed = storeGet(savedNotice) === 'dismissed';
 
@@ -4183,9 +4191,12 @@
 				// The producer reports active as started - finished and drops rows as
 				// finished - listed. A figure that contradicts either is not a window.
 				if (active !== started - finished) return null;
-				if (!Array.isArray(data.recent) || data.recent.length > 128) return null;
-				if (data.recent.length > finished) return null;
-				if (overwritten + data.recent.length !== finished) return null;
+				// The producer keeps a fixed window: it lists exactly the newest
+				// min(finished, 128) executions and counts the rest as overwritten.
+				// A shorter tail is a lost row, not a lazy producer.
+				const kept = Math.min(finished, 128);
+				if (!Array.isArray(data.recent) || data.recent.length !== kept) return null;
+				if (overwritten !== finished - kept) return null;
 				if (data.recent.length) {
 					const seqs = data.recent.map(row => row && typeof row === 'object' && !Array.isArray(row) ? counter(row.seq) : null);
 					if (seqs.some(seq => seq === null || seq < 1)) return null;
@@ -4199,6 +4210,10 @@
 				if (routes.reasons !== undefined && routes.reasons !== null && (typeof routes.reasons !== 'object' || Array.isArray(routes.reasons))) return null;
 				if (data.in_flight !== undefined) {
 					if (!Array.isArray(data.in_flight) || data.in_flight.length > 128) return null;
+					// The producer samples at most 128 running turns, so the list may
+					// be shorter than active but never longer: a row per running turn
+					// and no more.
+					if (data.in_flight.length > active) return null;
 					for (const job of data.in_flight) {
 						if (!job || typeof job !== 'object' || Array.isArray(job)) return null;
 						if (!telemetryStages.includes(text(job.stage))) return null;
@@ -4290,14 +4305,15 @@
 				if (heading && typeof heading.focus === 'function') heading.focus();
 			}
 
-			function lockOut(message) {
+			function lockOut(messageKey, messageVars) {
 				key = '';
 				openGeneration++;
 				viewToken++;
+				loginBusy = false;
 				resetSettings();
 				resetHandoff();
 				clearSavedKey();
-				viewState = {phase: 'login', message};
+				viewState = {phase: 'login', messageKey, messageVars: messageVars ?? null, messageTone: messageKey ? 'bad' : ''};
 				render();
 			}
 
@@ -4428,20 +4444,85 @@
 					if (viewState.view.kind === 'sessions') return sessionsView(viewState.view, viewState.data);
 					return detailView(viewState.view, viewState.data);
 				}
-				return loginView(viewState.message);
+				return loginView(viewState.messageKey, viewState.messageVars, viewState.messageTone);
 			}
 
-			function loginView(message) {
+			// A login attempt owns its outcome, not the nodes it started from. A
+			// language switch rebuilds the form while the answer is still in
+			// flight, so a message painted into the old status node would never be
+			// seen: the outcome lives in `loginBusy` and `viewState` and whichever
+			// form is on screen reads it back. A stale attempt returns on its own
+			// generation check and writes nothing here. The current controls are
+			// looked up per use so this code never holds a detached node.
+			function loginControls() {
+				return {input: byID(mount, 'management-key'), submit: byID(mount, 'open'), status: byID(mount, 'status')};
+			}
+
+			function beginLogin(key, vars) {
+				loginBusy = true;
+				viewState = {phase: 'login', messageKey: key, messageVars: vars ?? null, messageTone: ''};
+				const {input, submit, status} = loginControls();
+				if (submit) {
+					submit.disabled = true;
+					submit.textContent = t('login.busy');
+				}
+				if (input) input.setAttribute('aria-invalid', 'false');
+				if (status) {
+					status.removeAttribute('data-tone');
+					status.textContent = t(key, vars);
+				}
+			}
+
+			function settleLogin(key, vars, tone) {
+				loginBusy = false;
+				viewState = {phase: 'login', messageKey: key, messageVars: vars ?? null, messageTone: tone};
+				render();
+				focusByID('management-key');
+			}
+
+			// A key that was checked against one snapshot route must not carry the
+			// reader back to it: pressing Back and opening another route is a
+			// decision about where to be. The key is real either way, so it is kept
+			// and the route the reader is actually on is read with it.
+			function adoptKey(candidate, attemptHash, kind, data) {
+				try {localStorage.setItem(savedKey, candidate);} catch { }
+				key = candidate;
+				loginBusy = false;
+				if (location.hash !== attemptHash) {
+					// The address is left alone and the current route is read with the
+					// accepted key; this attempt does not pick the view.
+					const current = attemptRoute('overview');
+					viewState = {phase: 'loading', view: current};
+					render();
+					load(location.hash);
+					return;
+				}
+				// The attempt's own route: show the snapshot that was actually read
+				// and put the address on it, since the form may sit at a bare hash.
+				const target = kind === 'diagnostics' ? '#/diagnostics' : '#/telemetry';
+				if (location.hash !== target) history.replaceState(null, '', target);
+				viewState = {phase: 'ready', view: {kind}, data};
+				render();
+				focusView();
+			}
+
+			function loginView(messageKey, messageVars, tone) {
+				const message = messageKey ? t(messageKey, messageVars) : '';
 				const input = h('input', {
 					id: 'management-key', type: 'password', autocomplete: 'off', spellcheck: 'false',
 					'aria-describedby': 'status', required: true,
 				});
-				const submit = h('button', {type: 'submit', id: 'open', class: 'btn primary', text: t('login.submit')});
-				const status = h('p', {id: 'status', class: 'status', role: 'status'});
-				if (message) {
-					status.textContent = message;
-					input.setAttribute('aria-invalid', 'true');
-				}
+				const submit = h('button', {type: 'submit', id: 'open', class: 'btn primary', text: t(loginBusy ? 'login.busy' : 'login.submit')});
+				submit.disabled = loginBusy;
+				const status = h('p', {id: 'status', class: 'status', role: 'status', 'data-tone': tone || null, text: message || ''});
+				if (message) input.setAttribute('aria-invalid', 'true');
+				// All three actions read the same field, and an empty one is answered
+				// in the form's own state rather than in a node the next render drops.
+				const candidate = () => {
+					const value = input.value.trim();
+					if (!value) settleLogin('login.required', null, 'bad');
+					return value;
+				};
 				// The overview calls the compression worker, so it is the first thing
 				// to give up when the worker is down. This second action checks the
 				// same key against the diagnostics snapshot alone and never paints an
@@ -4449,48 +4530,29 @@
 				const diagnosticSubmit = h('button', {
 					type: 'button', id: 'open-diagnostics', class: 'btn', text: t('diagnostics.login'),
 					onclick: () => {
-						const value = input.value.trim();
-						if (!value) {
-							status.removeAttribute('data-tone');
-							status.textContent = t('login.required');
-							input.setAttribute('aria-invalid', 'true');
-							input.focus();
-							return;
-						}
-						openDiagnostics(value, {input, submit, status});
+						const value = candidate();
+						if (value) openDiagnostics(value);
 					},
 				});
 				const telemetrySubmit = h('button', {
 					type: 'button', id: 'open-telemetry', class: 'btn', text: t('telemetry.login'),
 					onclick: () => {
-						const value = input.value.trim();
-						if (!value) {
-							status.removeAttribute('data-tone');
-							status.textContent = t('login.required');
-							input.setAttribute('aria-invalid', 'true');
-							input.focus();
-							return;
-						}
-						openTelemetry(value, {input, submit, status});
+						const value = candidate();
+						if (value) openTelemetry(value);
 					},
 				});
 				const form = h('form', {
 					autocomplete: 'off', onsubmit: event => {
 						event.preventDefault();
-						const value = input.value.trim();
-						if (!value) {
-							status.textContent = t('login.required');
-							input.setAttribute('aria-invalid', 'true');
-							input.focus();
-							return;
-						}
+						const value = candidate();
+						if (!value) return;
 						// Landing on #/diagnostics or #/telemetry asks for that
 						// snapshot, not for the overview: the overview would need a
 						// worker that may be down.
 						const landing = parseView(location.hash)?.kind;
-						if (landing === 'diagnostics') openDiagnostics(value, {input, submit, status});
-						else if (landing === 'telemetry') openTelemetry(value, {input, submit, status});
-						else open(value, {input, submit, status});
+						if (landing === 'diagnostics') openDiagnostics(value);
+						else if (landing === 'telemetry') openTelemetry(value);
+						else open(value);
 					}
 				},
 					h('label', {class: 'field', for: 'management-key'}, t('login.label'), input),
@@ -5411,7 +5473,7 @@
 					return;
 				}
 				if (response.status === 401 || response.status === 403) {
-					lockOut(t('error.rejected'));
+					lockOut('error.rejected');
 					return;
 				}
 				let body = null;
@@ -5461,7 +5523,7 @@
 				}
 				if (response.status === 401 || response.status === 403) {
 					summaryRecord.status = null;
-					lockOut(t('error.rejected'));
+					lockOut('error.rejected');
 					return;
 				}
 				if (!response.ok) {
@@ -5827,7 +5889,7 @@
 					// row's own seq is never dressed as a receipt number.
 					const receipt = count(row.incident_seq);
 					const incident = receipt !== null && receipt > 0 ? receipt : null;
-					const reference = seq === null ? '—' : '#' + formatNumber(seq) + (incident === null ? '' : ' → [bili:' + (generation ?? '?') + ':' + formatNumber(incident) + ']');
+					const reference = seq === null ? '—' : '#' + formatNumber(seq) + (incident === null ? '' : ' → [bili:' + (generation ?? '?') + ':' + incident + ']');
 					const cell = name => 'tel-' + index + '-' + name;
 					const split = [];
 					if (worker !== null) split.push(t('telemetry.split', {worker: formatNumber(worker), model: model === null ? t('diagnostics.unknown') : formatNumber(model)}));
@@ -5929,7 +5991,7 @@
 				// A healthy turn is named by its own execution number. Only an explicit
 				// receipt number from the incident buffer gets the [bili:…] form.
 				const latestReference = latestIncident !== null && generation
-					? '[bili:' + generation + ':' + formatNumber(latestIncident) + ']' : '';
+					? '[bili:' + generation + ':' + latestIncident + ']' : '';
 				const summaryLine = latest ? latestSummaryText(latest) : '';
 				const summary = latest
 					? h('div', {class: 'diag-summary', id: 'tel-summary'},
@@ -6008,7 +6070,29 @@
 						routes: {claimed, bypassed, reasons: {}},
 					};
 					if (reasonRows.length) for (const row of reasonRows) exported.routes.reasons[row.reason] = row.n;
-					if (handoff) exported.handoff = {requested: count(handoff.requested), available: count(handoff.available), failed: count(handoff.failed)};
+					// The handoff block is exported field by field, so a count the
+					// producer reports as an explicit zero stays a zero while an
+					// unreported one is left out instead of invented.
+					if (handoff) {
+						exported.handoff = {requested: count(handoff.requested), available: count(handoff.available), failed: count(handoff.failed)};
+						const empty = count(handoff.empty);
+						if (empty !== null) exported.handoff.empty = empty;
+					}
+					// The run-wide outcome tally covers every finished execution, which
+					// the recent window cannot: 128 rows are not the whole run. A key
+					// outside the producer's vocabulary is exported as unknown, so no
+					// free text travels; a reported zero stays a zero, and a value that
+					// is not a non-negative integer is left out rather than invented.
+					if (outcomes) {
+						const tally = {};
+						for (const key of Object.keys(outcomes)) {
+							const n = count(outcomes[key]);
+							if (n === null) continue;
+							const term = outcomeTerm(key);
+							tally[term] = (tally[term] ?? 0) + n;
+						}
+						if (Object.keys(tally).length) exported.outcomes = tally;
+					}
 					if (count(data?.main_calls) !== null) exported.main_calls = count(data.main_calls);
 					if (count(data?.summary_calls) !== null) exported.summary_calls = count(data.summary_calls);
 					if (inFlightBlock) exported.in_flight = jobs.map(job => {
@@ -6339,7 +6423,7 @@
 					return;
 				}
 				if (response.status === 401 || response.status === 403) {
-					lockOut(t('error.rejected'));
+					lockOut('error.rejected');
 					return;
 				}
 				if (!response.ok) {
@@ -6545,7 +6629,7 @@
 					record.status = {tone: 'bad', key: 'settings.failed'};
 				} else if (response.status === 401 || response.status === 403) {
 					record.status = null;
-					lockOut(t('error.rejected'));
+					lockOut('error.rejected');
 					return;
 				} else if (!response.ok) {
 					// The read copies talk about views; a save failure either means
@@ -6572,8 +6656,9 @@
 				viewToken++;
 				resetSettings();
 				resetHandoff();
+				loginBusy = false;
 				clearSavedKey();
-				viewState = {phase: 'login', message: ''};
+				viewState = {phase: 'login', messageKey: '', messageVars: null, messageTone: ''};
 				render();
 				location.reload();
 			}
@@ -6589,20 +6674,9 @@
 				location.reload();
 			});
 
-			async function open(candidate, ui) {
+			async function open(candidate) {
 				const generation = ++openGeneration;
-				const input = ui?.input ?? null;
-				const submit = ui?.submit ?? null;
-				const status = ui?.status ?? null;
-				if (input) input.setAttribute('aria-invalid', 'false');
-				if (submit) {
-					submit.disabled = true;
-					submit.textContent = t('login.busy');
-				}
-				if (status) {
-					status.removeAttribute('data-tone');
-					status.textContent = t('login.busy');
-				}
+				beginLogin('login.busy');
 				let response = null;
 				let failed = false;
 				try {
@@ -6611,44 +6685,29 @@
 					failed = true;
 				}
 				if (generation !== openGeneration) return;
-				if (submit) {
-					submit.disabled = false;
-					submit.textContent = t('login.submit');
-				}
-				if (input) input.value = '';
-				const restore = message => {
-					if (status) {
-						status.setAttribute('data-tone', 'bad');
-						status.textContent = message;
-					}
-					if (input) {
-						input.setAttribute('aria-invalid', 'true');
-						input.focus();
-					}
-				};
 				if (failed) {
-					restore(t('login.offline'));
+					settleLogin('login.offline', null, 'bad');
 					return;
 				}
 				if (response.status === 401 || response.status === 403) {
 					clearSavedKey();
-					restore(t('login.rejected'));
+					settleLogin('login.rejected', null, 'bad');
 					return;
 				}
 				if (!response.ok) {
-					restore(t('login.unreachable', {status: String(response.status)}));
+					settleLogin('login.unreachable', {status: String(response.status)}, 'bad');
 					return;
 				}
 				let data = null;
 				try {data = await response.json();} catch {data = null;}
 				if (generation !== openGeneration) return;
 				if (!data || typeof data !== 'object' || Array.isArray(data)) {
-					restore(t('login.unreachable', {status: String(response.status)}));
+					settleLogin('login.unreachable', {status: String(response.status)}, 'bad');
 					return;
 				}
-				if (generation !== openGeneration) return;
 				try {localStorage.setItem(savedKey, candidate);} catch { }
 				key = candidate;
+				loginBusy = false;
 				viewState = {phase: 'ready', view: {kind: 'overview'}, data, summaryEpoch};
 				render();
 				await load(location.hash, data);
@@ -6658,24 +6717,19 @@
 			// The worker is not asked anything here: an accepted key opens the
 			// diagnostics view and nothing claims the overview is healthy, because
 			// the overview was never read.
-			async function openDiagnostics(candidate, ui) {
+			// The route at submission is the one this attempt answers for. A route
+			// the reader moved to while the answer was in flight is theirs: the key
+			// is kept because it was accepted, but the address and the view are not
+			// taken back.
+			function attemptRoute(fallback) {
+				const parsed = parseView(location.hash);
+				return {hash: location.hash, kind: parsed?.kind ?? fallback};
+			}
+
+			async function openDiagnostics(candidate) {
 				const generation = ++openGeneration;
-				const input = ui?.input ?? null;
-				const submit = ui?.submit ?? null;
-				const status = ui?.status ?? null;
-				// Bumping the generation above makes an in-flight normal login return
-				// before it re-enables its own button. This attempt owns the controls
-				// from here on, so it restores them now and keeps them usable on every
-				// outcome, including a refused key or an unreadable snapshot.
-				if (submit) {
-					submit.disabled = false;
-					submit.textContent = t('login.submit');
-				}
-				if (input) input.setAttribute('aria-invalid', 'false');
-				if (status) {
-					status.removeAttribute('data-tone');
-					status.textContent = t('diagnostics.loading');
-				}
+				const attempt = attemptRoute('diagnostics');
+				beginLogin('diagnostics.loading');
 				let response = null;
 				let failed = false;
 				try {
@@ -6684,28 +6738,17 @@
 					failed = true;
 				}
 				if (generation !== openGeneration) return;
-				if (input) input.value = '';
-				const restore = message => {
-					if (status) {
-						status.setAttribute('data-tone', 'bad');
-						status.textContent = message;
-					}
-					if (input) {
-						input.setAttribute('aria-invalid', 'true');
-						input.focus();
-					}
-				};
 				if (failed) {
-					restore(t('login.offline'));
+					settleLogin('login.offline', null, 'bad');
 					return;
 				}
 				if (response.status === 401 || response.status === 403) {
 					clearSavedKey();
-					restore(t('login.rejected'));
+					settleLogin('login.rejected', null, 'bad');
 					return;
 				}
 				if (!response.ok) {
-					restore(t('login.unreachable', {status: String(response.status)}));
+					settleLogin('login.unreachable', {status: String(response.status)}, 'bad');
 					return;
 				}
 				let data = null;
@@ -6714,35 +6757,19 @@
 				// Authentication alone is not a readable snapshot: a body that is not
 				// the documented shape is an unreadable answer, not zero failures.
 				if (readSnapshot(data) === null) {
-					restore(t('diagnostics.unreadable'));
+					settleLogin('diagnostics.unreadable', null, 'bad');
 					return;
 				}
-				try {localStorage.setItem(savedKey, candidate);} catch { }
-				key = candidate;
-				viewState = {phase: 'ready', view: {kind: 'diagnostics'}, data};
-				if (status) status.textContent = '';
-				if (location.hash !== '#/diagnostics') history.replaceState(null, '', '#/diagnostics');
-				render();
-				focusView();
+				adoptKey(candidate, attempt.hash, 'diagnostics', data);
 			}
 
 			// The same key can be checked against the telemetry snapshot alone.
 			// Like diagnostics this never asks the worker and never claims the
 			// overview is healthy, because the overview was not read.
-			async function openTelemetry(candidate, ui) {
+			async function openTelemetry(candidate) {
 				const generation = ++openGeneration;
-				const input = ui?.input ?? null;
-				const submit = ui?.submit ?? null;
-				const status = ui?.status ?? null;
-				if (submit) {
-					submit.disabled = false;
-					submit.textContent = t('login.submit');
-				}
-				if (input) input.setAttribute('aria-invalid', 'false');
-				if (status) {
-					status.removeAttribute('data-tone');
-					status.textContent = t('telemetry.loading');
-				}
+				const attempt = attemptRoute('telemetry');
+				beginLogin('telemetry.loading');
 				let response = null;
 				let failed = false;
 				try {
@@ -6751,28 +6778,17 @@
 					failed = true;
 				}
 				if (generation !== openGeneration) return;
-				if (input) input.value = '';
-				const restore = message => {
-					if (status) {
-						status.setAttribute('data-tone', 'bad');
-						status.textContent = message;
-					}
-					if (input) {
-						input.setAttribute('aria-invalid', 'true');
-						input.focus();
-					}
-				};
 				if (failed) {
-					restore(t('login.offline'));
+					settleLogin('login.offline', null, 'bad');
 					return;
 				}
 				if (response.status === 401 || response.status === 403) {
 					clearSavedKey();
-					restore(t('login.rejected'));
+					settleLogin('login.rejected', null, 'bad');
 					return;
 				}
 				if (!response.ok) {
-					restore(t('login.unreachable', {status: String(response.status)}));
+					settleLogin('login.unreachable', {status: String(response.status)}, 'bad');
 					return;
 				}
 				let data = null;
@@ -6781,16 +6797,10 @@
 				// Authentication alone is not a readable snapshot: a body that is not
 				// the documented shape is unreadable, not an empty run.
 				if (readTelemetry(data) === null) {
-					restore(t('telemetry.unreadable'));
+					settleLogin('telemetry.unreadable', null, 'bad');
 					return;
 				}
-				try {localStorage.setItem(savedKey, candidate);} catch { }
-				key = candidate;
-				viewState = {phase: 'ready', view: {kind: 'telemetry'}, data};
-				if (status) status.textContent = '';
-				if (location.hash !== '#/telemetry') history.replaceState(null, '', '#/telemetry');
-				render();
-				focusView();
+				adoptKey(candidate, attempt.hash, 'telemetry', data);
 			}
 
 			async function load(hash, preload) {
@@ -6814,7 +6824,7 @@
 				}
 				if (view.kind === 'sessions') lastSessionsHash = hash;
 				if (!key) {
-					viewState = {phase: 'login', message: ''};
+					viewState = {phase: 'login', messageKey: '', messageVars: null, messageTone: ''};
 					render();
 					return;
 				}
@@ -6847,7 +6857,7 @@
 					return;
 				}
 				if (response.status === 401 || response.status === 403) {
-					lockOut(t('error.rejected'));
+					lockOut('error.rejected');
 					return;
 				}
 				if (!response.ok) {

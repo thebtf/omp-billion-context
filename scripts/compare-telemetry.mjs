@@ -141,6 +141,13 @@ export function readSnapshot(document, role) {
 	// The window is the newest rows of this run: dropped rows plus listed rows
 	// must be exactly what the run finished, numbered from overwritten + 1.
 	if (overwritten + listed !== finished) throw new Refused(`${role}.recent is not the contiguous window ending at finished`);
+	// The producer lists the newest min(finished, RECENT_LIMIT) rows and derives
+	// overwritten from that same length, so a document can satisfy the sum above
+	// and still list fewer rows than the run had. Reporting on it would describe
+	// a smaller run than the one that happened; an empty window is what
+	// finished = 0 lists, and that stays accepted.
+	const expected = finished < BigInt(RECENT_LIMIT) ? finished : BigInt(RECENT_LIMIT);
+	if (listed !== expected) throw new Refused(`${role}.recent is a truncated window: ${listed} row(s) listed, the producer keeps min(finished, ${RECENT_LIMIT}) = ${expected}`);
 
 	const rows = doc.recent.map((raw, index) => readRow(raw, overwritten + 1n + BigInt(index), `${role}.recent[${index}]`));
 	return { role, release, generation, startedAt, started, finished, active, overwritten, listed, rows };

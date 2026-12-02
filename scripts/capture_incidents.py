@@ -1042,16 +1042,21 @@ def validate_telemetry(payload):
     if finished > started or _count(payload["active"], "active") != started - finished:
         raise Malformed("active")
     raw_recent = payload["recent"]
-    if not isinstance(raw_recent, list) or len(raw_recent) > MAX_RECENT_TURNS:
+    # The server sends the tail of one contiguous sequence ending at finished
+    # and holds exactly min(finished, 128) rows, so a shorter tail would hide
+    # a turn that this run is known to have completed.
+    if not isinstance(raw_recent, list) or len(raw_recent) != min(finished, MAX_RECENT_TURNS):
         raise Malformed("recent")
-    # The server sends the tail of one contiguous sequence ending at finished;
-    # anything else would present an old turn as a new one.
     if _count(payload["overwritten"], "overwritten") != finished - len(raw_recent):
         raise Malformed("overwritten")
     first = finished - len(raw_recent) + 1
     recent = [_telemetry_turn(raw, first + index) for index, raw in enumerate(raw_recent)]
     raw_flight = payload["in_flight"]
-    if not isinstance(raw_flight, list) or len(raw_flight) > MAX_IN_FLIGHT:
+    # Every sampled turn is one unfinished execution. The sample may be empty
+    # or partial while executions are active, because the producer stops
+    # sampling at 128, but it can never outnumber the unfinished turns.
+    if not isinstance(raw_flight, list) or len(raw_flight) > MAX_IN_FLIGHT \
+            or len(raw_flight) > started - finished:
         raise Malformed("in_flight")
     routes = payload["routes"]
     _exact_fields(routes, frozenset({"claimed", "bypassed", "reasons"}), frozenset(), "routes")
@@ -1099,7 +1104,14 @@ def record_telemetry_poll(connection, observed, snapshot, failure, max_snapshots
     if last is None:
         notes.append("first")
     elif last["status"] != "ok":
+        # The last poll failed, so it carries no generation: recovery and a
+        # restart are separate events here. Two runs of one generation across
+        # an outage are a recovery; a different generation is also a restart.
         notes.append("recovered")
+        previous = connection.execute(
+            "SELECT generation FROM snapshots ORDER BY id DESC LIMIT 1").fetchone()
+        if previous is not None and previous["generation"] != snapshot["generation"]:
+            notes.append("restarted")
     elif last["generation"] != snapshot["generation"]:
         notes.append("restarted")
     connection.execute(
@@ -1271,9 +1283,11 @@ def parse_arguments(argv):
             "               main/summary calls, folds, cache/main_cache/summary_cache, reads),\n"
             "               in_flight, outcomes, main_calls, summary_calls, routes\n"
             "               {claimed, bypassed, reasons}, handoff. Each scope has its own\n"
-            "               archive marker and refuses the other's file. version must be a\n"
-            "               release semver (or empty before it is injected); any other text\n"
-            "               makes the snapshot malformed. incident_seq numbers the incident\n"
+            "               archive marker and refuses the other's file. recent holds exactly\n"
+            "               min(finished, 128) turns and in_flight at most min(active, 128), so\n"
+            "               a shorter tail or a larger sample is refused. version must be a\n"
+            "               release semver; an empty or any other text makes the snapshot\n"
+            "               malformed. incident_seq numbers the incident\n"
             "               window, not the turn sequence, so it is kept as any count >= 1.\n"
             "\n"
             "limits\n"

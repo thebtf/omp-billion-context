@@ -327,13 +327,89 @@ class TelemetryCaptureTest(unittest.TestCase):
         self.assertEqual(completed.returncode, 4, completed.stdout + completed.stderr)
         self.assertEqual(self.report(completed)["failure"], "outcome")
 
+    def test_a_tail_shorter_than_the_producer_holds_is_refused(self):
+        # The producer keeps exactly min(finished, 128) rows. finished=1 with
+        # an empty tail says nothing finished while overwritten=1 says the only
+        # turn is gone, so the cardinality check has to fire before overwritten.
+        short = snapshot([turn(1)], started=1)
+        short["recent"] = []
+        short["overwritten"] = 1
+        # 128 rows are retained at finished=200, so 127 of them is a lost turn
+        # rather than an old window.
+        full = [turn(seq) for seq in range(73, 201)]
+        missing = snapshot(full[1:], started=200)
+        self.fixture(answer(short), answer(missing))
+        for _ in range(2):
+            completed = self.run_capture()
+            self.assertEqual(completed.returncode, 4, completed.stdout + completed.stderr)
+            self.assertEqual(self.report(completed)["failure"], "recent")
+        self.assertEqual(
+            sqlite3.connect(str(self.output)).execute(
+                "SELECT COUNT(*) FROM snapshots").fetchone()[0], 0)
+
+    def test_a_full_window_of_128_turns_is_stored(self):
+        full = [turn(seq) for seq in range(73, 201)]
+        self.fixture(answer(snapshot(full, started=200)))
+        completed = self.run_capture()
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        body = self.report(self.show())
+        self.assertEqual(len(body["recent"]), 128)
+        self.assertEqual((body["recent"][0]["seq"], body["recent"][-1]["seq"]), (73, 200))
+        self.assertEqual(body["overwritten"], 72)
+
+    def test_an_active_sample_larger_than_the_active_turns_is_refused(self):
+        flight = {"started_at": "2026-12-02T13:41:09Z", "elapsed_ms": 250,
+                  "protocol": "chat", "stream": False, "stage": "summary_model"}
+        self.fixture(answer(snapshot([turn(1), turn(2)], started=2, in_flight=[flight])))
+        completed = self.run_capture()
+        self.assertEqual(completed.returncode, 4, completed.stdout + completed.stderr)
+        self.assertEqual(self.report(completed)["failure"], "in_flight")
+
+    def test_a_partial_or_empty_active_sample_is_accepted(self):
+        # The producer stops sampling at 128, so a smaller sample is honest
+        # while the run still has unfinished turns.
+        flight = {"started_at": "2026-12-02T13:41:09Z", "elapsed_ms": 250,
+                  "protocol": "chat", "stream": False, "stage": "main_model"}
+        self.fixture(answer(snapshot([turn(1), turn(2)], started=5, in_flight=[flight])),
+                     answer(snapshot([turn(1), turn(2)], started=6, in_flight=[])))
+        partial = self.run_capture()
+        self.assertEqual(partial.returncode, 0, partial.stdout + partial.stderr)
+        body = self.report(self.show())
+        self.assertEqual((body["active"], len(body["in_flight"])), (3, 1))
+        empty = self.run_capture()
+        self.assertEqual(empty.returncode, 0, empty.stdout + empty.stderr)
+        body = self.report(self.show())
+        self.assertEqual((body["active"], body["in_flight"]), (4, []))
+
+    def test_a_recovery_from_a_503_in_one_generation_is_only_recovered(self):
+        self.fixture(answer(snapshot([turn(1)], started=1)),
+                     answer(b"telemetry unavailable", status=503),
+                     answer(snapshot([turn(1)], started=1)))
+        self.assertEqual(self.run_capture().returncode, 0)
+        self.assertEqual(self.run_capture().returncode, 3)
+        recovered = self.run_capture()
+        self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
+        self.assertEqual(self.report(recovered)["notes"], ["recovered"])
+
+    def test_a_recovery_from_a_503_in_a_new_generation_is_recovered_and_restarted(self):
+        self.fixture(answer(snapshot([turn(1)], generation=PREVIOUS_GENERATION, started=1)),
+                     answer(b"telemetry unavailable", status=503),
+                     answer(snapshot([turn(1)], generation=GENERATION, started=1)))
+        self.assertEqual(self.run_capture().returncode, 0)
+        self.assertEqual(self.run_capture().returncode, 3)
+        recovered = self.run_capture()
+        self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
+        self.assertEqual(self.report(recovered)["notes"], ["recovered", "restarted"])
+
     def test_help_names_both_scopes(self):
         completed = subprocess.run([sys.executable, "-B", str(SCRIPT), "--help"],
                                    capture_output=True, text=True, timeout=60)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         for fragment in ("--telemetry", "/telemetry", "/diagnostics",
-                         "retained snapshots 240", "--generation <hex>", "exits 3"):
+                         "retained snapshots 240", "--generation <hex>", "exits 3",
+                         "release semver; an empty or any other text"):
             self.assertIn(fragment, completed.stdout)
+        self.assertNotIn("empty before it is injected", completed.stdout)
 
 
 if __name__ == "__main__":

@@ -147,8 +147,13 @@ test('a full window with dropped executions is accepted and the loss is named', 
 });
 
 test('a window that is not the contiguous run of executions ending at finished is refused', () => {
-	const base = { finished: 10, recent: beforeRows };
+	const full = Array.from({ length: 128 }, (_, index) => row(73 + index));
+	const swapped = full.slice();
+	[swapped[27], swapped[28]] = [swapped[28], swapped[27]];
 	const cases = [
+		// Full cardinality where the reason matters: this window has 128 rows,
+		// so it can only be refused for the order of the rows inside it.
+		['two rows out of order', { finished: 200, overwritten: 72, recent: swapped }, /contiguous window/],
 		['a gap in the sequence', { finished: 10, recent: beforeRows.filter(turn => turn.seq !== 5) }, /contiguous window/],
 		['a repeated seq', { finished: 10, recent: [...beforeRows.slice(0, 9), row(9)] }, /contiguous window/],
 		['a row from another position', { finished: 10, overwritten: 1, recent: beforeRows }, /contiguous window/],
@@ -158,8 +163,32 @@ test('a window that is not the contiguous run of executions ending at finished i
 		['recent not an array', { finished: 10, recent: {} }, /recent is not an array/],
 	];
 	for (const [name, override, message] of cases) {
-		assert.throws(() => read(snapshot({ ...base, ...override }), 'before'), error => error instanceof Refused && message.test(error.message), name);
+		assert.throws(() => read(snapshot({ finished: 10, recent: beforeRows, ...override }), 'before'), error => error instanceof Refused && message.test(error.message), name);
 	}
+});
+
+test('a window shorter than the producer keeps is refused instead of reported on', () => {
+	// The producer lists min(finished, 128) rows and derives overwritten from
+	// that length, so this fixture is internally consistent and still cannot
+	// have been produced. Accepting it would describe one execution out of ten.
+	const oneOfTen = snapshot({ finished: 10, overwritten: 9, recent: [row(10)] });
+	assert.throws(() => read(oneOfTen, 'before'), error => error instanceof Refused && /truncated window/.test(error.message));
+
+	const cases = [
+		['the whole listed window cut to half', { finished: 10, overwritten: 5, recent: beforeRows.slice(5) }, /truncated window/],
+		['a full run reporting a short window', { finished: 200, overwritten: 100, recent: Array.from({ length: 100 }, (_, index) => row(101 + index)) }, /truncated window/],
+		['an empty window for a run that finished executions', { finished: 10, overwritten: 10, recent: [] }, /truncated window/],
+	];
+	for (const [name, override, message] of cases) {
+		assert.throws(() => read(snapshot({ finished: 10, recent: beforeRows, ...override }), 'before'), error => error instanceof Refused && message.test(error.message), name);
+	}
+
+	// The producer's two edges stay accepted: no execution yet, and a run that
+	// filled the window and dropped the rest.
+	assert.equal(read(snapshot({ finished: 0, recent: [] }), 'before').listed, 0n);
+	const evicted = read(snapshot({ finished: 200, overwritten: 72, recent: Array.from({ length: 128 }, (_, index) => row(73 + index)) }), 'before');
+	assert.equal(evicted.listed, 128n);
+	assert.equal(evicted.overwritten, 72n);
 });
 
 test('a snapshot whose counters contradict each other is refused', () => {
@@ -307,6 +336,14 @@ test('the command runs on two files and reports its own refusals through the exi
 	assert.equal(malformed.status, 2);
 	assert.match(malformed.stderr, /^compare-telemetry: refused: after\.recent is not the contiguous window/);
 	assert.equal(malformed.stdout, '', 'a refused comparison prints no table');
+
+	// The snapshot the review named: internally consistent counters, one row
+	// listed for ten finished executions. The CLI refuses it instead of
+	// reporting a run an order of magnitude smaller than the one that happened.
+	const truncated = run(before, await write('truncated.json', snapshot({ finished: 10, overwritten: 9, recent: [row(10)] })));
+	assert.equal(truncated.status, 2);
+	assert.match(truncated.stderr, /^compare-telemetry: refused: after\.recent is a truncated window/);
+	assert.equal(truncated.stdout, '', 'a truncated window prints no table');
 
 	const sameRun = run(before, before);
 	assert.equal(sameRun.status, 1);

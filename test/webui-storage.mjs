@@ -25,6 +25,7 @@ function tab(fetch, persisted = new Map(), options = {}) {
 	const find = (fn, n = document.body) => { if (fn(n)) return n; for (const c of n.childNodes ?? []) { const found = find(fn, c); if (found) return found } };
 	const item = id => find(n => n.id === id);
 	const location = { hash: '', origin: 'http://local.invalid', reload() { reloaded++ } };
+	const replaced = [];
 	const window = { fetch, addEventListener: (k, fn) => listeners.set(k, fn) };
 	const session = new Map();
 	const navigator = { language: 'en' };
@@ -36,12 +37,13 @@ function tab(fetch, persisted = new Map(), options = {}) {
 			}
 		};
 	}
-	const context = { document, window, location, history: { replaceState() { } }, localStorage: storage(persisted), sessionStorage: storage(session), navigator, URLSearchParams, AbortSignal, TextEncoder, Intl, console };
+	const context = { document, window, location, history: { replaceState(state, title, hash) { replaced.push(hash); if (typeof hash === 'string') location.hash = hash; } }, localStorage: storage(persisted), sessionStorage: storage(session), navigator, URLSearchParams, AbortSignal, TextEncoder, Intl, console };
 	if (options.ready) options.ready(context);
 	runInNewContext(source, context);
 	return {
-		persisted, session, item, selected, get theme() { return document.documentElement.attrs['data-theme'] }, get reloaded() { return reloaded }, get body() { return document.body },
+		persisted, session, item, selected, replaced, get theme() { return document.documentElement.attrs['data-theme'] }, get reloaded() { return reloaded }, get body() { return document.body },
 		get focused() { return document.activeElement && document.activeElement.id ? document.activeElement.id : '' },
+		get hash() { return location.hash; },
 		storageEvent: (key, newValue) => listeners.get('storage')({ key, newValue }),
 		login(value) { item('management-key').value = value; find(n => n.tag === 'form').events.submit({ preventDefault() { } }) },
 		click(id) { item(id).events.click({ preventDefault() { } }) },
@@ -2689,7 +2691,7 @@ console.log('Verified the run-wide outcome tally and the empty-handoff count.');
 // own turn; it never borrows a receipt number and never links to Diagnostics.
 // The same seq in both windows is exactly the collision this guards.
 const healthyRef = telScreen(telSnapshot({
-	started: 2, finished: 2, active: 0, overwritten: 0,
+	started: 2, finished: 2, active: 0, overwritten: 0, in_flight: [],
 	recent: [
 		telRow({ seq: 1 }),
 		telRow({ seq: 2, outcome: 'ok', decision: 'not_recommended', folds: {}, incident_seq: undefined }),
@@ -2713,7 +2715,7 @@ assert.doesNotMatch(healthyRef.item('tel-summary-seq').textContent, /bili:/);
 // An explicit incident_seq names a receipt, even when its number is unrelated
 // to this window's seq: the two buffers are numbered independently.
 const explicitRef = telScreen(telSnapshot({
-	started: 2, finished: 2, active: 0, overwritten: 0,
+	started: 2, finished: 2, active: 0, overwritten: 0, in_flight: [],
 	recent: [
 		telRow({ seq: 1, incident_seq: 9 }),
 		telRow({ seq: 2, incident_seq: 4 }),
@@ -2736,7 +2738,7 @@ console.log('Verified the healthy reference and the independent incident numberi
 // The one-line summary explains the decision and the fold results in words, in
 // every language, and never claims the client received a reply.
 const storyTab = telScreen(telSnapshot({
-	started: 1, finished: 1, active: 0, overwritten: 0,
+	started: 1, finished: 1, active: 0, overwritten: 0, in_flight: [],
 	recent: [telRow({ seq: 1, decision: 'advisory', folds: { advisory_rejected: 1 }, outcome: 'ok' })],
 }));
 await tick();
@@ -2766,3 +2768,195 @@ storyTab.click('lang-en');
 assert.match(storyTab.item('tel-0-folds').textContent, /advisory rejected 1/, 'The table keeps the raw fold terms');
 assert.deepEqual(JSON.parse(storyTab.item('tel-snapshot').value).recent[0].folds, { advisory_rejected: 1 }, 'The export keeps the raw fold key');
 console.log('Verified the plain-word summary in EN, RU and ZH with raw terms kept below.');
+// The producer holds a fixed window: it lists exactly the newest
+// min(finished, 128) executions and counts the rest as overwritten. A shorter
+// tail is a lost row, so a snapshot that claims finished=1 with nothing listed
+// is unreadable instead of an empty run. An in-flight list is a sample, so it
+// may be shorter than active but never longer.
+for (const body of [
+	{ ...telSnapshot(), started: 1, finished: 1, active: 0, overwritten: 1, recent: [], in_flight: [] },
+	{ ...telSnapshot(), started: 2, finished: 2, active: 0, overwritten: 1, recent: [telRow({ seq: 2 })], in_flight: [] },
+	{ ...telSnapshot(), started: 3, finished: 2, active: 1, overwritten: 0, in_flight: [{ stage: 'queue' }, { stage: 'queue' }] },
+]) {
+	const screen = telScreen(body);
+	await tick();
+	screen.go('#/telemetry');
+	await tick();
+	await tick();
+	assert.equal(screen.item('tel-release'), undefined, 'An impossible window draws no facts: ' + JSON.stringify({ finished: body.finished, listed: body.recent.length, active: body.active, in_flight: body.in_flight.length }));
+	assert.equal(screen.item('view-heading').textContent, 'Could not open the dashboard');
+	assert.equal(screen.item('tel-empty'), undefined, 'A lost row is never drawn as an empty run');
+}
+
+// The allowed side of the same bound: a sample smaller than active is still a
+// valid snapshot, and a full 128-row window beside 130 finished is exact.
+const sampledTab = telScreen(telSnapshot({ started: 4, finished: 2, active: 2, overwritten: 0, in_flight: [{ stage: 'queue' }] }));
+await tick();
+sampledTab.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(sampledTab.item('tel-inflight-0-stage') !== undefined, true, 'A sample shorter than active is accepted');
+assert.match(sampledTab.item('tel-inflight-0-stage').textContent, /waiting for its slot/, 'The listed sample names its stage');
+
+const fullWindow = Array.from({ length: 128 }, (_, index) => telRow({ seq: index + 3 }));
+const windowTab = telScreen(telSnapshot({ started: 130, finished: 130, active: 0, overwritten: 2, recent: fullWindow, in_flight: [] }));
+await tick();
+windowTab.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(windowTab.item('tel-listed').textContent, '128', 'A full window lists exactly 128 rows');
+assert.match(windowTab.item('tel-overwritten-note').textContent, /2 older/, 'The two dropped rows are counted');
+const shortWindow = telScreen(telSnapshot({ started: 130, finished: 130, active: 0, overwritten: 2, recent: fullWindow.slice(1), in_flight: [] }));
+await tick();
+shortWindow.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(shortWindow.item('tel-listed'), undefined, 'A 127-row window beside 130 finished is unreadable');
+assert.equal(shortWindow.item('view-heading').textContent, 'Could not open the dashboard');
+console.log('Verified the exact min(finished, 128) window, a lost row, and an in-flight sample bounded by active.');
+
+// A receipt identifier is copied as a number the operator can find again, so
+// the digits inside [bili:…] are never grouped by locale. The separate
+// execution number keeps its own grouping.
+const rawReceiptTab = telScreen(telSnapshot({
+	started: 2, finished: 2, active: 0, overwritten: 0, in_flight: [],
+	recent: [telRow({ seq: 1 }), telRow({ seq: 2, incident_seq: 1234 })],
+}));
+await tick();
+rawReceiptTab.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(rawReceiptTab.item('tel-0-ref').childNodes[0].textContent, '#2 → [bili:' + telGeneration + ':1234]', 'The English receipt keeps its raw digits');
+assert.equal(rawReceiptTab.item('tel-summary-ref').textContent, '[bili:' + telGeneration + ':1234]', 'The summary receipt keeps its raw digits too');
+assert.equal(rawReceiptTab.item('tel-0-seq').childNodes[0].textContent, '#2', 'The execution number keeps its own reading');
+rawReceiptTab.click('lang-ru');
+assert.equal(rawReceiptTab.item('tel-0-ref').childNodes[0].textContent, '#2 → [bili:' + telGeneration + ':1234]', 'A locale that groups digits does not change the receipt id');
+assert.equal(rawReceiptTab.item('tel-summary-ref').textContent, '[bili:' + telGeneration + ':1234]');
+const rawBigReceipt = telScreen(telSnapshot({
+	started: 1, finished: 1, active: 0, overwritten: 0, in_flight: [],
+	recent: [telRow({ seq: 1, incident_seq: 1_234_567 })],
+}));
+await tick();
+rawBigReceipt.go('#/telemetry');
+await tick();
+await tick();
+assert.equal(rawBigReceipt.item('tel-0-ref').childNodes[0].textContent, '#1 → [bili:' + telGeneration + ':1234567]', 'A large receipt is never grouped');
+console.log('Verified that a receipt id keeps its raw digits in every locale.');
+
+// The export carries the whole-run outcome tally, which the 128-row window
+// cannot reconstruct, and the handoff empty count. A reported zero stays a
+// zero; an absent count is left out rather than invented.
+const tallyTab = telScreen(telSnapshot({
+	started: 2, finished: 2, active: 0, overwritten: 0, in_flight: [],
+	handoff: { requested: 3, available: 2, empty: 0, failed: 1 },
+	outcomes: { ok: 0, timeout: 2 },
+}));
+await tick();
+tallyTab.go('#/telemetry');
+await tick();
+await tick();
+const tallyExport = JSON.parse(tallyTab.item('tel-snapshot').value);
+assert.deepEqual(tallyExport.outcomes, { ok: 0, timeout: 2 }, 'A whole-run tally travels with its explicit zero');
+assert.deepEqual(tallyExport.handoff, { requested: 3, available: 2, failed: 1, empty: 0 }, 'The empty handoff count travels as an explicit zero');
+
+const noEmptyTab = telScreen(telSnapshot({ started: 2, finished: 2, active: 0, overwritten: 0, in_flight: [], handoff: { requested: 1, available: 1, failed: 0 } }));
+await tick();
+noEmptyTab.go('#/telemetry');
+await tick();
+await tick();
+const noEmptyExport = JSON.parse(noEmptyTab.item('tel-snapshot').value);
+assert.equal('empty' in noEmptyExport.handoff, false, 'An unreported empty count is not invented as zero');
+assert.equal(noEmptyTab.item('tel-handoff-empty'), undefined, 'The screen invents no empty reading either');
+
+// A tally value that is not a non-negative integer is not exported at all, and
+// a term outside the vocabulary is grouped as unknown so no free text travels.
+const hostileTallyTab = telScreen(telSnapshot({
+	started: 2, finished: 2, active: 0, overwritten: 0, in_flight: [],
+	outcomes: { ok: 'many', timeout: -1, '<b>x</b>': 2, busy: 1 },
+}));
+await tick();
+hostileTallyTab.go('#/telemetry');
+await tick();
+await tick();
+const hostileTallyExport = JSON.parse(hostileTallyTab.item('tel-snapshot').value);
+assert.deepEqual(hostileTallyExport.outcomes, { unknown: 2, busy: 1 }, 'Only non-negative integers travel, and a foreign key is grouped as unknown');
+assert.doesNotMatch(hostileTallyTab.item('tel-snapshot').value, /<b>/, 'No hostile key reaches the export');
+console.log('Verified the exported whole-run tally, its explicit zero and the handoff empty count.');
+// A language switch rebuilds the login form while the answer is still in
+// flight. The refusal must appear in the form that is on screen now, not in a
+// node that was detached by the rebuild.
+let releaseRefusal = null;
+const rerenderTab = tab((url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/overview') return new Promise(resolve => { releaseRefusal = resolve; });
+	return Promise.resolve(response(200, overview));
+});
+await tick();
+rerenderTab.login('stale-key');
+await tick();
+assert.equal(rerenderTab.item('open').disabled, true, 'The busy form disables its own button');
+rerenderTab.click('lang-ru');
+assert.equal(rerenderTab.item('status').textContent, 'Проверяем ключ…', 'The rebuilt form shows the pending attempt');
+assert.equal(rerenderTab.item('open').disabled, true, 'The rebuilt form keeps its busy button disabled');
+releaseRefusal(response(401));
+await tick();
+await tick();
+assert.match(rerenderTab.item('status').textContent, /отклонил этот ключ/i, 'The refusal appears in the current form, in its own language');
+assert.equal(rerenderTab.item('status').attrs['data-tone'], 'bad', 'The refusal is marked as a failure');
+assert.equal(rerenderTab.item('management-key').attrs['aria-invalid'], 'true', 'The current field is marked for correction');
+assert.equal(rerenderTab.focused, 'management-key', 'The focus lands on the current field');
+assert.equal(rerenderTab.item('open').disabled, false, 'The current button is usable again');
+assert.equal(rerenderTab.item('open').textContent, 'Открыть панель', 'The current button carries its own label');
+assert.equal(rerenderTab.persisted.has(keyName), false, 'A refused key is never saved');
+console.log('Verified that a refusal reaches the rebuilt login form after a language switch.');
+
+// A pending overview login that is answered after a route change must not take
+// the reader back to the route the attempt started on.
+let releaseOverview = null;
+const routeTab = tab((url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/__bili/overview') return new Promise(resolve => { releaseOverview = resolve; });
+	if (target === '/telemetry') return Promise.resolve(response(200, telSnapshot()));
+	return Promise.resolve(response(200, overview));
+});
+await tick();
+routeTab.go('#/telemetry');
+await tick();
+routeTab.login(fixtureKey);
+await tick();
+assert.equal(routeTab.hash, '#/telemetry', 'The attempt starts on the telemetry route');
+routeTab.go('#/overview');
+routeTab.go('#/settings');
+await tick();
+const beforeAnswer = routeTab.hash;
+releaseOverview(response(200, overview));
+await tick();
+await tick();
+assert.equal(routeTab.hash, beforeAnswer, 'An accepted key does not move the reader off the route they opened');
+assert.equal(routeTab.persisted.get(keyName), fixtureKey, 'The accepted key is remembered');
+
+// The same for a login submitted on #/telemetry and answered after Back and a
+// move to #/overview: the success must not write #/telemetry back.
+let releaseTelemetry = null;
+const backTab = tab((url) => {
+	const target = new URL(url, 'http://local.invalid').searchParams.get('target');
+	if (target === '/telemetry') return new Promise(resolve => { releaseTelemetry = resolve; });
+	if (target === '/__bili/overview') return Promise.resolve(response(200, overview));
+	return Promise.resolve(response(200, { visibilityMarkers: true, handoffHistory: false }));
+});
+await tick();
+backTab.go('#/telemetry');
+await tick();
+backTab.login(fixtureKey);
+await tick();
+backTab.go('#/overview');
+await tick();
+const overviewBefore = backTab.hash;
+releaseTelemetry(response(200, telSnapshot()));
+await tick();
+await tick();
+assert.equal(backTab.hash, overviewBefore, 'A success for #/telemetry leaves the reader where they went');
+assert.equal(backTab.hash, '#/overview', 'The address is the one the reader opened');
+assert.equal(backTab.item('tel-release'), undefined, 'The telemetry view is not drawn over the overview route');
+assert.equal(backTab.persisted.get(keyName), fixtureKey, 'The accepted key is still kept for the route the reader reads');
+console.log('Verified that a login answered after Back does not hijack the route.');

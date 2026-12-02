@@ -152,18 +152,18 @@ func (k *decisionKernel) count(op string) int {
 }
 
 // decisionTurn sends one ordinary chat turn through the public executor entry
-// and returns the plugin, so a caller can read the published row itself.
-func decisionTurn(t *testing.T, kernel *decisionKernel, host *decisionHost) *plugin {
+// and returns both the plugin and what the executor answered, so a caller can
+// check the turn's own result separately from the row it published. A row that
+// says "ok" while the turn failed, or the reverse, is not one observation.
+func decisionTurn(t *testing.T, kernel *decisionKernel, host *decisionHost) (*plugin, *rpcError) {
 	t.Helper()
 	p := newPlugin(host.call)
 	t.Cleanup(p.shutdown)
 	p.startEngine = func(context.Context, context.Context) (engine, error) {
 		return lifecycleWorker(t, kernel.kernel), nil
 	}
-	if _, failure := p.execute(telemetryRequest(chat, telemetryChatBody, false, "decision-session", nil)); failure != nil {
-		_ = failure
-	}
-	return p
+	_, failure := p.execute(telemetryRequest(chat, telemetryChatBody, false, "decision-session", nil))
+	return p, failure
 }
 
 func decisionFinishes(t *testing.T, p *plugin) decisionRow {
@@ -191,12 +191,24 @@ func TestTelemetryInlineFoldFollowsWorkerConfirmation(t *testing.T) {
 				{StatusCode: http.StatusOK, Body: []byte(decisionCompressBody)},
 				{StatusCode: http.StatusOK, Body: []byte(decisionAnswer)},
 			}}
-			row := decisionFinishes(t, decisionTurn(t, kernel, host))
+			p, failure := decisionTurn(t, kernel, host)
+			if failure != nil {
+				t.Fatalf("turn = %+v", failure)
+			}
+			row := decisionFinishes(t, p)
 			if row.Decision != "inline" {
 				t.Fatalf("decision = %q, want inline", row.Decision)
 			}
 			if row.Folds[tc.fold] != 1 {
 				t.Fatalf("folds = %+v, want %s", row.Folds, tc.fold)
+			}
+			// One worker answer is one inline outcome: a rejected fold that also
+			// counted a save would leave the operator with two contradicting facts
+			// about the same call.
+			for _, other := range []string{"inline_saved", "inline_rejected", "inline_uncertain"} {
+				if other != tc.fold && row.Folds[other] != 0 {
+					t.Fatalf("folds = %+v, want only %s", row.Folds, tc.fold)
+				}
 			}
 			if kernel.count("tool") != 1 {
 				t.Fatalf("worker tool calls = %d, want 1", kernel.count("tool"))
@@ -267,7 +279,8 @@ func TestTelemetryAdvisoryFoldOutcomes(t *testing.T) {
 			host := &decisionHost{responses: []hostModelResponse{
 				{StatusCode: http.StatusOK, Body: []byte(decisionAnswer)},
 			}}
-			row := decisionFinishes(t, decisionTurn(t, tc.kernel, host))
+			p, failure := decisionTurn(t, tc.kernel, host)
+			row := decisionFinishes(t, p)
 			if row.Decision != "advisory" {
 				t.Fatalf("decision = %q, want advisory", row.Decision)
 			}
@@ -279,13 +292,16 @@ func TestTelemetryAdvisoryFoldOutcomes(t *testing.T) {
 					t.Fatalf("folds = %+v, want only %s", row.Folds, tc.fold)
 				}
 			}
-			if tc.outcome == "" {
-				// A broken worker channel is not a success and not a fold outcome:
-				// no send was made and the turn ends unsuccessfully.
-				if row.Outcome == "ok" {
-					t.Fatalf("a turn with no confirmed fold reported success: %+v", row)
+			// The turn's own answer and its published outcome are two separate
+			// observations of one execution, and they must agree.
+			if row.Outcome == "ok" {
+				if failure != nil {
+					t.Fatalf("the row reported ok for a refused turn: %+v (%+v)", row, failure)
 				}
-			} else if row.Outcome != tc.outcome {
+			} else if failure == nil {
+				t.Fatalf("the row reported %q for a successful turn: %+v", row.Outcome, row)
+			}
+			if row.Outcome != tc.outcome {
 				t.Fatalf("outcome = %q, want %q (%+v)", row.Outcome, tc.outcome, row)
 			}
 			if row.MainCalls != tc.mainSends || row.SummaryCalls != tc.summarySends {
@@ -310,7 +326,11 @@ func TestTelemetryRequiredFoldAfterOverflow(t *testing.T) {
 		{StatusCode: http.StatusBadRequest, Body: []byte(`{"error":{"code":"context_length_exceeded","message":"This model's maximum context length is exceeded"}}`)},
 		{StatusCode: http.StatusOK, Body: []byte(decisionAnswer)},
 	}}
-	row := decisionFinishes(t, decisionTurn(t, kernel, host))
+	p, failure := decisionTurn(t, kernel, host)
+	if failure != nil {
+		t.Fatalf("turn = %+v", failure)
+	}
+	row := decisionFinishes(t, p)
 	if row.Decision != "required" {
 		t.Fatalf("decision = %q, want required", row.Decision)
 	}
@@ -369,7 +389,11 @@ func TestTelemetryCacheSplitsMainAndSummary(t *testing.T) {
 				{StatusCode: http.StatusOK, Body: []byte(tc.answer)},
 				{StatusCode: http.StatusOK, Body: []byte(tc.answer)},
 			}}
-			row := decisionFinishes(t, decisionTurn(t, tc.kernel, host))
+			p, failure := decisionTurn(t, tc.kernel, host)
+			if failure != nil {
+				t.Fatalf("turn = %+v", failure)
+			}
+			row := decisionFinishes(t, p)
 			if row.MainCache.Measured != tc.mainWanted || row.SummaryCache.Measured != tc.sumWanted {
 				t.Fatalf("measured = %d main, %d summary; want %d/%d", row.MainCache.Measured, row.SummaryCache.Measured, tc.mainWanted, tc.sumWanted)
 			}
@@ -470,7 +494,11 @@ func TestTelemetryInlineFoldUncertainWhenWorkerBreaks(t *testing.T) {
 		{StatusCode: http.StatusOK, Body: []byte(decisionCompressBody)},
 	}}
 	kernel := &decisionKernel{refuse: map[string]string{"tool": "Kernel operation failed"}}
-	row := decisionFinishes(t, decisionTurn(t, kernel, host))
+	p, failure := decisionTurn(t, kernel, host)
+	if failure == nil {
+		t.Fatal("a broken worker channel returned a successful turn")
+	}
+	row := decisionFinishes(t, p)
 	if row.Decision != "inline" {
 		t.Fatalf("decision = %q, want inline", row.Decision)
 	}

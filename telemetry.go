@@ -224,7 +224,7 @@ func traceOutcome(f *rpcError, decision string) string {
 		return "busy"
 	case "unsupported_request", "invalid_request":
 		return "unsupported"
-	case "host_model_response", "rate_limit_error", "model_gateway_error", "context_length_exceeded":
+	case "host_model_response", "rate_limit_error", "model_gateway_error", "context_length_exceeded", "upstream_stream":
 		return "provider_error"
 	case "compression_refused", "compression_limit", "invalid_projection", "no_compressible_range", "summary_unavailable", "protected_replay", "replay_changed", "context_read_limit", "duplicate_context_read", "context_read_undeliverable":
 		return "compression_error"

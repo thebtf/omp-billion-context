@@ -45,16 +45,22 @@ type telemetryCache struct {
 	Misses   int64 `json:"miss_tokens"`
 }
 
+type telemetryInFlight struct {
+	Stage string `json:"stage"`
+	Trace string `json:"trace_id"`
+}
+
 type telemetrySnapshot struct {
-	Schema      int            `json:"schema"`
-	Version     string         `json:"version"`
-	Generation  string         `json:"generation"`
-	StartedAt   string         `json:"started_at"`
-	Started     uint64         `json:"started"`
-	Finished    uint64         `json:"finished"`
-	Active      uint64         `json:"active"`
-	Overwritten uint64         `json:"overwritten"`
-	Recent      []telemetryRow `json:"recent"`
+	Schema      int                 `json:"schema"`
+	Version     string              `json:"version"`
+	Generation  string              `json:"generation"`
+	StartedAt   string              `json:"started_at"`
+	Started     uint64              `json:"started"`
+	Finished    uint64              `json:"finished"`
+	Active      uint64              `json:"active"`
+	Overwritten uint64              `json:"overwritten"`
+	InFlight    []telemetryInFlight `json:"in_flight"`
+	Recent      []telemetryRow      `json:"recent"`
 	Routes      struct {
 		Claimed  uint64            `json:"claimed"`
 		Bypassed uint64            `json:"bypassed"`
@@ -453,6 +459,9 @@ func TestTelemetryOwnerRowFollowsCallbackAfterCallerDeadline(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the owner never entered the model callback")
 	}
+	// The model interval is measured from inside the callback, so its clock
+	// starts here, not at the caller's deadline.
+	enteredAt := time.Now()
 	failure := <-timedOut
 	if failure == nil || failure.Code != "sidecar_timeout" || failure.HTTPStatus != http.StatusGatewayTimeout {
 		t.Fatalf("caller deadline = %+v", failure)
@@ -462,10 +471,13 @@ func TestTelemetryOwnerRowFollowsCallbackAfterCallerDeadline(t *testing.T) {
 		t.Fatalf("a callback that outlived its caller was published: %+v", held)
 	}
 
-	// Hold the callback past the caller's deadline deliberately, so the measured
-	// interval is unambiguously longer than the deadline and millisecond
-	// truncation cannot move it below.
-	time.Sleep(80 * time.Millisecond)
+	// The model interval is measured from the moment the callback was entered,
+	// which is before the caller's deadline and may be well before it. Wait on
+	// that clock, so the measured interval exceeds 100ms however long the
+	// worker spent preparing the request before the callback started.
+	if wait := 180*time.Millisecond - time.Since(enteredAt); wait > 0 {
+		time.Sleep(wait)
+	}
 	release()
 	snapshot := waitTelemetry(t, p, "the owner row after the callback returned", func(s telemetrySnapshot) bool { return s.Finished == 1 })
 	if snapshot.Active != 0 || len(snapshot.Recent) != 1 {
@@ -650,5 +662,202 @@ func TestTelemetryReadIsSideEffectFree(t *testing.T) {
 	}
 	if starts.Load() != 1 || host.sends() != 1 {
 		t.Fatalf("reads started the engine (%d) or sent calls (%d)", starts.Load(), host.sends())
+	}
+}
+
+// The ticket release runs on the plugin's lifetime because the caller may be
+// gone by then, but the worker time it spends belongs to this turn. It must
+// therefore carry the turn's trace: without it the interval lands in elapsed
+// time only, and the in-flight stage falls back to the generic "working".
+func TestTelemetryDetachedTicketReleaseIsTimedOnItsTurn(t *testing.T) {
+	gate := make(chan struct{})
+	entered := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	host := &telemetryHost{}
+	p := newPlugin(host.call)
+	t.Cleanup(p.shutdown)
+	t.Cleanup(release)
+	p.startEngine = func(context.Context, context.Context) (engine, error) {
+		return lifecycleWorker(t, func(op string, _ map[string]json.RawMessage) (any, string) {
+			switch op {
+			case "prepare":
+				// The transport cannot carry this projection, so the turn ends
+				// before the model call and the reserved ticket must be released.
+				return map[string]any{
+					"body":              json.RawMessage(`{"model":"alias-model","messages":[{"role":"user","content":"next"}],"stream":"yes"}`),
+					"firstReplayTicket": "one",
+				}, ""
+			case "releaseReplay":
+				close(entered)
+				<-gate
+			}
+			return nil, ""
+		}), nil
+	}
+
+	done := make(chan *rpcError, 1)
+	go func() {
+		_, failure := p.executeWithTimeout(telemetryRequest(chat, telemetryChatBody, false, "detached-release", nil), 100*time.Millisecond)
+		done <- failure
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the ticket release never reached the worker")
+	}
+	enteredAt := time.Now()
+	// The caller's own deadline expires while the release is still in the worker,
+	// which is exactly why the release cannot inherit the caller's cancellation.
+	if failure := <-done; failure == nil || failure.Code != "sidecar_timeout" {
+		t.Fatalf("caller deadline = %+v", failure)
+	}
+	held := readTelemetry(t, p)
+	if held.Started != 1 || held.Finished != 0 || held.Active != 1 || len(held.Recent) != 0 {
+		t.Fatalf("the detached release published its turn early: %+v", held)
+	}
+	if len(held.InFlight) != 1 || held.InFlight[0].Stage != "worker" {
+		t.Errorf("in-flight stage = %+v, want the worker stage of the detached release", held.InFlight)
+	}
+
+	if wait := 250*time.Millisecond - time.Since(enteredAt); wait > 0 {
+		time.Sleep(wait)
+	}
+	release()
+	snapshot := waitTelemetry(t, p, "the turn row after the release returned", func(s telemetrySnapshot) bool { return s.Finished == 1 })
+	if snapshot.Active != 0 || len(snapshot.Recent) != 1 {
+		t.Fatalf("counters = %+v", snapshot)
+	}
+	row := snapshot.Recent[0]
+	assertTelemetryRowShape(t, row)
+	// The interval the release spent in the worker is worker time even though it
+	// outlived the caller; without the trace it counted only as elapsed time.
+	if row.WorkerMS < 200 {
+		t.Fatalf("worker_ms = %d for a release held 250ms: %+v", row.WorkerMS, row)
+	}
+	if row.MainCalls != 0 || host.sends() != 0 {
+		t.Fatalf("a turn that never reached the model claimed sends: %+v", row)
+	}
+}
+
+// The same rule holds for the first-replay usage report: it is detached from the
+// caller's cancellation, and it is still this turn's worker work.
+func TestTelemetryDetachedFirstReplayReportIsTimedOnItsTurn(t *testing.T) {
+	modelGate := make(chan struct{})
+	cacheGate := make(chan struct{})
+	modelEntered := make(chan struct{})
+	cacheEntered := make(chan struct{})
+	var once sync.Once
+	releaseModel := sync.OnceFunc(func() { close(modelGate) })
+	releaseCache := sync.OnceFunc(func() { close(cacheGate) })
+	t.Cleanup(releaseModel)
+	t.Cleanup(releaseCache)
+
+	p := newPlugin(func(method string, _ any, _ any) *rpcError {
+		if method == hostModelExecute {
+			once.Do(func() { close(modelEntered) })
+			<-modelGate
+			return &rpcError{Code: "host_model_response", Message: "provider refused", HTTPStatus: http.StatusBadGateway}
+		}
+		return nil
+	})
+	t.Cleanup(p.shutdown)
+	p.startEngine = func(context.Context, context.Context) (engine, error) {
+		return lifecycleWorker(t, func(op string, _ map[string]json.RawMessage) (any, string) {
+			switch op {
+			case "prepare":
+				return map[string]any{
+					"body":              json.RawMessage(`{"model":"alias-model","messages":[{"role":"user","content":"next"}],"stream":false}`),
+					"projection":        "b1",
+					"firstReplayTicket": "one",
+				}, ""
+			case "cache":
+				close(cacheEntered)
+				<-cacheGate
+			}
+			return nil, ""
+		}), nil
+	}
+
+	done := make(chan *rpcError, 1)
+	go func() {
+		_, failure := p.executeWithTimeout(telemetryRequest(chat, telemetryChatBody, false, "detached-cache", nil), 50*time.Millisecond)
+		done <- failure
+	}()
+	select {
+	case <-modelEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the model call was never sent")
+	}
+	// Nothing releases the model call before the caller's deadline, so this
+	// turn is unambiguously expired by the time the report starts.
+	if failure := <-done; failure == nil || failure.Code != "sidecar_timeout" {
+		t.Fatalf("caller deadline = %+v", failure)
+	}
+	releaseModel()
+	select {
+	case <-cacheEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first-replay report never reached the worker")
+	}
+	enteredAt := time.Now()
+	held := readTelemetry(t, p)
+	if held.Started != 1 || held.Finished != 0 || held.Active != 1 || len(held.Recent) != 0 {
+		t.Fatalf("the detached report published its turn early: %+v", held)
+	}
+	if len(held.InFlight) != 1 || held.InFlight[0].Stage != "worker" {
+		t.Errorf("in-flight stage = %+v, want the worker stage of the detached report", held.InFlight)
+	}
+
+	if wait := 250*time.Millisecond - time.Since(enteredAt); wait > 0 {
+		time.Sleep(wait)
+	}
+	releaseCache()
+	snapshot := waitTelemetry(t, p, "the turn row after the report returned", func(s telemetrySnapshot) bool { return s.Finished == 1 })
+	row := snapshot.Recent[0]
+	assertTelemetryRowShape(t, row)
+	if row.WorkerMS < 200 {
+		t.Fatalf("worker_ms = %d for a report held 250ms after the caller expired: %+v", row.WorkerMS, row)
+	}
+	if row.MainCalls != 1 {
+		t.Fatalf("the row lost the one main send: %+v", row)
+	}
+}
+
+// Detached does not mean unbounded: the report borrows the plugin's lifetime,
+// so a report that starts after the plugin is torn down must not reach the
+// worker at all. The same construction before teardown still reports.
+func TestTelemetryDetachedReportHonoursPluginLifetime(t *testing.T) {
+	for _, tornDown := range []bool{false, true} {
+		var cacheCalls atomic.Int32
+		p := newPlugin(func(string, any, any) *rpcError { return nil })
+		p.startEngine = func(context.Context, context.Context) (engine, error) {
+			return lifecycleWorker(t, func(op string, _ map[string]json.RawMessage) (any, string) {
+				if op == "cache" {
+					cacheCalls.Add(1)
+				}
+				return nil, ""
+			}), nil
+		}
+		tr := p.telemetry.begin(&executorRequest{Format: chat})
+		ctx, cancel := context.WithCancel(context.WithValue(context.Background(), traceContextKey{}, tr))
+		_, settle := p.cacheObserved(ctx, strings.Repeat("a", 64), chat, "turn", "", &firstReplayReceipt{Ticket: "one"}, nil, func(string, any, any) *rpcError { return nil })
+		if tornDown {
+			p.cancel()
+		}
+		settle(true)
+		// The request context is still live in both runs, so only the plugin's
+		// own lifetime can stop the report.
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("torn down=%v: the request context was cancelled by the test: %v", tornDown, err)
+		}
+		cancel()
+		p.shutdown()
+		want := int32(1)
+		if tornDown {
+			want = 0
+		}
+		if got := cacheCalls.Load(); got != want {
+			t.Fatalf("torn down=%v: cache report calls = %d, want %d", tornDown, got, want)
+		}
 	}
 }

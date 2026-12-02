@@ -382,7 +382,7 @@ try {
 		signal: AbortSignal.timeout(35000), redirect: 'error', ...init,
 	});
 	const bridgeTarget = target => new URLSearchParams({ target });
-	const readWebUI = target => bridge(bridgeTarget(target), { headers: managementHeaders });
+	const readWebUI = (target, init) => bridge(bridgeTarget(target), { ...init, headers: managementHeaders });
 	for (const headers of [{}, { authorization: `Bearer ${clientKey}` }]) {
 		const rejected = await bridge(bridgeTarget('/__bili/overview'), { headers });
 		assert.equal(rejected.status, 401);
@@ -401,15 +401,44 @@ try {
 		assert.equal(rejected.status, 400);
 		await rejected.text();
 	}
-	const lastObservedTurn = async () => {
-		const deadline = Date.now() + 5000;
-		do {
-			const response = await readWebUI('/telemetry'); assert.equal(response.status, 200);
-			const snapshot = await response.json();
-			if (!snapshot.active) return snapshot.recent.at(-1);
-			await new Promise(resolve => setTimeout(resolve, 20));
-		} while (Date.now() < deadline);
-		throw Error('Telemetry owner did not finish after the synthetic receiver returned');
+	const telemetryWait = 5000;
+	const telemetryPoll = async (accept, failure) => {
+		// One deadline for the whole wait, the response body included: the bridge's 35-second
+		// timeout cannot stretch the five seconds, and a snapshot whose body arrives after the
+		// deadline is never accepted. The timer is ref'd, so a stuck poll cannot leave an
+		// unref'd timeout and a hanging await behind.
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), telemetryWait);
+		const deadline = new Promise(resolve => controller.signal.addEventListener('abort', () => resolve(undefined), { once: true }));
+		try {
+			while (true) {
+				const response = await readWebUI('/telemetry', { signal: controller.signal }); assert.equal(response.status, 200);
+				const snapshot = await Promise.race([response.json(), deadline]);
+				if (snapshot === undefined || controller.signal.aborted) break;
+				const found = accept(snapshot);
+				if (found !== undefined) return found;
+				await delay(20, undefined, { signal: controller.signal });
+			}
+		} catch (error) {
+			if (error?.name !== 'AbortError' && error?.name !== 'TimeoutError') throw error;
+		} finally {
+			clearTimeout(timer);
+		}
+		throw Error(failure);
+	};
+	// The mark waits for the plugin to be idle first: a turn whose client answer already
+	// arrived can still be unpublished, and it would otherwise take the seq the checked
+	// turn is about to earn.
+	const telemetryMark = () => telemetryPoll(
+		snapshot => snapshot.active ? undefined : { generation: snapshot.generation, finished: snapshot.finished },
+		'Telemetry never published the previous turn before the checked request');
+	const lastObservedTurn = async mark => {
+		const turn = await telemetryPoll(snapshot => {
+			assert.equal(snapshot.generation, mark.generation, 'The checked turn must finish in the same plugin run that started before it');
+			return snapshot.recent.find(row => row.seq > mark.finished);
+		}, 'Telemetry never published the checked turn');
+		assert.equal(turn.seq, mark.finished + 1, `The checked turn must be the next finished one: another turn landed at seq ${turn.seq} after ${mark.finished}`);
+		return turn;
 	};
 	const write = await bridge(bridgeTarget('/__bili/config'), { method: 'POST', headers: managementHeaders });
 	assert([404, 405].includes(write.status), `Management bridge accepted or misrouted POST (HTTP ${write.status})`);
@@ -788,6 +817,7 @@ try {
 			];
 			const payload = { model, input, store, stream: true, prompt_cache_key: 'advisory-keep-prefix', tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object', properties: {} } }] };
 			const start = requests.length;
+			const mark = mode === 'no-visible-text' ? await telemetryMark() : undefined;
 			const result = await call('responses', payload, { 'x-acp-session': 'advisory-refused-' + mode });
 			const wire = await result.text();
 			if (exceeds) assert(result.status >= 400, wire);
@@ -813,7 +843,7 @@ try {
 				assert.deepEqual(main, requests.at(-1).body, 'The same CPA route must translate an unchanged prepared request like the bypass route');
 			}
 			if (mode === 'no-visible-text') {
-				const measuredRefusal = await lastObservedTurn();
+				const measuredRefusal = await lastObservedTurn(mark);
 				assert.equal(measuredRefusal.folds.advisory_rejected, 1);
 				assert.equal(measuredRefusal.main_calls, 1); assert.equal(measuredRefusal.summary_calls, 1);
 				assert(!measuredRefusal.folds.advisory_saved);
@@ -1063,11 +1093,12 @@ try {
 	console.log('CPA checked the unsafe history twice: two ordinary replies, zero auxiliary model calls');
 
 	const foldCount = nativeRequests.length, foldAux = auxiliary.length;
+	const witnessMark = await telemetryMark();
 	const witnessFoldReply = await call('messages', witnessBody(false), witnessHeaders);
 	assert.equal(witnessFoldReply.status, 200, await witnessFoldReply.text());
 	assert.equal(nativeRequests.length, foldCount + 1, 'The witness fold must reach the main provider exactly once');
 	assert.equal(auxiliary.slice(foldAux).length, 1, 'The witness fold must ask the configured summarizer once');
-	const measuredFold = await lastObservedTurn();
+	const measuredFold = await lastObservedTurn(witnessMark);
 	assert.equal(measuredFold.outcome, 'ok');
 	assert.equal(measuredFold.main_calls, nativeRequests.length - foldCount);
 	assert.equal(measuredFold.summary_calls, auxiliary.length - foldAux);

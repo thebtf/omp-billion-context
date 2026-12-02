@@ -490,7 +490,14 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		if unsentTicket == "" {
 			return
 		}
-		reportCtx, cancel := context.WithTimeout(t.p.ctx, handoffReportTimeout)
+		// The release survives the caller's deadline, so it runs on the plugin's
+		// lifetime. It is still this turn's worker work: keep the trace so the
+		// call is timed and staged like every other kernel call of the turn.
+		reportParent := t.p.ctx
+		if tr := traceFrom(ctx); tr != nil {
+			reportParent = context.WithValue(reportParent, traceContextKey{}, tr)
+		}
+		reportCtx, cancel := context.WithTimeout(reportParent, handoffReportTimeout)
 		defer cancel()
 		_ = t.p.kernelCall(reportCtx, "releaseReplay", map[string]any{"session": t.session, "ticket": unsentTicket}, nil)
 		unsentTicket = ""
