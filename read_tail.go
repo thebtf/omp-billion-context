@@ -11,6 +11,7 @@ import (
 type recoveryReadReply struct {
 	Call     kernelToolCall
 	Feedback string
+	Round    int
 }
 
 var errInvalidReadTail = errors.New("invalid private context read continuation")
@@ -34,7 +35,24 @@ func appendRecoveryReadTail(format protocol, body []byte, replies []recoveryRead
 	outputs := make([]any, 0, len(replies))
 	seen := make(map[string]bool, len(replies))
 	total := 0
-	for _, reply := range replies {
+	var tail []any
+	flush := func() {
+		switch format {
+		case chat:
+			tail = append(tail, map[string]any{"role": "assistant", "tool_calls": calls})
+			tail = append(tail, outputs...)
+		case claude:
+			tail = append(tail, map[string]any{"role": "assistant", "content": calls}, map[string]any{"role": "user", "content": outputs})
+		case responses:
+			tail = append(tail, calls...)
+			tail = append(tail, outputs...)
+		}
+		calls, outputs = nil, nil
+	}
+	for i, reply := range replies {
+		if i > 0 && replies[i-1].Round != reply.Round {
+			flush()
+		}
 		c := reply.Call
 		total += len(reply.Feedback)
 		if (c.Name != "search_context" && c.Name != "decompress") || c.ID == "" || len(c.ID) > 256 || strings.ContainsAny(c.ID, "\x00\r\n") || seen[c.ID] || len(c.Args) > 4096 || !json.Valid(c.Args) || len(reply.Feedback) > 8192 || total > 32768 || !utf8.ValidString(reply.Feedback) || !json.Valid([]byte(reply.Feedback)) {
@@ -57,15 +75,7 @@ func appendRecoveryReadTail(format protocol, body []byte, replies []recoveryRead
 			outputs = append(outputs, map[string]string{"type": "function_call_output", "call_id": c.ID, "output": reply.Feedback})
 		}
 	}
-	var tail []any
-	switch format {
-	case chat:
-		tail = append([]any{map[string]any{"role": "assistant", "tool_calls": calls}}, outputs...)
-	case claude:
-		tail = []any{map[string]any{"role": "assistant", "content": calls}, map[string]any{"role": "user", "content": outputs}}
-	case responses:
-		tail = append(calls, outputs...)
-	}
+	flush()
 	encoded, err := json.Marshal(tail)
 	if err != nil {
 		return nil, errInvalidReadTail

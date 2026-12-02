@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { basename, extname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Script } from 'node:vm';
+import { bodyMarker, canary, clientTool, createCrossScopeProbe, createOversizedProbe, createProbe, createUnsupportedArgProbe, history as recoverHistory, missCallId, oversizedHistory, prompt as recoverPrompt, question as recoverQuestion, readCallId, searchCallId, summary as recoverSummary, toolBody as recoverToolBody } from './recover-fixture.mjs';
 
 const args = process.argv.slice(2);
 assert(args.length === 2 || args.length === 3, 'Usage: node test/smoke.mjs <cpa-executable> <plugin-library> [replacement-library]');
@@ -39,6 +40,7 @@ let repair;
 let streamTail;
 let preambleProbe = false;
 let dedicatedOverflow = false, declineSummary = false, batchSummaryMode = '';
+let probe;
 const summaryAlias = 'synthetic-summary-alias', summaryTarget = 'synthetic-fast-target';
 const decision = 'Release on Friday only after both required checks pass.';
 const summaryReceipt = 'SUMMARY_FROM_B: ' + decision + ' The later task is still open.';
@@ -110,6 +112,18 @@ const upstream = createServer(async (req, res) => {
 		for await (const chunk of req) chunks.push(chunk);
 		const body = JSON.parse(Buffer.concat(chunks));
 		requests.push({ path: req.url, auth: req.headers.authorization, engineToken: req.headers['x-omp-bili-access'], body });
+		if (probe) {
+			const step = probe.next(body);
+			if (step) {
+				if (step.kind === 'answer') {
+					res.writeHead(200, { 'content-type': 'application/json' });
+					return res.end(JSON.stringify({ id: 'chatcmpl-recover', object: 'chat.completion', created: 1, model: body.model, choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: step.content } }], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } }));
+				}
+				const tool = { id: step.id, type: 'function', function: { name: step.name, arguments: JSON.stringify(step.arguments) } };
+				res.writeHead(200, { 'content-type': 'application/json' });
+				return res.end(JSON.stringify({ id: 'chatcmpl-recover', object: 'chat.completion', created: 1, model: body.model, choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [tool] } }], usage: { prompt_tokens: 10, completion_tokens: 1, total_tokens: 11 } }));
+			}
+		}
 		if (cacheProbe) {
 			const usage = { prompt_tokens: 100, completion_tokens: 1, total_tokens: 101, ...cacheProbe };
 			const envelope = { id: 'chatcmpl-cache-fixture', created: 1, model: body.model };
@@ -1171,6 +1185,243 @@ try {
 	await coldRecovery();
 	console.log('CPA disabled and re-enabled the same selected native image with a fresh host binding and lazy engine');
 	assert.deepEqual(await runtimeSnapshot(runtimeParent), originalRuntime, 'Real requests must not modify the installed runtime');
+
+	// Inline recovery. The ledger fact exists only inside a folded tool result:
+	// the summary never mentions it. The provider asks for it by searching, then
+	// by reading the block the search named, and it may only answer from the
+	// bytes it actually read back. Every assertion below reads the provider's
+	// own request bodies and the durable files, not the plugin's report.
+	const sessionDir = join(dataRoot, 'sessions', 'kernel-v1');
+	const sessionsBefore = new Set(await readdir(sessionDir));
+	const recoverKey = 'recover-cache-key';
+	const recoverHeaders = { 'x-acp-session': 'recover-inline' };
+	const recoverHistoryMessages = recoverHistory();
+	async function recoverTurn(headers, messages) {
+		const probeState = createProbe();
+		const start = requests.length, auxStart = auxiliary.length;
+		probe = probeState;
+		let response, text;
+		try {
+			response = await call('chat/completions', { model, messages, tools: [clientTool], prompt_cache_key: recoverKey }, headers);
+			text = await response.text();
+		} finally { probe = undefined; }
+		return { probeState, start, auxStart, response, text, rounds: requests.slice(start).map(entry => entry.body) };
+	}
+	const offeredNames = body => (body.tools ?? []).map(tool => tool.function?.name ?? tool.name);
+	const recoverAux = auxiliary.length;
+	const recovered = await recoverTurn(recoverHeaders, recoverHistoryMessages);
+	assert.equal(recovered.response.status, 200, recovered.text);
+	assert.match(recovered.text, /RECOVERED: exact-ledger-match/, 'The answer must come from the recovered original, not from the offer of a tool');
+	assert.equal(recovered.probeState.seen.compress, 1, 'The fixture folds the synthetic ledger range once');
+	assert.equal(recovered.rounds.length, 5, 'fold, search, read and the final answer each reach the provider once');
+	assert.equal(auxiliary.length, recoverAux, 'Reading an original never spends the summary model');
+	for (const body of recovered.rounds) {
+		const offered = offeredNames(body);
+		assert(offered.includes('search_context') && offered.includes('decompress'), 'Every inline round offers both read tools: ' + JSON.stringify(offered));
+		assert(offered.includes('compress') && offered.includes('acp_status') && offered.includes('lookup_ledger'), 'Inline rounds keep the fold tool, the status tool and the caller tool: ' + JSON.stringify(offered));
+	}
+	assert.deepEqual(offeredNames(recovered.rounds.at(-1)), offeredNames(recovered.rounds[0]), 'The tool block is a stable prefix, independent of whether a fold exists yet');
+	assert.deepEqual([...new Set(offeredNames(recovered.rounds[0]))].sort(), ['acp_status', 'compress', 'decompress', 'lookup_ledger', 'search_context'], 'The caller tool plus the fixed plugin block, each name once');
+
+	const searchReply = recovered.probeState.seen.search;
+	assert.equal(searchReply?.status, 'matches', 'A literal query over the folded history must report matches: ' + JSON.stringify(searchReply)?.slice(0, 400));
+	const blockId = searchReply.matches?.[0]?.blockId;
+	assert.equal(typeof blockId, 'string', 'A match row names its own block: ' + JSON.stringify(searchReply)?.slice(0, 400));
+	assert.equal(searchReply.matches[0].ref, 'm00004', 'The match row points at the tool result that holds the fact');
+	assert.equal(searchReply.matches[0].source, 'original', 'The fact is reported from an original, not from a summary');
+	assert(JSON.stringify(searchReply).includes(canary), 'The search row carries the literal source text of the fact');
+	assert(!JSON.stringify(searchReply).includes(bodyMarker), 'A search returns a bounded window, not the whole original');
+	assert(searchReply.matches[0].snippet.length <= 200, 'A snippet is a window, not the original: ' + searchReply.matches[0].snippet.length);
+	assert(Buffer.byteLength(JSON.stringify(searchReply)) <= 8192, 'One search result stays inside the 8192-byte budget');
+	assert.deepEqual(Object.keys(searchReply.source ?? {}).sort(), ['protocol', 'revision'], 'A read result names its protocol and revision');
+	assert.equal(searchReply.source.protocol, 'openai');
+	assert.match(searchReply.source.revision, /^[0-9a-f]{32}$/, 'The revision is the saved replay revision Go owns');
+
+	const missReply = recovered.probeState.seen.miss;
+	assert.equal(missReply?.status, 'no_match', 'An absent literal is a distinct no-match, not an empty success: ' + JSON.stringify(missReply)?.slice(0, 300));
+	assert.deepEqual(missReply.matches, [], 'A no-match carries no rows');
+	assert.equal(missReply.count, 0);
+
+	const readReply = recovered.probeState.seen.read;
+	assert.equal(readReply?.status, 'exact', 'A read of a block with no folded children returns its own originals: ' + JSON.stringify(readReply)?.slice(0, 400));
+	assert.equal(readReply.blockId, blockId, 'The read answers for the block the search named');
+	const returned = readReply.entries?.find(entry => entry.text === recoverToolBody);
+	assert(returned, 'The exact entry keeps the original bytes, CRLF, CJK and astral characters included');
+	assert.equal(returned.ref, 'm00004', 'The entry keeps its own ref');
+	assert.equal(returned.complete, undefined, 'An exact row claims nothing partial');
+	assert.equal(returned.source, undefined, 'A read row does not duplicate the top-level source');
+	assert.deepEqual(readReply.source, searchReply.source, 'Both reads answer for the same proven protocol and revision');
+	assert(Buffer.byteLength(JSON.stringify(readReply)) <= 8192, 'One read result stays inside the 8192-byte budget');
+
+	// Nothing the model did not change may move while the tail grows: the whole
+	// conversation up to the private results, the tool schemas and their order,
+	// the injected instructions and the caller's cache key all stay put. This is
+	// the append contract, not evidence about provider cache behaviour.
+	//
+	// R0 is the caller's own request; R1 the folded body asking for a search;
+	// R2 carries that search result, R3 the no-match, R4 the exact original.
+	const [R0, R1, R2, R3, R4] = recovered.rounds;
+	for (const [earlier, later] of [[R1, R2], [R2, R3], [R3, R4]]) {
+		assert(later.messages.length > earlier.messages.length, 'Each private read appends to the previous body');
+		assert.deepEqual(later.messages.slice(0, earlier.messages.length), earlier.messages, 'Previous history and earlier private pairs are preserved verbatim');
+	}
+	for (const body of [R2, R3, R4]) {
+		assert.deepEqual(body.tools, R1.tools, 'Tool schemas and their order are unchanged by a read');
+		assert.deepEqual(body.messages.filter(item => item.role === 'system'), R1.messages.filter(item => item.role === 'system'), 'Injected instructions are unchanged by a read');
+	}
+	for (const body of [R0, R1, R2, R3, R4]) assert.equal(body.prompt_cache_key, recoverKey, 'The caller’s cache key survives every private round');
+
+	// The fact leaves the provider wire when the range folds, and returns only
+	// through the reads the model asked for.
+	const counts = recovered.probeState.seen.canaryCounts;
+	assert.equal(counts[0], 1, 'The fixture begins with the fact in the tool result');
+	assert.equal(counts[1], 0, 'Once folded, the fact is absent from the provider prefix');
+	assert(counts[2] >= 1, 'The search result brings the literal text back to the model');
+	assert.equal(counts[3], counts[2], 'A no-match adds no text of its own');
+	assert(counts[4] > counts[2], 'The read adds the complete original beyond the search snippet');
+	assert.equal(counts.length, 5, 'No further round copies the fact');
+	const anchorAt = R1.messages.findIndex(item => JSON.stringify(item).includes(recoverSummary));
+	assert(anchorAt >= 0, 'The fold replay carries its summary anchor');
+	for (const body of [R1, R2, R3, R4]) {
+		assert.deepEqual(body.messages.slice(0, anchorAt + 1), R1.messages.slice(0, anchorAt + 1), 'The folded prefix through the summary never moves');
+		assert(JSON.stringify(body.messages).includes(recoverQuestion), 'Every round keeps the caller’s own new question');
+	}
+	assert(!JSON.stringify(R1.messages).includes(bodyMarker), 'The folded tool result is gone from the wire');
+	assert(!JSON.stringify(R1.messages).includes(canary), 'The fact itself is gone from the folded wire');
+
+	// A read never changes who wrote what: the private calls are a real tool pair,
+	// and the tool result that carries the answer is not a user turn.
+	for (const body of [R2, R3, R4]) {
+		const privateCall = body.messages.find(item => item.role === 'assistant' && (item.tool_calls ?? []).some(entry => ['search_context', 'decompress'].includes(entry.function?.name)));
+		assert(privateCall, 'The private call is published as an assistant tool_calls message');
+		const ids = new Set(privateCall.tool_calls.map(entry => entry.id));
+		for (const entry of privateCall.tool_calls) assert(['search_context', 'decompress'].includes(entry.function.name), 'Only the read tools ride the private tail');
+		const answers = body.messages.filter(item => item.role === 'tool' && ids.has(item.tool_call_id));
+		assert(answers.length === ids.size, 'Every private call has its own result');
+		assert(answers.every(item => item.content !== undefined && item.content.length <= 8192), 'Each private result stays inside the per-call byte bound');
+	}
+
+	// The next ordinary request of the same conversation must not carry the fact,
+	// the old original or a leftover private result: a read tail is one-shot.
+	const continuation = [...recoverHistoryMessages, { role: 'assistant', content: 'RECOVERED: exact-ledger-match' }, { role: 'user', content: 'Continue with the release report.' }];
+	const normalStart = requests.length;
+	const normal = await call('chat/completions', { model, messages: continuation, tools: [clientTool], prompt_cache_key: recoverKey }, recoverHeaders);
+	assert.equal(normal.status, 200, await normal.text());
+	const normalBody = requests.slice(normalStart).at(-1).body;
+	assert.equal(requests.length, normalStart + 1, 'A request without a private call reaches the provider once');
+	const normalWire = JSON.stringify(normalBody.messages);
+	assert(normalWire.includes(recoverSummary), 'The saved fold still stands for the conversation');
+	assert(!normalWire.includes(canary) && !normalWire.includes(bodyMarker), 'The next working request carries neither the fact nor the folded original');
+	assert(!normalBody.messages.some(item => [searchCallId, missCallId, readCallId].includes(item.tool_call_id)), 'A private read tail is never replayed into a later turn');
+	assert.equal(normalBody.prompt_cache_key, recoverKey);
+
+	// Nothing new about the original reaches durable storage, the handoff or the
+	// application log: only the summary the model itself wrote.
+	const newSessions = (await readdir(sessionDir)).filter(name => !sessionsBefore.has(name) && name.endsWith('.session'));
+	assert.equal(newSessions.length, 1, 'One inline recovery session, no extra record per read');
+	const recoverSessionId = newSessions[0].slice(0, -'.session'.length);
+	const storedSession = await readFile(join(sessionDir, newSessions[0]), 'utf8');
+	assert(storedSession.includes(recoverSummary), 'The fold itself is durable');
+	assert(!storedSession.includes(canary), 'The raw fact is not written to the session record');
+	assert(!storedSession.includes(bodyMarker), 'No new archive of the read content is kept');
+	assert(!cpa.log.includes(canary), 'The application log never carries the recovered original');
+	const recoverHandoff = await (await readWebUI(`/__bili/sessions/${recoverSessionId}/handoff`)).json();
+	assert(!recoverHandoff.markdown.includes(canary), 'The handoff never carries the recovered original');
+
+	// Same ids and text under another caller scope: the saved fold must not
+	// follow the conversation across CPA API keys. The second caller may write
+	// its own identical summary, so the check is on the body before its fold.
+	const otherScope = await recoverTurn({ ...recoverHeaders, authorization: ['Bearer', 'synthetic-other-client'].join(' ') }, recoverHistoryMessages);
+	assert.equal(otherScope.response.status, 200, otherScope.text);
+	assert.equal(otherScope.probeState.seen.compress, 1, 'Another caller scope folds for itself');
+	assert(!JSON.stringify(otherScope.rounds[0].messages).includes(recoverSummary), 'Another caller scope never inherits the saved summary');
+	assert(JSON.stringify(otherScope.rounds[0].messages).includes(bodyMarker), 'Another caller scope receives its own unfolded history');
+	assert.equal(otherScope.probeState.seen.read?.status, 'exact', 'Another caller scope reads its own verified original');
+	assert(otherScope.probeState.seen.read.entries?.some(entry => entry.text === recoverToolBody), 'Its own original matches byte for byte');
+
+	// A caller that never folded anything may still guess a block id. The worker
+	// answers in-band as "unavailable": nothing from another session may leak.
+	const crossProbe = createCrossScopeProbe();
+	probe = crossProbe;
+	let crossReply, crossText;
+	try {
+		crossReply = await call('chat/completions', { model, messages: [{ role: 'user', content: recoverPrompt }], tools: [clientTool] }, { 'x-acp-session': 'recover-cross-scope' });
+		crossText = await crossReply.text();
+	} finally { probe = undefined; }
+	if (crossProbe.seen.read) {
+		assert.equal(crossProbe.seen.read.status, 'unavailable', 'A guessed block in a session without that fold is unavailable: ' + JSON.stringify(crossProbe.seen.read)?.slice(0, 400));
+		assert.equal(crossProbe.seen.read.reason, 'unknown_block', 'The refusal names the missing block rather than echoing an id');
+		assert.equal(crossProbe.seen.read.entries, undefined, 'An unavailable read returns no entries');
+		assert(!JSON.stringify(crossProbe.seen.read).includes(canary), 'An unavailable read returns no source content');
+	} else {
+		assert(crossReply.status >= 400, 'A guessed block is either answered unavailable or refused outright: ' + crossText.slice(0, 400));
+		assert(!crossText.includes(canary), 'A refusal carries no source content');
+	}
+	assert.equal(crossProbe.seen.canaryCounts.at(-1), 0, 'The foreign fact never reaches the guessed-block session');
+
+	// A client that owns the name `decompress` keeps it: the plugin must not add
+	// a second tool with the same name, and must still offer its own unique one.
+	const collisionStart = requests.length;
+	const clientDecompress = { type: 'function', function: { name: 'decompress', description: 'Client-owned decompress', parameters: { type: 'object', properties: {} } } };
+	const collision = await call('chat/completions', { model, messages: [{ role: 'user', content: 'CALLER_TOOL_COLLISION' }], tools: [clientDecompress] }, { 'x-acp-session': 'recover-collision' });
+	assert.equal(collision.status, 200, await collision.text());
+	const collisionTools = requests.slice(collisionStart).at(-1).body.tools ?? [];
+	const named = collisionTools.map(tool => tool.function?.name ?? tool.name);
+	assert.equal(named.filter(name => name === 'decompress').length, 1, 'A caller tool named decompress is neither duplicated nor replaced: ' + JSON.stringify(named));
+	assert.equal(collisionTools.find(tool => (tool.function?.name ?? tool.name) === 'decompress').function.description, 'Client-owned decompress');
+	assert(named.includes('search_context') && named.includes('compress') && named.includes('acp_status'), 'Only the colliding name is withheld: ' + JSON.stringify(named));
+
+	// A block whose original exceeds one read must come back as a structured
+	// partial answer with its flags intact, never as a silently sliced string.
+	const oversized = oversizedHistory();
+	const oversizedProbe = createOversizedProbe();
+	probe = oversizedProbe;
+	const oversizedState = oversizedProbe.seen;
+	let oversizedReply, oversizedText;
+	try {
+		oversizedReply = await call('chat/completions', { model, messages: oversized.messages, tools: [clientTool] }, { 'x-acp-session': 'recover-oversized' });
+		oversizedText = await oversizedReply.text();
+	} finally { probe = undefined; }
+	assert.equal(oversizedReply.status, 200, oversizedText);
+	assert.match(oversizedText, /OVERSIZED: partial/, 'An original larger than one read is answered as partial: ' + JSON.stringify(oversizedState.read)?.slice(0, 400));
+	assert.equal(oversizedState.read?.status, 'partial');
+	assert.equal(oversizedState.read?.truncated, true, 'A truncated read says so instead of claiming exact');
+	assert.equal(oversizedState.read?.blockId, oversizedState.blockId, 'A truncated read still names its block');
+	assert(Buffer.byteLength(JSON.stringify(oversizedState.read)) <= 8192, 'The truncated answer still fits one read');
+	assert(!JSON.stringify(oversizedState.read).includes(oversized.huge), 'A truncated read never carries the entire original');
+
+	// An argument the tool does not serve is refused by name, before any read
+	// runs, and the refusal must not echo the value the caller passed.
+	const unsupportedProbe = createUnsupportedArgProbe();
+	probe = unsupportedProbe;
+	let unsupportedReply, unsupportedText;
+	try {
+		unsupportedReply = await call('chat/completions', { model, messages: oversized.messages, tools: [clientTool] }, { 'x-acp-session': 'recover-unsupported-arg' });
+		unsupportedText = await unsupportedReply.text();
+	} finally { probe = undefined; }
+	assert.equal(unsupportedReply.status, 200, unsupportedText);
+	assert.equal(unsupportedProbe.seen.raised, 1, 'The unsupported call reached the provider exactly once');
+	const refusedRead = unsupportedProbe.seen.read;
+	assert.equal(refusedRead?.status, 'unavailable', JSON.stringify(refusedRead)?.slice(0, 300));
+	assert.equal(refusedRead?.reason, 'unsupported_argument');
+	assert.deepEqual(refusedRead?.arguments, ['toFile'], 'The refusal names only the unsupported key');
+	assert(!unsupportedText.includes('C:/synthetic/secret.txt'), 'The refusal never echoes the rejected value');
+	assert(!JSON.stringify(refusedRead ?? {}).includes('synthetic/secret'), 'The refusal body carries no value, only key names');
+	assert.equal(refusedRead?.entries, undefined, 'Nothing was read for a refused call');
+
+	// A branch the plugin never proved must not answer for the saved block, even
+	// when the caller's own text still contains the fact.
+	const editedBranch = continuation.map(message => message.role === 'tool' && message.tool_call_id === 'call_recover_ledger' ? { ...message, content: 'A different ledger result on this branch.' } : message);
+	const beforeEdit = requests.length;
+	const editedReply = await call('chat/completions', { model, messages: editedBranch, tools: [clientTool], prompt_cache_key: recoverKey }, recoverHeaders);
+	assert.equal(editedReply.status, 200, await editedReply.text());
+	assert.equal(requests.length, beforeEdit + 1, 'An edited replay passes through exactly once');
+	const editedWire = requests.at(-1).body;
+	assert.deepEqual(editedWire.messages, editedBranch, 'CPA receives the caller’s own edited branch unchanged');
+	assert.deepEqual(offeredNames(editedWire), ['lookup_ledger'], 'A rewritten branch does not inherit private tools or a fold');
+	assert.equal(await readFile(join(sessionDir, newSessions[0]), 'utf8'), storedSession, 'An edited branch cannot replace the original fold');
+	console.log('Inline recovery: fold, literal search, exact read with CRLF/Unicode, stable prefix and append, no durable copy of the fact, scope, collision, truncation and stale-branch isolation');
+
 	const historyProbe = { model, messages: [{ role: 'user', content: 'Inspect the cache history fixture' }] };
 	const historyHeaders = { 'x-acp-session': 'history-upgrade-fixture' };
 	const hitsBeforeSeed = BigInt((await installationCache())['24h'].hitTokens);
@@ -1277,6 +1528,29 @@ try {
 	assert.equal((await saveSummary('')).status, 200);
 	assert.equal(await readFile(archive, 'utf8'), legacyBody, 'Import is read-only');
 	console.log('CPA Overview includes the archive’s estimated saving of 1014 tokens instead of its stale zero');
+
+	// After a cold restart the stored fold names the original in the replay.
+	// The same complete history must still find and read the original, which
+	// proves the read path is bound to the stored branch rather than to anything
+	// the process kept in memory.
+	const restartedRecover = await recoverTurn(recoverHeaders, continuation);
+	assert.equal(restartedRecover.response.status, 200, restartedRecover.text);
+	assert.match(restartedRecover.text, /RECOVERED: exact-ledger-match/, 'A restarted CPA must still recover the fact from the stored fold');
+	assert.equal(restartedRecover.probeState.seen.compress, 0, 'The saved fold is reused; the fixture never folds a second time');
+	assert.equal(restartedRecover.probeState.seen.search?.status, 'matches', 'The literal search still finds the folded block after restart');
+	assert.equal(restartedRecover.probeState.seen.miss?.status, 'no_match', 'The negative search stays a no-match after restart');
+	assert.equal(restartedRecover.probeState.seen.read?.status, 'exact', 'The read still returns the original after restart');
+	assert(restartedRecover.probeState.seen.read.entries?.some(entry => entry.text === recoverToolBody), 'The recovered bytes are identical to the pre-restart read');
+	assert(restartedRecover.probeState.seen.read.entries?.some(entry => entry.text.includes('\r\n') && entry.text.includes('🧪')), 'CRLF and Unicode survive the restart');
+	assert.equal(restartedRecover.rounds.length, 4, 'search, no-match, read and the answer after restart');
+	assert.deepEqual(restartedRecover.probeState.seen.canaryCounts, [0, 1, 1, 2], 'The stored fold already hides the fact; each result adds it back exactly once');
+	const [S0, S1, S2, S3] = restartedRecover.rounds;
+	assert.deepEqual(S1.messages.slice(0, S0.messages.length), S0.messages, 'The restarted tail appends to the stored folded body');
+	assert.deepEqual(S2.messages.slice(0, S1.messages.length), S1.messages, 'Consecutive restored reads append');
+	assert.deepEqual(S3.messages.slice(0, S2.messages.length), S2.messages, 'The read result extends the same tail');
+	assert.deepEqual(S3.tools, S0.tools, 'The restarted turn advertises the same tool block throughout');
+	assert.equal(S3.prompt_cache_key, recoverKey, 'The saved cache key is untouched by a restart');
+	console.log('Restart: the same complete history still searches and reads the stored original byte for byte');
 	const handoffRoute = `/__bili/sessions/${foldedSessionId}/handoff`;
 	const callsBeforeHandoff = requests.length;
 	for (const headers of [{}, { authorization: `Bearer ${clientKey}` }]) {

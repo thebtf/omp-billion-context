@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strings"
 )
 
@@ -22,8 +23,84 @@ type kernelRound struct {
 	Answer       *handoffAnswer
 }
 
-func privateTool(name string, client map[string]bool) bool {
-	return (name == "compress" || name == "acp_status") && !client[name]
+// privateNames are the tool names this build can answer itself. A name is
+// intercepted only when the worker put it in the body it actually sent, so a
+// caller's own tool of the same name and a name the model invented both stay
+// with the conversation instead of being treated as ours.
+var privateNames = map[string]bool{"compress": true, "acp_status": true, "search_context": true, "decompress": true}
+
+// recoveryRead names are answered with a conversation read rather than a fold.
+func recoveryRead(name string) bool { return name == "search_context" || name == "decompress" }
+
+// servedTools is the set of private names this send may answer. foldClient is
+// the caller's declared tools plus whatever the worker suppressed for this
+// shape, so a stored single-response request keeps its no-private-tool contract.
+// readClient is always the caller's real declaration: a caller tool named
+// decompress is never captured merely because this turn suppressed folds.
+// allowReads is false for the shapes that must stay private-tool free.
+func servedTools(body []byte, foldClient, readClient map[string]bool, allowReads bool) map[string]bool {
+	served := map[string]bool{}
+	for name := range toolNames(body) {
+		if allowReads && recoveryRead(name) && !readClient[name] {
+			served[name] = true
+		}
+	}
+	for _, name := range []string{"compress", "acp_status"} {
+		if !foldClient[name] {
+			served[name] = true
+		}
+	}
+	return served
+}
+
+func privateTool(name string, served map[string]bool) bool { return served[name] }
+
+// readTailFailure is the one way a queued read can lose the turn. The refusal
+// names no query, block id or content: only the transport failed.
+func readTailFailure(detail string) *rpcError {
+	return kernelError("context_read_undeliverable", detail+"; no further model request was sent", 409)
+}
+
+// readRefusal is the one shape a refused private read returns. It is JSON so it
+// can ride the same tool-result channel as a real answer, and it names the
+// offending argument keys only: a rejected query or block id is never echoed.
+type readRefusal struct {
+	Status    string   `json:"status"`
+	Reason    string   `json:"reason"`
+	Arguments []string `json:"arguments,omitempty"`
+	Detail    string   `json:"detail,omitempty"`
+}
+
+func refusalJSON(reason string, arguments []string, detail string) string {
+	b, _ := json.Marshal(readRefusal{Status: "unavailable", Reason: reason, Arguments: arguments, Detail: detail})
+	return string(b)
+}
+
+// readArgs validates the advertisement of one recovery tool. A key the tool does
+// not serve is refused by name instead of being forwarded, and no value is ever
+// copied into the refusal.
+func readArgs(name string, raw json.RawMessage) (map[string]any, string, []string) {
+	var args map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if dec.Decode(&args) != nil || args == nil {
+		return nil, "invalid_arguments", nil
+	}
+	allowed := map[string]bool{"query": true, "limit": true, "planAware": true}
+	if name == "decompress" {
+		allowed = map[string]bool{"blockId": true, "full": true}
+	}
+	unknown := make([]string, 0, len(args))
+	for key := range args {
+		if !allowed[key] {
+			unknown = append(unknown, key)
+		}
+	}
+	sort.Strings(unknown)
+	if len(unknown) > 0 {
+		return nil, "unsupported_argument", unknown
+	}
+	return args, "", nil
 }
 
 func toolNames(body []byte) map[string]bool {
@@ -58,7 +135,24 @@ func toolArgs(raw any) json.RawMessage {
 
 var errUnfinishedPrivate = errors.New("provider did not complete the private tool call")
 
+// legacyServed keeps the older call shape: every private name this build knows
+// counts as ours unless the caller declared it. A turn always passes the set it
+// read from the body the worker actually sent.
+func legacyServed(client map[string]bool) map[string]bool {
+	served := make(map[string]bool, len(privateNames))
+	for name := range privateNames {
+		if !client[name] {
+			served[name] = true
+		}
+	}
+	return served
+}
+
 func kernelJSON(format protocol, data []byte, client map[string]bool, marker string, opt ...bool) (kernelRound, []byte, error) {
+	return kernelJSONServed(format, data, legacyServed(client), marker, opt...)
+}
+
+func kernelJSONServed(format protocol, data []byte, served map[string]bool, marker string, opt ...bool) (kernelRound, []byte, error) {
 	var msg map[string]any
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
@@ -115,7 +209,7 @@ func kernelJSON(format protocol, data []byte, client map[string]bool, marker str
 					}
 				}
 			}
-			if privateTool(name, client) {
+			if privateTool(name, served) {
 				if kind == responses && (str(msg, "status") != "completed" || (str(o, "status") != "" && str(o, "status") != "completed")) {
 					unfinished = true
 				}
@@ -197,6 +291,115 @@ type kernelTurn struct {
 	summaryModel  string
 	summaryEffort string
 	marker        string
+	// readReplies is the unacknowledged recovery tail for the next working send
+	// within this turn only. readSeen remembers which reads this revision already
+	// answered so an identical repeat is refused instead of paid for twice.
+	readReplies []recoveryReadReply
+	readSeen    map[string]bool
+	readBytes   int
+	// witness is the count and digest of the replay this turn proved. A read
+	// carries them so the worker can bind its answer to the same revision, and
+	// the turn re-derives them before every read instead of trusting the model.
+	witness replayProof
+}
+
+// readProof re-derives the witnessed digests from the request the conversation
+// model is about to send. A read may only answer for the branch this turn
+// proved: a changed history, a different count or a lost revision refuses the
+// read instead of reading a branch nobody verified.
+func (t *kernelTurn) readProof() (map[string]any, bool) {
+	if t.witness.Full == "" || t.revision == "" {
+		return nil, false
+	}
+	count, _, full, ok := replayDigests(t.req.Format, t.req.OriginalRequest, t.original, t.witness.Count)
+	if !ok || count != t.witness.Count || full != t.witness.Full {
+		return nil, false
+	}
+	return map[string]any{"full": full, "count": count, "revision": t.revision}, true
+}
+
+// readBudget is the whole round of combined readouts the model may receive in
+// one turn. A single read is additionally capped by the worker at 8192 bytes.
+const (
+	readBudget   = 32 << 10
+	maxReadBytes = 8192
+	// maxReadTails matches the queue ceiling appendRecoveryReadTail enforces, so
+	// a full queue is refused here instead of failing after a paid worker read.
+	maxReadTails = 8
+)
+
+// sameRead is the identity of one read within the current revision: the tool
+// name and its arguments. JSON marshaling sorts object keys, so key order in
+// the model's call cannot make the same read look new.
+func sameRead(cmd kernelToolCall) string {
+	var args map[string]any
+	dec := json.NewDecoder(bytes.NewReader(cmd.Args))
+	dec.UseNumber()
+	if dec.Decode(&args) != nil || args == nil {
+		return cmd.Name + "\x00" + string(cmd.Args)
+	}
+	canonical, err := json.Marshal(args)
+	if err != nil {
+		return cmd.Name + "\x00" + string(cmd.Args)
+	}
+	return cmd.Name + "\x00" + string(canonical)
+}
+
+// answerRead asks the worker for one bounded read and turns its answer into a
+// native tool result. Nothing here touches the fold, the projection or the
+// cached prefix: the reply only joins the tail of the next working send. A read
+// this revision already answered is not paid for again and its long result is
+// not copied to another call id: the turn ends instead, because the model has
+// nothing new to act on.
+func (t *kernelTurn) answerRead(ctx context.Context, cmd kernelToolCall) (string, *rpcError) {
+	if t.readSeen[sameRead(cmd)] {
+		return "", kernelError("duplicate_context_read", "This turn already answered that exact read; no further model request was sent", 422)
+	}
+	if t.readSeen == nil {
+		t.readSeen = map[string]bool{}
+	}
+	args, reason, unsupported := readArgs(cmd.Name, cmd.Args)
+	if reason != "" {
+		t.readSeen[sameRead(cmd)] = true
+		return refusalJSON(reason, unsupported, "This read was refused before anything was read."), nil
+	}
+	proof, ok := t.readProof()
+	if !ok {
+		t.readSeen[sameRead(cmd)] = true
+		return refusalJSON("stale_revision", nil, "The verified branch changed before this read; nothing was read."), nil
+	}
+	if t.readBytes >= readBudget {
+		t.readSeen[sameRead(cmd)] = true
+		return refusalJSON("budget_exhausted", nil, "The context read budget for this turn is spent; no further reads will be answered."), nil
+	}
+	if len(t.readReplies) >= maxReadTails {
+		return "", kernelError("context_read_queue_full", "More context reads are pending than one request can carry; no further model request was sent", 422)
+	}
+	fields := map[string]any{
+		"session": t.session, "format": t.req.Format, "body": t.original, "name": cmd.Name,
+		"args": args, "revision": t.revision, "summaryModel": t.summaryModel, "summaryEffort": t.summaryEffort,
+		"readProof": proof,
+	}
+	var reply struct {
+		OK       bool
+		Feedback string
+	}
+	if err := t.p.kernelCall(ctx, "tool", fields, &reply); err != nil {
+		return "", engineFailure(err)
+	}
+	feedback := reply.Feedback
+	if !json.Valid([]byte(feedback)) {
+		feedback = refusalJSON("worker_refused", nil, "The context worker returned no readable result.")
+	}
+	if len(feedback) > maxReadBytes || t.readBytes+len(feedback) > readBudget {
+		feedback = refusalJSON("budget_exhausted", nil, "The context read budget for this turn is spent; no further reads will be answered.")
+		t.readSeen[sameRead(cmd)] = true
+		t.readBytes = readBudget
+		return feedback, nil
+	}
+	t.readBytes += len(feedback)
+	t.readSeen[sameRead(cmd)] = true
+	return feedback, nil
 }
 
 func (t *kernelTurn) request(body []byte, stream bool) hostModelRequest {
@@ -241,6 +444,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 	if proof == nil {
 		return t.forwardReplay(ctx, emit, "")
 	}
+	t.witness = *proof
 	output := continuationStream{format: t.req.Format, emit: emit}
 	feedback, marker, phase := "", "", "turn"
 	failures := map[string]bool{}
@@ -355,10 +559,31 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			prepared.Projection = ""
 			t.p.protectedFallbacks.Add(1)
 		}
+		// A read answer joins the tail of this one working send only. The queue is
+		// cumulative: every round re-splices the whole chain onto the worker's
+		// projection, so the next body keeps the earlier search result as a strict
+		// prefix instead of replacing it. A queue that cannot be attached ends the
+		// turn here: sending the same prompt again without the result would only
+		// spend the conversation model twice for the same question.
+		if len(t.readReplies) > 0 {
+			if dedicated || fallback {
+				return nil, readTailFailure("The verified read cannot be attached to this projection")
+			}
+			tailed, tailErr := appendRecoveryReadTail(t.req.Format, prepared.Body, t.readReplies)
+			if tailErr != nil {
+				return nil, readTailFailure("The verified read could not be attached to the next request")
+			}
+			prepared.Body = tailed
+		}
 		bound, stream, err := bindModelBody(prepared.Body, t.req.Model)
 		if err != nil || stream != t.req.Stream {
 			return nil, kernelError("invalid_projection", "Compression changed the request transport", 502)
 		}
+		// Only names present in the body that actually goes to the provider are
+		// ours to answer. A caller's tool of the same name and a name the model
+		// invented stay with the conversation. A stored single-response send
+		// advertises no private tool at all, reads included.
+		served := servedTools(bound, clientTools, t.client, !singleResponse)
 		if err := ctx.Err(); err != nil {
 			return nil, sidecarFailure(err)
 		}
@@ -380,7 +605,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			failure = call(hostModelExecuteStream, req, &res)
 			if failure == nil && res.StreamID != "" && res.StatusCode >= 200 && res.StatusCode < 300 {
 				deliver := output.begin()
-				round, failure = readKernelStream(ctx, t.req.Format, clientTools, call, res.StreamID, func(frame []byte) error {
+				round, failure = readKernelStreamServed(ctx, t.req.Format, served, call, res.StreamID, func(frame []byte) error {
 					if marker != "" {
 						var used bool
 						frame, used = withStreamMarker(t.req.Format, frame, marker)
@@ -399,7 +624,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 				failure = providerFailure(res)
 			}
 			if failure == nil {
-				round, payload, err = kernelJSON(t.req.Format, res.Body, t.client, marker, capture)
+				round, payload, err = kernelJSONServed(t.req.Format, res.Body, served, marker, capture)
 				if err != nil {
 					if errors.Is(err, errUnfinishedPrivate) {
 						failure = kernelError("incomplete_tool_call", "The provider did not complete the compression call; no fold was saved", 422)
@@ -455,8 +680,26 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			return nil, kernelError("compression_limit", "Too many compression operations in one response", 422)
 		}
 		var receipts []string
+		reads, answered := 0, 0
 		phase = "turn"
 		for _, cmd := range round.Calls {
+			if recoveryRead(cmd.Name) {
+				reads++
+				feedbackText, failure := t.answerRead(ctx, cmd)
+				if failure != nil {
+					return nil, failure
+				}
+				// Protocol allows one result per call id. Reusing an id would mean
+				// rewriting a pair already handed over, so it ends the turn instead.
+				for _, prior := range t.readReplies {
+					if prior.Call.ID == cmd.ID {
+						return nil, kernelError("duplicate_context_read", "The model reused a private call id this turn already answered; no further model request was sent", 422)
+					}
+				}
+				t.readReplies = append(t.readReplies, recoveryReadReply{Call: cmd, Feedback: feedbackText, Round: loop})
+				answered++
+				continue
+			}
 			if dedicated && cmd.Name == "compress" {
 				// The conversation model is not the summarizer here. Its compress
 				// never reaches the worker, no fold is announced, and the turn ends
@@ -488,6 +731,12 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 				marker = reply.Marker
 			}
 			receipts = append(receipts, reply.Feedback)
+		}
+		if reads > 0 && len(receipts) == 0 && answered > 0 && !round.External {
+			// A read-only round continues with the answers already queued as a
+			// native tail. Their content is never folded into a summary and never
+			// joins the ordinary receipts.
+			continue
 		}
 		if round.External {
 			t.reportHandoff(ctx, turn, &answer)

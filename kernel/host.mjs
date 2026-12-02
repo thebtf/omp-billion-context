@@ -9,6 +9,7 @@ import { summarySegments, evidenceRefs, maxSummarySegments } from './summary.mjs
 import { groupRecovery, maxRecoveryRanges } from './grouped.mjs';
 import { createStore, updateSavings, foldSavings } from './store.mjs';
 import { recordFoldReceipt, bindFoldUses, finalizeFoldUses } from './receipts.mjs';
+import { readTool, readTools, offersReads } from './recover.mjs';
 
 const core = createCore();
 // CPA handles a genuine context refusal. The worker must not silently shorten untouched messages.
@@ -520,8 +521,15 @@ export function createHost(directory) {
 		const summaryModel = typeof request.summaryModel === 'string' ? request.summaryModel : configuredModel;
 		const summaryEffort = typeof request.summaryModel === 'string' ? (request.summaryEffort ?? '') : configuredEffort;
 		const dedicated = request.dedicated === true || Boolean(summaryModel);
-		const tools = adapter.tools.filter(t => !(request.body.tools ?? []).some(existing => nameOf(existing) === nameOf(t)));
-		const canAutoFold = tools.some(t => nameOf(t) === 'compress');
+		const ownTools = adapter.tools.filter(t => !(request.body.tools ?? []).some(existing => nameOf(existing) === nameOf(t)));
+		const canAutoFold = ownTools.some(t => nameOf(t) === 'compress');
+		// The read tools ride every eligible inline turn, whether or not a fold
+		// exists yet, so their schemas stay a stable prefix. They are withheld
+		// whenever part of the original is out of reach of this request.
+		const offered = ownTools.length > 0 && offersReads({ format: request.format, body: request.body, decoded, dedicated, singleResponse: request.singleResponse === true });
+		// A client that already declares one of these names keeps its own tool: the
+		// read is filtered per name, exactly as the plugin's own tools are.
+		const tools = offered ? [...ownTools, ...readTools(request.format).filter(tool => !(request.body.tools ?? []).some(existing => nameOf(existing) === nameOf(tool)))] : ownTools;
 		const protectedInputRefs = () => new Set(Array.from(immutable.keys(), id => record.state.messageRefs.byRaw[id]));
 		if (request.op === 'overflow') {
 			if (!canAutoFold) return { segments: [] };
@@ -601,6 +609,13 @@ export function createHost(directory) {
 		if (request.name === 'acp_status') {
 			const report = core.status(record.state, tokens, config);
 			return { ok: true, feedback: JSON.stringify(report).slice(0, 6000) };
+		}
+		if (request.name === 'search_context' || request.name === 'decompress') {
+			if (!offered || !tools.some(t => nameOf(t) === request.name)) throw new Error('Context read was not offered');
+			return readTool({
+				format: request.format, name: request.name, args: request.args,
+				body: request.body, record, messages, proof: request.readProof, revision: request.revision,
+			});
 		}
 		const reject = reason => {
 			// A rejected operation still spent its calls. The row is written only
