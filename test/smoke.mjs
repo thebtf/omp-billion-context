@@ -401,6 +401,16 @@ try {
 		assert.equal(rejected.status, 400);
 		await rejected.text();
 	}
+	const lastObservedTurn = async () => {
+		const deadline = Date.now() + 5000;
+		do {
+			const response = await readWebUI('/telemetry'); assert.equal(response.status, 200);
+			const snapshot = await response.json();
+			if (!snapshot.active) return snapshot.recent.at(-1);
+			await new Promise(resolve => setTimeout(resolve, 20));
+		} while (Date.now() < deadline);
+		throw Error('Telemetry owner did not finish after the synthetic receiver returned');
+	};
 	const write = await bridge(bridgeTarget('/__bili/config'), { method: 'POST', headers: managementHeaders });
 	assert([404, 405].includes(write.status), `Management bridge accepted or misrouted POST (HTTP ${write.status})`);
 	await write.text();
@@ -803,6 +813,10 @@ try {
 				assert.deepEqual(main, requests.at(-1).body, 'The same CPA route must translate an unchanged prepared request like the bypass route');
 			}
 			if (mode === 'no-visible-text') {
+				const measuredRefusal = await lastObservedTurn();
+				assert.equal(measuredRefusal.folds.advisory_rejected, 1);
+				assert.equal(measuredRefusal.main_calls, 1); assert.equal(measuredRefusal.summary_calls, 1);
+				assert(!measuredRefusal.folds.advisory_saved);
 				const list = await (await readWebUI('/__bili/sessions?q=' + encodeURIComponent(emptyTitle))).json();
 				assert.equal(list.sessions.length, 1);
 				const detail = await (await readWebUI(`/__bili/sessions/${list.sessions[0].id}/detail`)).json();
@@ -1053,6 +1067,11 @@ try {
 	assert.equal(witnessFoldReply.status, 200, await witnessFoldReply.text());
 	assert.equal(nativeRequests.length, foldCount + 1, 'The witness fold must reach the main provider exactly once');
 	assert.equal(auxiliary.slice(foldAux).length, 1, 'The witness fold must ask the configured summarizer once');
+	const measuredFold = await lastObservedTurn();
+	assert.equal(measuredFold.outcome, 'ok');
+	assert.equal(measuredFold.main_calls, nativeRequests.length - foldCount);
+	assert.equal(measuredFold.summary_calls, auxiliary.length - foldAux);
+	assert.equal(measuredFold.folds.advisory_saved, 1, 'The confirmed fold and its physical sends must belong to the same execution');
 	const witnessReplay = nativeRequests.at(-1).body;
 	const witnessWire = JSON.stringify(witnessReplay.messages);
 	assert(witnessWire.includes(summaryReceipt), 'The folded turn must publish its summary to the provider');

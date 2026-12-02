@@ -346,7 +346,14 @@ func (t *kernelTurn) overflowFields() map[string]any {
 // where a missing fold ends the request. The caller can distinguish an empty
 // plan, a definite refusal to save, and a confirmed commit; an RPC failure is
 // not evidence that a worker did or did not commit.
-func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleResponse bool) (foldAttempt, *rpcError) {
+func (t *kernelTurn) recoverOverflow(ctx context.Context, required, singleResponse bool) (attempt foldAttempt, failure *rpcError) {
+	trigger := "advisory"
+	if required {
+		trigger = "required"
+	}
+	tr := traceFrom(ctx)
+	tr.decide(trigger)
+	defer func() { tr.fold(trigger, attempt) }()
 	var plan struct {
 		Segments         []overflowSection
 		GroupSizes       []int

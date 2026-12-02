@@ -24,7 +24,14 @@ func (p *plugin) execute(req executorRequest) (any, *rpcError) {
 	return p.executeWithTimeout(req, timeout)
 }
 
-func (p *plugin) executeWithTimeout(req executorRequest, timeout time.Duration) (any, *rpcError) {
+func (p *plugin) executeWithTimeout(req executorRequest, timeout time.Duration) (result any, failure *rpcError) {
+	tr := p.telemetry.begin(&req)
+	delegated := false
+	defer func() {
+		if !delegated {
+			p.telemetry.finish(tr, failure)
+		}
+	}()
 	original := req.OriginalRequest
 	if len(original) == 0 {
 		original = req.Payload
@@ -41,7 +48,7 @@ func (p *plugin) executeWithTimeout(req executorRequest, timeout time.Duration) 
 			return nil, kernelError("unsupported_request", "Incompatible execution payload", 400)
 		}
 	}
-	ctx, cancel := context.WithTimeout(p.ctx, timeout)
+	ctx, cancel := context.WithTimeout(context.WithValue(p.ctx, traceContextKey{}, tr), timeout)
 	unlock, err := p.turns.lock(ctx, session)
 	if err != nil {
 		cancel()
@@ -75,13 +82,20 @@ func (p *plugin) executeWithTimeout(req executorRequest, timeout time.Duration) 
 		p.streamMu.Unlock()
 		p.streams.Done()
 	}
+	delegated = true
+	tr.setStage("working")
 	if !req.Stream {
 		type outcome struct {
 			payload []byte
 			failure *rpcError
 		}
 		result := make(chan outcome, 1)
-		go func() { defer complete(); body, f := turn.run(ctx, nil); result <- outcome{body, f} }()
+		go func() {
+			defer complete()
+			body, f := turn.run(ctx, nil)
+			p.telemetry.finish(tr, f)
+			result <- outcome{body, f}
+		}()
 		var got outcome
 		select {
 		case got = <-result:
@@ -112,6 +126,7 @@ func (p *plugin) executeWithTimeout(req executorRequest, timeout time.Duration) 
 			return nil
 		})
 		if !started && f != nil {
+			p.telemetry.finish(tr, f)
 			ready <- f
 			return
 		}
@@ -122,7 +137,11 @@ func (p *plugin) executeWithTimeout(req executorRequest, timeout time.Duration) 
 		if f != nil {
 			closeMsg.Error = f.Message
 		}
-		p.call("host.stream.close", closeMsg, nil)
+		closeFailure := p.call("host.stream.close", closeMsg, nil)
+		if f == nil {
+			f = closeFailure
+		}
+		p.telemetry.finish(tr, f)
 	}()
 	select {
 	case f := <-ready:

@@ -398,6 +398,7 @@ func (t *kernelTurn) answerRead(ctx context.Context, cmd kernelToolCall) (feedba
 		"readProof": proof,
 	}
 	var reply struct{ Feedback string }
+	traceFrom(ctx).read()
 	if err := t.p.kernelCall(ctx, "tool", fields, &reply); err != nil {
 		return "", engineFailure(err)
 	}
@@ -453,6 +454,7 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		return nil, engineFailure(err)
 	}
 	if proof == nil {
+		traceFrom(ctx).decide("passthrough")
 		return t.forwardReplay(ctx, emit, "")
 	}
 	t.witness = *proof
@@ -526,12 +528,14 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 		}
 		if err := t.p.kernelCall(ctx, "prepare", fields, &prepared); err != nil {
 			if loop == 0 && errors.Is(err, errKernelRequestTooLarge) {
+				traceFrom(ctx).decide("passthrough")
 				return t.forwardReplay(ctx, emit, "")
 			}
 			return nil, engineFailure(err)
 		}
 		unsentTicket = prepared.FirstReplayTicket
 		if prepared.UntrackedReplay {
+			traceFrom(ctx).decide("replay_changed")
 			if loop != 0 {
 				return nil, kernelError("replay_changed", "The conversation changed during compression. No further model request was sent.", 409)
 			}
@@ -546,6 +550,18 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 			t.summaryEffort = prepared.SummaryEffort
 		}
 		dedicated := t.summaryModel != ""
+		if loop == 0 {
+			switch {
+			case len(t.groups) > 0:
+				traceFrom(ctx).decide("protected")
+			case !prepared.FoldRecommended:
+				traceFrom(ctx).decide("not_recommended")
+			case t.client["compress"] || (!dedicated && !singleResponse):
+				traceFrom(ctx).decide("private_tools")
+			default:
+				traceFrom(ctx).decide("managed")
+			}
+		}
 		// A dedicated summarizer folds before the conversation model is asked for
 		// a draft, so the expensive model never writes the summary itself.
 		if prepared.FoldRecommended && !advisoryTried && !requiredTried && len(t.groups) == 0 && !t.client["compress"] && (singleResponse || dedicated) {
@@ -736,6 +752,8 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 				continue
 			}
 			if dedicated && cmd.Name == "compress" {
+				traceFrom(ctx).decide("inline")
+				traceFrom(ctx).fold("inline", foldRejected)
 				// The conversation model is not the summarizer here. Its compress
 				// never reaches the worker, no fold is announced, and the turn ends
 				// now: a second main call would only resend the same prompt without
@@ -752,7 +770,19 @@ func (t *kernelTurn) run(ctx context.Context, emit func([]byte) error) ([]byte, 
 				OK               bool
 				Feedback, Marker string
 			}
-			if err := t.p.kernelCall(ctx, "tool", fields, &reply); err != nil {
+			err := t.p.kernelCall(ctx, "tool", fields, &reply)
+			if cmd.Name == "compress" {
+				tr := traceFrom(ctx)
+				tr.decide("inline")
+				status := foldRejected
+				if err != nil {
+					status = foldUndecided
+				} else if reply.OK {
+					status = foldApplied
+				}
+				tr.fold("inline", status)
+			}
+			if err != nil {
 				return nil, engineFailure(err)
 			}
 			if !reply.OK {

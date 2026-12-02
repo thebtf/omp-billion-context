@@ -11,6 +11,7 @@ const skipNoticeInterval = 10 * time.Minute
 
 type skipReport struct {
 	mu       sync.Mutex
+	claimed  uint64
 	counts   map[skipReason]uint64
 	byFormat map[protocol]map[skipReason]uint64
 	notified map[skipReason]time.Time
@@ -34,6 +35,25 @@ func (r *skipReport) record(reason skipReason, format protocol, now time.Time) (
 	}
 	r.notified[reason] = now
 	return r.counts[reason], true
+}
+
+func (r *skipReport) claim() { r.mu.Lock(); r.claimed++; r.mu.Unlock() }
+
+type routeObservations struct {
+	Claimed  uint64            `json:"claimed"`
+	Bypassed uint64            `json:"bypassed"`
+	Reasons  map[string]uint64 `json:"reasons"`
+}
+
+func (r *skipReport) routes() routeObservations {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	v := routeObservations{Claimed: r.claimed, Reasons: make(map[string]uint64, len(r.counts))}
+	for k, n := range r.counts {
+		v.Reasons[string(k)] = n
+		v.Bypassed += n
+	}
+	return v
 }
 
 // detail reports the totals, the actionable total, and a per-protocol breakdown.

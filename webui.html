@@ -2158,6 +2158,35 @@
 			margin-top: .65rem;
 		}
 
+		/* A telemetry cell carries a machine term and, under it, the reading that
+		   explains it: the duration split, the fold counts, the stage in words. */
+		#tel-recent th+th,
+		#tel-recent td+td {
+			padding-inline-start: .65rem;
+		}
+
+		.tel-sub {
+			display: block;
+			margin-top: .15rem;
+			color: var(--ink-2);
+			font-size: .75rem;
+			line-height: 1.45;
+		}
+
+		.tel-folds {
+			display: block;
+			color: var(--ink-2);
+			font: .75rem/1.45 var(--mono);
+			overflow-wrap: anywhere;
+		}
+
+		.tel-reasons {
+			margin: .5rem 0 0;
+			color: var(--ink-2);
+			font-size: .8125rem;
+			overflow-wrap: anywhere;
+		}
+
 		.setting-group+.setting-group {
 			margin-top: 1.5rem;
 			padding-top: 1.25rem;
@@ -2803,6 +2832,128 @@
 					'diagnostics.login': 'Open diagnostics',
 					'diagnostics.loginNote': 'Use this when the overview does not open: it reads only the diagnostics snapshot.',
 					'diagnostics.loading': 'Reading the diagnostics snapshot…',
+					'telemetry.heading': 'Execution telemetry',
+					'telemetry.summaryLabel': 'Latest finished execution',
+					'telemetry.summaryNone': 'No execution has finished in this run.',
+					'telemetry.summaryNoneNote': 'That is not proof bili saw no traffic: the window starts with this run and holds the newest 128 finished executions.',
+					'telemetry.summarySeq': 'Execution #{seq} in this run.',
+					'telemetry.story.turn': 'Latest turn: {protocol}, {stream}.',
+					'telemetry.story.calls': 'Main calls {main}, summary calls {summary}.',
+					'telemetry.story.time': 'Bili owned it for {elapsed} ms.',
+					'telemetry.story.outcome.ok': 'The turn finished normally.',
+					'telemetry.story.outcome.timeout': 'The turn stopped on a timeout.',
+					'telemetry.story.outcome.canceled': 'The turn was canceled.',
+					'telemetry.story.outcome.busy': 'The turn was refused as busy.',
+					'telemetry.story.outcome.storage_error': 'The turn failed on storage.',
+					'telemetry.story.outcome.provider_error': 'The turn failed on the provider call.',
+					'telemetry.story.outcome.compression_error': 'The turn failed while compressing.',
+					'telemetry.story.outcome.unsupported': 'The request was not one Bili handles.',
+					'telemetry.story.outcome.other_error': 'The turn failed for another reason.',
+					'telemetry.story.outcome.unknown': 'The turn has no recorded outcome.',
+					'telemetry.decisionWords.not_recommended': 'The worker did not recommend a fold.',
+					'telemetry.decisionWords.private_tools': 'The tool configuration did not select an automatic pre-answer fold.',
+					'telemetry.decisionWords.protected': 'Bili kept the turn as protected text it does not fold.',
+					'telemetry.decisionWords.passthrough': 'Bili passed the turn through uncompressed.',
+					'telemetry.decisionWords.replay_changed': 'The worker marked this replay as untracked.',
+					'telemetry.decisionWords.advisory': 'Bili evaluated a proactive fold.',
+					'telemetry.decisionWords.required': 'Context overflow triggered fold recovery.',
+					'telemetry.decisionWords.inline': 'The conversation model requested a fold.',
+					'telemetry.decisionWords.storage_degraded': 'Bili went on without a working store.',
+					'telemetry.decisionWords.storage_refused': 'Bili refused the turn because storage refused it.',
+					'telemetry.decisionWords.managed': 'Bili used the managed execution path.',
+					'telemetry.decisionWords.unobserved': 'Bili recorded no decision for the turn.',
+					'telemetry.foldWords.advisory.saved': 'the advisory fold was saved',
+					'telemetry.foldWords.advisory.empty': 'the advisory fold found nothing to save',
+					'telemetry.foldWords.advisory.rejected': 'the advisory fold was rejected',
+					'telemetry.foldWords.advisory.uncertain': 'the advisory fold’s result was not confirmed',
+					'telemetry.foldWords.required.saved': 'the required fold was saved',
+					'telemetry.foldWords.required.empty': 'the required fold found nothing to save',
+					'telemetry.foldWords.required.rejected': 'the required fold was rejected',
+					'telemetry.foldWords.required.uncertain': 'the required fold’s result was not confirmed',
+					'telemetry.foldWords.inline.saved': 'the in-place fold was saved',
+					'telemetry.foldWords.inline.empty': 'the in-place fold found nothing to save',
+					'telemetry.foldWords.inline.rejected': 'the in-place fold was rejected',
+					'telemetry.foldWords.inline.uncertain': 'the in-place fold’s result was not confirmed',
+					'telemetry.streamed': 'streamed',
+					'telemetry.notStreamed': 'not streamed',
+					'telemetry.streamUnknown': 'stream not recorded',
+					'telemetry.outcome.ok': 'finished normally',
+					'telemetry.outcome.timeout': 'stopped by a timeout',
+					'telemetry.outcome.canceled': 'was canceled',
+					'telemetry.outcome.busy': 'was refused as busy',
+					'telemetry.outcome.storage_error': 'failed on storage',
+					'telemetry.outcome.provider_error': 'failed on the provider call',
+					'telemetry.outcome.compression_error': 'failed while compressing',
+					'telemetry.outcome.unsupported': 'was not a request bili handles',
+					'telemetry.outcome.other_error': 'failed for another reason',
+					'telemetry.outcome.unknown': 'has no recorded outcome',
+					'telemetry.lead': 'What bili decided and did on each turn, written where the decision is made. This view reads CPA’s management API and needs neither the compression worker nor the sessions volume nor CPA logs.',
+					'telemetry.release': 'Release',
+					'telemetry.generation': 'Run',
+					'telemetry.startTime': 'Run started',
+					'telemetry.startedTotal': 'Executions started',
+					'telemetry.finishedTotal': 'Finished',
+					'telemetry.active': 'Running now',
+					'telemetry.overwritten': 'Dropped by retention',
+					'telemetry.listed': 'Listed here',
+					'telemetry.overwrittenNote': '{n} older executions no longer fit the 128-row window and are not listed.',
+					'telemetry.window': 'Fixed window: the newest 128 finished executions of this run. Older executions are counted as dropped and are not listed.',
+					'telemetry.releaseNote': 'Release and run identify this snapshot. Keep one before and one after an update; executions from different runs are never mixed.',
+					'telemetry.routesHeading': 'Routing in this run',
+					'telemetry.routesClaimed': 'Claimed by bili',
+					'telemetry.routesBypassed': 'Left on the native CPA path',
+					'telemetry.routesNote': 'A bypassed request is not an execution and is never joined to the durations below. Claimed and bypassed are separate totals from separate boundaries.',
+					'telemetry.routesReasons': 'Why requests stayed native',
+					'telemetry.routesNoReasons': 'No bypass was recorded in this run.',
+					'telemetry.routesOther': 'Other reasons: {n}',
+					'telemetry.handoffHeading': 'Handoff and saved context',
+					'telemetry.handoffRequested': 'Requested',
+					'telemetry.handoffAvailable': 'Available',
+					'telemetry.handoffEmpty': 'Empty',
+					'telemetry.handoffFailed': 'Failed',
+					'telemetry.handoffNote': 'These are bili’s own operations on saved context. They are not executions and carry no model timing.',
+					'telemetry.outcomes': 'Outcomes in this run',
+					'telemetry.inFlightHeading': 'Running now',
+					'telemetry.inFlightEmpty': 'No execution is running in this run.',
+					'telemetry.inFlightUnreported': 'CPA reports {n} running execution(s) but listed none. Their stage is unknown.',
+					'telemetry.inFlightNote': 'The stage says where the execution is: waiting for its slot, folding, inside a CPA call, or reading the model’s stream. A running execution does not prove the client is still waiting; a client timeout never ends bili’s ownership.',
+					'telemetry.stage.queue': 'waiting for its slot',
+					'telemetry.stage.working': 'preparing the turn',
+					'telemetry.stage.worker': 'in the compression worker',
+					'telemetry.stage.main_model': 'in the main model call',
+					'telemetry.stage.summary_model': 'in a summary model call',
+					'telemetry.stage.stream_read': 'reading the model stream',
+					'telemetry.stage.unknown': 'stage not recorded',
+					'telemetry.recentHeading': 'Finished executions, newest first',
+					'telemetry.seq': 'No.',
+					'telemetry.startedAt': 'Started',
+					'telemetry.protocol': 'Protocol',
+					'telemetry.outcome': 'Outcome',
+					'telemetry.decision': 'Decision',
+					'telemetry.decisionMissing': 'not recorded',
+					'telemetry.calls': 'Calls',
+					'telemetry.callsUnit': 'main / summary',
+					'telemetry.duration': 'In bili',
+					'telemetry.split': 'worker {worker} ms · model {model} ms',
+					'telemetry.cache': 'Cache',
+					'telemetry.cacheMissing': 'not measured',
+					'telemetry.cacheHit': 'hit {hit}',
+					'telemetry.cacheMiss': 'miss {miss}',
+					'telemetry.cacheNote': 'Token counts come only from measured pairs. Without a measured call the counts are unknown, not zero.',
+					'telemetry.folds': 'Folds',
+					'telemetry.reads': 'Reads',
+					'telemetry.reference': 'Reference',
+					'telemetry.receipt': 'Receipt',
+					'telemetry.receiptLink': 'Open storage receipts',
+					'telemetry.timeNote': 'Time here is how long bili owned the execution, not how long the client waited. A client timeout does not end that ownership; a finished execution is not proof the client received a reply.',
+					'telemetry.empty': 'No execution has finished in this run.',
+					'telemetry.emptyNote': 'An empty window is not proof there was no traffic. It covers this run only, and only executions bili completed.',
+					'telemetry.snapshot': 'Snapshot for comparison',
+					'telemetry.snapshotHelp': 'This JSON is the native snapshot with its raw counters: release, run, totals, routing, running executions and finished executions. It holds no key, no message and no conversation text. Save one before an update and one after.',
+					'telemetry.unreadable': 'CPA answered, but the telemetry snapshot was not readable. This is not zero executions.',
+					'telemetry.login': 'Open telemetry',
+					'telemetry.loginNote': 'Reads the telemetry snapshot alone: no compression worker, no sessions volume, no CPA logs.',
+					'telemetry.loading': 'Reading the execution telemetry…',
 					'retry': 'Try again',
 					'credit.text': 'Compression is provided by the acp-kernel library.',
 					'credit.link': 'acp-kernel on GitHub',
@@ -3167,6 +3318,128 @@
 					'diagnostics.login': 'Открыть диагностику',
 					'diagnostics.loginNote': 'Используйте это, когда обзор не открывается: читается только снимок диагностики.',
 					'diagnostics.loading': 'Читаем снимок диагностики…',
+					'telemetry.heading': 'Телеметрия исполнений',
+					'telemetry.summaryLabel': 'Последнее завершённое исполнение',
+					'telemetry.summaryNone': 'В этом запуске ни одно исполнение ещё не завершилось.',
+					'telemetry.summaryNoneNote': 'Это не доказывает, что трафика не было: окно начинается с этого запуска и держит последние 128 завершённых исполнений.',
+					'telemetry.summarySeq': 'Ход №{seq} этого запуска.',
+					'telemetry.story.turn': 'Последний ход: {protocol}, {stream}.',
+					'telemetry.story.calls': 'Основных вызовов {main}, служебных {summary}.',
+					'telemetry.story.time': 'В bili ход занял {elapsed} мс.',
+					'telemetry.story.outcome.ok': 'Ход завершился штатно.',
+					'telemetry.story.outcome.timeout': 'Ход остановлен по таймауту.',
+					'telemetry.story.outcome.canceled': 'Ход отменён.',
+					'telemetry.story.outcome.busy': 'В ходе отказано: занято.',
+					'telemetry.story.outcome.storage_error': 'Ход упал на хранилище.',
+					'telemetry.story.outcome.provider_error': 'Ход упал на вызове провайдера.',
+					'telemetry.story.outcome.compression_error': 'Ход упал при сжатии.',
+					'telemetry.story.outcome.unsupported': 'Запрос не из тех, которые ведёт bili.',
+					'telemetry.story.outcome.other_error': 'Ход упал по другой причине.',
+					'telemetry.story.outcome.unknown': 'У хода нет записанного исхода.',
+					'telemetry.decisionWords.not_recommended': 'Движок не рекомендовал свёртку.',
+					'telemetry.decisionWords.private_tools': 'При этой конфигурации инструментов bili не запускал свёртку перед ответом.',
+					'telemetry.decisionWords.protected': 'bili оставил ход защищённым текстом, который не сворачивает.',
+					'telemetry.decisionWords.passthrough': 'bili пропустил ход без сжатия.',
+					'telemetry.decisionWords.replay_changed': 'Движок не подтвердил прежнюю версию истории.',
+					'telemetry.decisionWords.advisory': 'bili проверил, стоит ли свернуть историю заранее.',
+					'telemetry.decisionWords.required': 'После переполнения контекста bili попытался свернуть историю.',
+					'telemetry.decisionWords.inline': 'Модель диалога запросила свёртку.',
+					'telemetry.decisionWords.storage_degraded': 'bili продолжил без рабочего хранилища.',
+					'telemetry.decisionWords.storage_refused': 'bili отказал в ходе: хранилище отказало.',
+					'telemetry.decisionWords.managed': 'Запрос прошёл через движок bili.',
+					'telemetry.decisionWords.unobserved': 'bili не записал решение по ходу.',
+					'telemetry.foldWords.advisory.saved': 'профилактическая свёртка сохранена',
+					'telemetry.foldWords.advisory.empty': 'профилактическая свёртка не нашла что сохранить',
+					'telemetry.foldWords.advisory.rejected': 'профилактическая свёртка отклонена',
+					'telemetry.foldWords.advisory.uncertain': 'результат профилактической свёртки не подтверждён',
+					'telemetry.foldWords.required.saved': 'обязательная свёртка сохранена',
+					'telemetry.foldWords.required.empty': 'обязательная свёртка не нашла что сохранить',
+					'telemetry.foldWords.required.rejected': 'обязательная свёртка отклонена',
+					'telemetry.foldWords.required.uncertain': 'результат обязательной свёртки не подтверждён',
+					'telemetry.foldWords.inline.saved': 'свёртка на месте сохранена',
+					'telemetry.foldWords.inline.empty': 'свёртка на месте не нашла что сохранить',
+					'telemetry.foldWords.inline.rejected': 'свёртка на месте отклонена',
+					'telemetry.foldWords.inline.uncertain': 'результат свёртки на месте не подтверждён',
+					'telemetry.streamed': 'поток',
+					'telemetry.notStreamed': 'без потока',
+					'telemetry.streamUnknown': 'поток не записан',
+					'telemetry.outcome.ok': 'завершилось штатно',
+					'telemetry.outcome.timeout': 'остановлено по таймауту',
+					'telemetry.outcome.canceled': 'отменено',
+					'telemetry.outcome.busy': 'отказано как занятому',
+					'telemetry.outcome.storage_error': 'упало на хранилище',
+					'telemetry.outcome.provider_error': 'упало на вызове провайдера',
+					'telemetry.outcome.compression_error': 'упало при сжатии',
+					'telemetry.outcome.unsupported': 'не тот запрос, который ведёт bili',
+					'telemetry.outcome.other_error': 'упало по другой причине',
+					'telemetry.outcome.unknown': 'без записанного исхода',
+					'telemetry.lead': 'Что bili решил и сделал на каждом ходе, записанное там, где принимается решение. Вид читает management API CPA и не требует ни worker сжатия, ни тома сессий, ни журналов CPA.',
+					'telemetry.release': 'Выпуск',
+					'telemetry.generation': 'Запуск',
+					'telemetry.startTime': 'Запуск начат',
+					'telemetry.startedTotal': 'Начато исполнений',
+					'telemetry.finishedTotal': 'Завершено',
+					'telemetry.active': 'Идёт сейчас',
+					'telemetry.overwritten': 'Вытеснено окном',
+					'telemetry.listed': 'Показано здесь',
+					'telemetry.overwrittenNote': '{n} более старых исполнений не поместились в окно на 128 строк и не показаны.',
+					'telemetry.window': 'Фиксированное окно: последние 128 завершённых исполнений этого запуска. Более старые считаются вытесненными и не показываются.',
+					'telemetry.releaseNote': 'Выпуск и запуск опознают этот снимок. Сохраните один до обновления и один после; исполнения разных запусков никогда не смешиваются.',
+					'telemetry.routesHeading': 'Маршрутизация в этом запуске',
+					'telemetry.routesClaimed': 'Забрано bili',
+					'telemetry.routesBypassed': 'Осталось на нативном пути CPA',
+					'telemetry.routesNote': 'Обойдённый запрос — не исполнение и никогда не склеивается с длительностями ниже. «Забрано» и «обойдено» — раздельные счётчики с разных границ.',
+					'telemetry.routesReasons': 'Почему запросы остались нативными',
+					'telemetry.routesNoReasons': 'В этом запуске обходов не записано.',
+					'telemetry.routesOther': 'Прочие причины: {n}',
+					'telemetry.handoffHeading': 'Хэндовер и сохранённый контекст',
+					'telemetry.handoffRequested': 'Запрошено',
+					'telemetry.handoffAvailable': 'Доступно',
+					'telemetry.handoffEmpty': 'Пусто',
+					'telemetry.handoffFailed': 'Не удалось',
+					'telemetry.handoffNote': 'Это собственные операции bili над сохранённым контекстом. Они не исполнения и не несут времени модели.',
+					'telemetry.outcomes': 'Исходы в этом запуске',
+					'telemetry.inFlightHeading': 'Идёт сейчас',
+					'telemetry.inFlightEmpty': 'В этом запуске ничего не исполняется.',
+					'telemetry.inFlightUnreported': 'CPA сообщает о {n} исполняющихся, но ни одного не перечислил. Их этап неизвестен.',
+					'telemetry.inFlightNote': 'Этап говорит, где исполнение: ждёт слота, свёртывает, внутри вызова CPA или читает поток модели. Идущее исполнение не доказывает, что клиент ещё ждёт; таймаут клиента не прекращает владение bili.',
+					'telemetry.stage.queue': 'ждёт слота',
+					'telemetry.stage.working': 'готовит ход',
+					'telemetry.stage.worker': 'в worker сжатия',
+					'telemetry.stage.main_model': 'в основном вызове модели',
+					'telemetry.stage.summary_model': 'в служебном вызове модели',
+					'telemetry.stage.stream_read': 'читает поток модели',
+					'telemetry.stage.unknown': 'этап не записан',
+					'telemetry.recentHeading': 'Завершённые исполнения, новые сверху',
+					'telemetry.seq': '№',
+					'telemetry.startedAt': 'Начато',
+					'telemetry.protocol': 'Протокол',
+					'telemetry.outcome': 'Исход',
+					'telemetry.decision': 'Решение',
+					'telemetry.decisionMissing': 'не записано',
+					'telemetry.calls': 'Вызовы',
+					'telemetry.callsUnit': 'основные / служебные',
+					'telemetry.duration': 'В bili',
+					'telemetry.split': 'worker {worker} мс · модель {model} мс',
+					'telemetry.cache': 'Кеш',
+					'telemetry.cacheMissing': 'не измерен',
+					'telemetry.cacheHit': 'попало {hit}',
+					'telemetry.cacheMiss': 'мимо {miss}',
+					'telemetry.cacheNote': 'Токены берутся только из измеренных пар. Без измеренного вызова счётчики неизвестны, а не нули.',
+					'telemetry.folds': 'Свёртки',
+					'telemetry.reads': 'Чтения',
+					'telemetry.reference': 'Ссылка',
+					'telemetry.receipt': 'Квитанция',
+					'telemetry.receiptLink': 'Открыть квитанции хранилища',
+					'telemetry.timeNote': 'Время здесь — сколько исполнение принадлежало bili, а не сколько ждал клиент. Таймаут клиента это владение не прекращает; завершённое исполнение не доказывает, что клиент получил ответ.',
+					'telemetry.empty': 'В этом запуске ни одно исполнение ещё не завершилось.',
+					'telemetry.emptyNote': 'Пустое окно не доказывает, что трафика не было. Оно покрывает только этот запуск и только исполнения, которые bili довёл до конца.',
+					'telemetry.snapshot': 'Снимок для сравнения',
+					'telemetry.snapshotHelp': 'Этот JSON — нативный снимок с исходными счётчиками: выпуск, запуск, итоги, маршрутизация, идущие и завершённые исполнения. В нём нет ключа, сообщений и текста переписки. Сохраните один до обновления и один после.',
+					'telemetry.unreadable': 'CPA ответил, но снимок телеметрии не читается. Это не ноль исполнений.',
+					'telemetry.login': 'Открыть телеметрию',
+					'telemetry.loginNote': 'Читает только снимок телеметрии: без worker сжатия, тома сессий и журналов CPA.',
+					'telemetry.loading': 'Читаем телеметрию исполнений…',
 					'retry': 'Повторить',
 					'credit.text': 'Сжатие выполняет библиотека acp-kernel.',
 					'credit.link': 'acp-kernel на GitHub',
@@ -3531,6 +3804,128 @@
 					'diagnostics.login': '打开诊断',
 					'diagnostics.loginNote': '概览打不开时使用：它只读取诊断快照。',
 					'diagnostics.loading': '正在读取诊断快照…',
+					'telemetry.heading': '执行遥测',
+					'telemetry.summaryLabel': '最近一次完成的执行',
+					'telemetry.summaryNone': '本次运行还没有执行完成。',
+					'telemetry.summaryNoneNote': '这不能证明没有流量：窗口从本次运行开始，只保留最近 128 次已完成的执行。',
+					'telemetry.summarySeq': '本次运行的第 {seq} 次执行。',
+					'telemetry.story.turn': '最近一轮：{protocol}，{stream}。',
+					'telemetry.story.calls': '主调用 {main} 次，辅助调用 {summary} 次。',
+					'telemetry.story.time': 'bili 持有该执行 {elapsed} 毫秒。',
+					'telemetry.story.outcome.ok': '这一轮正常结束。',
+					'telemetry.story.outcome.timeout': '这一轮因超时停止。',
+					'telemetry.story.outcome.canceled': '这一轮被取消。',
+					'telemetry.story.outcome.busy': '这一轮因繁忙被拒。',
+					'telemetry.story.outcome.storage_error': '这一轮在存储上失败。',
+					'telemetry.story.outcome.provider_error': '这一轮在提供方调用上失败。',
+					'telemetry.story.outcome.compression_error': '这一轮在压缩时失败。',
+					'telemetry.story.outcome.unsupported': '这不是 bili 处理的请求。',
+					'telemetry.story.outcome.other_error': '这一轮因其他原因失败。',
+					'telemetry.story.outcome.unknown': '这一轮没有记录结果。',
+					'telemetry.decisionWords.not_recommended': '引擎未建议压缩。',
+					'telemetry.decisionWords.private_tools': '此工具配置未触发回答前自动压缩。',
+					'telemetry.decisionWords.protected': 'bili 把这一轮当作不压缩的保护文本。',
+					'telemetry.decisionWords.passthrough': 'bili 未压缩，直接放行了这一轮。',
+					'telemetry.decisionWords.replay_changed': '引擎未确认重放与原记录一致。',
+					'telemetry.decisionWords.advisory': 'bili 评估了预检压缩。',
+					'telemetry.decisionWords.required': '上下文溢出后，bili 尝试压缩。',
+					'telemetry.decisionWords.inline': '对话模型请求了压缩。',
+					'telemetry.decisionWords.storage_degraded': 'bili 在没有可用存储的情况下继续。',
+					'telemetry.decisionWords.storage_refused': '存储拒绝了这一轮，bili 随之拒绝。',
+					'telemetry.decisionWords.managed': '请求进入了 bili 的执行流程。',
+					'telemetry.decisionWords.unobserved': 'bili 没有记录这一轮的决定。',
+					'telemetry.foldWords.advisory.saved': '预检压缩已保存',
+					'telemetry.foldWords.advisory.empty': '预检压缩没有可保存的内容',
+					'telemetry.foldWords.advisory.rejected': '预检压缩被拒',
+					'telemetry.foldWords.advisory.uncertain': '预检压缩的结果未确认',
+					'telemetry.foldWords.required.saved': '必要压缩已保存',
+					'telemetry.foldWords.required.empty': '必要压缩没有可保存的内容',
+					'telemetry.foldWords.required.rejected': '必要压缩被拒',
+					'telemetry.foldWords.required.uncertain': '必要压缩的结果未确认',
+					'telemetry.foldWords.inline.saved': '就地压缩已保存',
+					'telemetry.foldWords.inline.empty': '就地压缩没有可保存的内容',
+					'telemetry.foldWords.inline.rejected': '就地压缩被拒',
+					'telemetry.foldWords.inline.uncertain': '就地压缩的结果未确认',
+					'telemetry.streamed': '流式',
+					'telemetry.notStreamed': '非流式',
+					'telemetry.streamUnknown': '未记录是否流式',
+					'telemetry.outcome.ok': '正常结束',
+					'telemetry.outcome.timeout': '因超时停止',
+					'telemetry.outcome.canceled': '被取消',
+					'telemetry.outcome.busy': '因繁忙被拒',
+					'telemetry.outcome.storage_error': '存储失败',
+					'telemetry.outcome.provider_error': '提供方调用失败',
+					'telemetry.outcome.compression_error': '压缩时失败',
+					'telemetry.outcome.unsupported': '不是 bili 处理的请求',
+					'telemetry.outcome.other_error': '因其他原因失败',
+					'telemetry.outcome.unknown': '没有记录结果',
+					'telemetry.lead': 'bili 在每一轮决定并做了什么，写在真正做出决定的地方。此视图读取 CPA 的 management API，不需要压缩 worker、会话卷或 CPA 日志。',
+					'telemetry.release': '发布版本',
+					'telemetry.generation': '运行',
+					'telemetry.startTime': '运行开始',
+					'telemetry.startedTotal': '已开始执行',
+					'telemetry.finishedTotal': '已完成',
+					'telemetry.active': '正在运行',
+					'telemetry.overwritten': '被窗口挤掉',
+					'telemetry.listed': '此处列出',
+					'telemetry.overwrittenNote': '{n} 条更早的执行放不进 128 行的窗口，未列出。',
+					'telemetry.window': '固定窗口：本次运行最近 128 次已完成的执行。更早的执行计入被挤掉，不再列出。',
+					'telemetry.releaseNote': '发布版本与运行标识这个快照。更新前后各保存一份；不同运行的执行从不混在一起。',
+					'telemetry.routesHeading': '本次运行的路由',
+					'telemetry.routesClaimed': '由 bili 接管',
+					'telemetry.routesBypassed': '留在 CPA 原生路径',
+					'telemetry.routesNote': '被绕过的请求不是执行，也从不与下方的时长合并。接管与绕过是两个边界的独立计数。',
+					'telemetry.routesReasons': '请求留在原生的原因',
+					'telemetry.routesNoReasons': '本次运行没有记录绕过。',
+					'telemetry.routesOther': '其他原因：{n}',
+					'telemetry.handoffHeading': '延续与会话上下文',
+					'telemetry.handoffRequested': '请求',
+					'telemetry.handoffAvailable': '可用',
+					'telemetry.handoffEmpty': '为空',
+					'telemetry.handoffFailed': '失败',
+					'telemetry.handoffNote': '这些是 bili 自己对已保存上下文做的操作。它们不是执行，也不带模型耗时。',
+					'telemetry.outcomes': '本次运行的结果分布',
+					'telemetry.inFlightHeading': '正在运行',
+					'telemetry.inFlightEmpty': '本次运行没有正在执行的请求。',
+					'telemetry.inFlightUnreported': 'CPA 报告有 {n} 个正在执行，但没有列出任何一个。其阶段未知。',
+					'telemetry.inFlightNote': '阶段说明执行停在哪里：等待名额、压缩、处于 CPA 调用内，或读取模型流。正在执行不证明客户端仍在等待；客户端超时不会结束 bili 的归属。',
+					'telemetry.stage.queue': '等待名额',
+					'telemetry.stage.working': '准备这一轮',
+					'telemetry.stage.worker': '在压缩 worker 中',
+					'telemetry.stage.main_model': '在主模型调用中',
+					'telemetry.stage.summary_model': '在辅助模型调用中',
+					'telemetry.stage.stream_read': '正在读取模型流',
+					'telemetry.stage.unknown': '未记录阶段',
+					'telemetry.recentHeading': '已完成的执行，新的在上',
+					'telemetry.seq': '序号',
+					'telemetry.startedAt': '开始时间',
+					'telemetry.protocol': '协议',
+					'telemetry.outcome': '结果',
+					'telemetry.decision': '决定',
+					'telemetry.decisionMissing': '未记录',
+					'telemetry.calls': '调用',
+					'telemetry.callsUnit': '主 / 辅助',
+					'telemetry.duration': '在 bili 内',
+					'telemetry.split': 'worker {worker} 毫秒 · 模型 {model} 毫秒',
+					'telemetry.cache': '缓存',
+					'telemetry.cacheMissing': '未测量',
+					'telemetry.cacheHit': '命中 {hit}',
+					'telemetry.cacheMiss': '未命中 {miss}',
+					'telemetry.cacheNote': 'token 数只来自成对测量。没有测量的调用时计数是未知，不是零。',
+					'telemetry.folds': '压缩',
+					'telemetry.reads': '读取',
+					'telemetry.reference': '参考',
+					'telemetry.receipt': '回执',
+					'telemetry.receiptLink': '打开存储回执',
+					'telemetry.timeNote': '这里的时间是 bili 拥有该执行多久，不是客户端等了多久。客户端超时不会结束这种归属；执行完成也不证明客户端收到了回复。',
+					'telemetry.empty': '本次运行还没有执行完成。',
+					'telemetry.emptyNote': '空窗口不能证明没有流量。它只覆盖本次运行，也只包含 bili 完成的执行。',
+					'telemetry.snapshot': '供对比的快照',
+					'telemetry.snapshotHelp': '此 JSON 是原生快照及其原始计数：发布版本、运行、总计、路由、正在执行和已完成的执行。它不含密钥、消息或对话文本。更新前后各保存一份。',
+					'telemetry.unreadable': 'CPA 有响应，但遥测快照无法读取。这不是零执行。',
+					'telemetry.login': '打开遥测',
+					'telemetry.loginNote': '只读取遥测快照：不需要压缩 worker、会话卷或 CPA 日志。',
+					'telemetry.loading': '正在读取执行遥测…',
 					'retry': '重试',
 					'credit.text': '压缩由 acp-kernel 库提供。',
 					'credit.link': 'GitHub 上的 acp-kernel',
@@ -3764,6 +4159,54 @@
 				return data;
 			}
 
+			// One validator for the telemetry snapshot, used at both entry points.
+			// A 200 answer is accepted only when the documented counters are sound
+			// integers and every listed execution is numbered contiguously. Anything
+			// else is an unreadable answer, which is never drawn as an empty run.
+			const telemetryOutcomes = ['ok', 'timeout', 'canceled', 'busy', 'storage_error', 'provider_error', 'compression_error', 'unsupported', 'other_error'];
+			const telemetryStages = ['queue', 'working', 'worker', 'main_model', 'summary_model', 'stream_read'];
+			function readTelemetry(data) {
+				if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+				if (data.schema !== 1) return null;
+				const counter = value => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+				const release = typeof data.version === 'string' && data.version.length > 0 && data.version.length <= 64 ? data.version : null;
+				if (release === null) return null;
+				if (typeof data.generation !== 'string' || !snapshotGeneration.test(data.generation)) return null;
+				if (typeof data.started_at !== 'string' || !snapshotStart.test(data.started_at)) return null;
+				if (Number.isNaN(new Date(data.started_at).getTime())) return null;
+				const started = counter(data.started);
+				const finished = counter(data.finished);
+				const active = counter(data.active);
+				const overwritten = counter(data.overwritten);
+				if (started === null || finished === null || active === null || overwritten === null) return null;
+				if (finished > started) return null;
+				// The producer reports active as started - finished and drops rows as
+				// finished - listed. A figure that contradicts either is not a window.
+				if (active !== started - finished) return null;
+				if (!Array.isArray(data.recent) || data.recent.length > 128) return null;
+				if (data.recent.length > finished) return null;
+				if (overwritten + data.recent.length !== finished) return null;
+				if (data.recent.length) {
+					const seqs = data.recent.map(row => row && typeof row === 'object' && !Array.isArray(row) ? counter(row.seq) : null);
+					if (seqs.some(seq => seq === null || seq < 1)) return null;
+					for (let index = 0; index < seqs.length; index++) {
+						if (seqs[index] !== overwritten + index + 1) return null;
+					}
+				}
+				const routes = data.routes;
+				if (!routes || typeof routes !== 'object' || Array.isArray(routes)) return null;
+				if (counter(routes.claimed) === null || counter(routes.bypassed) === null) return null;
+				if (routes.reasons !== undefined && routes.reasons !== null && (typeof routes.reasons !== 'object' || Array.isArray(routes.reasons))) return null;
+				if (data.in_flight !== undefined) {
+					if (!Array.isArray(data.in_flight) || data.in_flight.length > 128) return null;
+					for (const job of data.in_flight) {
+						if (!job || typeof job !== 'object' || Array.isArray(job)) return null;
+						if (!telemetryStages.includes(text(job.stage))) return null;
+					}
+				}
+				return data;
+			}
+
 			function clearSavedKey() {
 				try {localStorage.removeItem(savedKey);} catch { }
 				try {sessionStorage.removeItem(savedKey);} catch { }
@@ -3813,12 +4256,14 @@
 				}
 				if (raw === '#/settings') return {kind: 'settings'};
 				if (raw === '#/diagnostics') return {kind: 'diagnostics'};
+				if (raw === '#/telemetry') return {kind: 'telemetry'};
 				if (raw === '#/overview' || raw === '') return {kind: 'overview'};
 				return null;
 			}
 
 			function targetFor(view) {
 				if (view.kind === 'diagnostics') return '/diagnostics';
+				if (view.kind === 'telemetry') return '/telemetry';
 				if (view.kind === 'settings') return '/__bili/settings';
 				if (view.kind === 'overview') return '/__bili/overview';
 				if (view.kind === 'detail') return '/__bili/sessions/' + view.id + '/detail';
@@ -3977,6 +4422,7 @@
 				if (viewState.phase === 'loading') return loadingView(viewState.view);
 				if (viewState.phase === 'ready') {
 					if (viewState.view.kind === 'diagnostics') return diagnosticsView(viewState.data);
+					if (viewState.view.kind === 'telemetry') return telemetryView(viewState.data);
 					if (viewState.view.kind === 'settings') return settingsView();
 					if (viewState.view.kind === 'overview') return overviewView(viewState.data);
 					if (viewState.view.kind === 'sessions') return sessionsView(viewState.view, viewState.data);
@@ -4014,6 +4460,20 @@
 						openDiagnostics(value, {input, submit, status});
 					},
 				});
+				const telemetrySubmit = h('button', {
+					type: 'button', id: 'open-telemetry', class: 'btn', text: t('telemetry.login'),
+					onclick: () => {
+						const value = input.value.trim();
+						if (!value) {
+							status.removeAttribute('data-tone');
+							status.textContent = t('login.required');
+							input.setAttribute('aria-invalid', 'true');
+							input.focus();
+							return;
+						}
+						openTelemetry(value, {input, submit, status});
+					},
+				});
 				const form = h('form', {
 					autocomplete: 'off', onsubmit: event => {
 						event.preventDefault();
@@ -4024,26 +4484,30 @@
 							input.focus();
 							return;
 						}
-						// Landing on #/diagnostics asks for the snapshot, not for the
-						// overview: the overview would need a worker that may be down.
-						if (parseView(location.hash)?.kind === 'diagnostics') openDiagnostics(value, {input, submit, status});
+						// Landing on #/diagnostics or #/telemetry asks for that
+						// snapshot, not for the overview: the overview would need a
+						// worker that may be down.
+						const landing = parseView(location.hash)?.kind;
+						if (landing === 'diagnostics') openDiagnostics(value, {input, submit, status});
+						else if (landing === 'telemetry') openTelemetry(value, {input, submit, status});
 						else open(value, {input, submit, status});
 					}
 				},
 					h('label', {class: 'field', for: 'management-key'}, t('login.label'), input),
-					h('div', {class: 'diag-actions'}, submit, diagnosticSubmit));
+					h('div', {class: 'diag-actions'}, submit, diagnosticSubmit, telemetrySubmit));
 
 				return h('section', {class: 'login', 'aria-labelledby': 'view-heading'},
 					h('h2', {id: 'view-heading', tabindex: '-1', text: t('login.heading')}),
 					h('p', {class: 'lead', text: t('login.lead')}),
 					form,
 					h('p', {class: 'totals-note', id: 'login-diagnostics-note', text: t('diagnostics.loginNote')}),
+					h('p', {class: 'totals-note', id: 'login-telemetry-note', text: t('telemetry.loginNote')}),
 					status);
 			}
 
 			function loadingView(view) {
-				const label = view.kind === 'diagnostics' ? t('diagnostics.loading') : view.kind === 'sessions' ? t('loading.sessions') : view.kind === 'detail' ? t('loading.detail') : t('loading.overview');
-				const heading = view.kind === 'diagnostics' ? t('diagnostics.heading') : view.kind === 'sessions' ? t('sessions.heading') : view.kind === 'detail' ? t('detail.blocks') : t('overview.saved');
+				const label = view.kind === 'diagnostics' ? t('diagnostics.loading') : view.kind === 'telemetry' ? t('telemetry.loading') : view.kind === 'sessions' ? t('loading.sessions') : view.kind === 'detail' ? t('loading.detail') : t('loading.overview');
+				const heading = view.kind === 'diagnostics' ? t('diagnostics.heading') : view.kind === 'telemetry' ? t('telemetry.heading') : view.kind === 'sessions' ? t('sessions.heading') : view.kind === 'detail' ? t('detail.blocks') : t('overview.saved');
 				return h('section', {'aria-busy': 'true', 'aria-labelledby': 'view-heading'},
 					h('h2', {id: 'view-heading', tabindex: '-1', text: heading}),
 					h('p', {class: 'status', role: 'status', text: label}),
@@ -4064,6 +4528,8 @@
 						// The overview needs the compression worker; the receipts do not.
 						// This stays reachable when the worker answers 503.
 						h('a', {class: 'btn', id: 'error-diagnostics', href: '#/diagnostics', text: t('diagnostics.login')}),
+						' ',
+						h('a', {class: 'btn', id: 'error-telemetry', href: '#/telemetry', text: t('telemetry.login')}),
 						' ',
 						key ? h('button', {type: 'button', class: 'btn', text: t('lock.label'), onclick: lockDashboard}) : null),
 					h('p', {class: 'totals-note', id: 'error-diagnostics-note', text: t('diagnostics.loginNote')}));
@@ -4264,12 +4730,12 @@
 			}
 
 			function ledgerCopy() {
-				return {ru: {journal: 'Журнал свёрток', overview: 'Обзор', sessions: 'Сессии', settings: 'Настройки', diagnostics: 'Диагностика', last: 'Последняя свёртка', empty: 'Пока нет сохранённых свёрток.', saved: 'Сохранена', block: 'Блок', inspect: 'Открыть сессию'}, en: {journal: 'Compression journal', overview: 'Overview', sessions: 'Sessions', settings: 'Settings', diagnostics: 'Diagnostics', last: 'Latest fold', empty: 'No folds have been saved yet.', saved: 'Saved', block: 'Block', inspect: 'Open session'}, zh: {journal: '压缩日志', overview: '概览', sessions: '会话', settings: '设置', diagnostics: '诊断', last: '最近一次压缩', empty: '尚无已保存的压缩块。', saved: '已保存', block: '压缩块', inspect: '打开会话'}}[language];
+				return {ru: {journal: 'Журнал свёрток', overview: 'Обзор', sessions: 'Сессии', settings: 'Настройки', diagnostics: 'Диагностика', telemetry: 'Телеметрия', last: 'Последняя свёртка', empty: 'Пока нет сохранённых свёрток.', saved: 'Сохранена', block: 'Блок', inspect: 'Открыть сессию'}, en: {journal: 'Compression journal', overview: 'Overview', sessions: 'Sessions', settings: 'Settings', diagnostics: 'Diagnostics', telemetry: 'Telemetry', last: 'Latest fold', empty: 'No folds have been saved yet.', saved: 'Saved', block: 'Block', inspect: 'Open session'}, zh: {journal: '压缩日志', overview: '概览', sessions: '会话', settings: '设置', diagnostics: '诊断', telemetry: '遥测', last: '最近一次压缩', empty: '尚无已保存的压缩块。', saved: '已保存', block: '压缩块', inspect: '打开会话'}}[language];
 			}
 
 			function journalNav() {
 				const copy = ledgerCopy(); const route = parseView(location.hash)?.kind;
-				return h('nav', {class: 'journal-nav', 'aria-label': copy.journal}, ['overview', 'sessions', 'diagnostics', 'settings'].map(k => h('a', {href: '#/' + k, 'aria-current': (k === route || k === 'sessions' && route === 'detail') ? 'page' : null, text: copy[k]})));
+				return h('nav', {class: 'journal-nav', 'aria-label': copy.journal}, ['overview', 'sessions', 'diagnostics', 'telemetry', 'settings'].map(k => h('a', {href: '#/' + k, 'aria-current': (k === route || k === 'sessions' && route === 'detail') ? 'page' : null, text: copy[k]})));
 			}
 
 			// The CPA-wide band reads one period of CPA's own usage records. Its
@@ -5234,6 +5700,383 @@
 					status);
 			}
 
+			function telemetryView(data) {
+				const release = text(data?.version).slice(0, 64);
+				const generation = /^[0-9a-f]{32}$/.test(text(data?.generation)) ? data.generation : null;
+				const startedAt = text(data?.started_at);
+				const count = value => finite(value);
+				const started = count(data?.started);
+				const finished = count(data?.finished);
+				const active = count(data?.active);
+				const overwritten = count(data?.overwritten);
+				const routes = data?.routes && typeof data.routes === 'object' && !Array.isArray(data.routes) ? data.routes : {};
+				const claimed = count(routes.claimed);
+				const bypassed = count(routes.bypassed);
+				const reasons = routes.reasons && typeof routes.reasons === 'object' && !Array.isArray(routes.reasons) ? routes.reasons : null;
+				const handoff = data?.handoff && typeof data.handoff === 'object' && !Array.isArray(data.handoff) ? data.handoff : null;
+
+				// Only the producer's own vocabulary is printed as a term. Anything
+				// else is named unknown instead of being echoed as if it were a class.
+				const protocols = ['chat', 'messages', 'responses'];
+				const known = (set, value) => set.includes(text(value)) ? text(value) : '';
+				const outcomeTerm = value => known(telemetryOutcomes, value) || 'unknown';
+				// The producer also counts every finished execution by outcome. A term
+				// outside its own vocabulary is grouped as unknown rather than echoed.
+				const outcomes = data?.outcomes && typeof data.outcomes === 'object' && !Array.isArray(data.outcomes) ? data.outcomes : null;
+				const outcomeCounts = new Map();
+				if (outcomes) for (const key of Object.keys(outcomes)) {
+					const n = count(outcomes[key]);
+					const term = outcomeTerm(key);
+					if (n) outcomeCounts.set(term, (outcomeCounts.get(term) ?? 0) + n);
+				}
+				const outcomeRows = [...outcomeCounts].map(([term, n]) => ({term, n}))
+					.sort((a, b) => (telemetryOutcomes.indexOf(a.term) + 1 || telemetryOutcomes.length + 1) - (telemetryOutcomes.indexOf(b.term) + 1 || telemetryOutcomes.length + 1));
+				const outcomesText = outcomeRows.length
+					? outcomeRows.map(row => row.term.replace(/_/g, ' ') + ' ' + formatNumber(row.n)).join(' · ')
+					: null;
+				const decisions = ['not_recommended', 'private_tools', 'protected', 'passthrough', 'replay_changed', 'advisory', 'required', 'inline', 'storage_degraded', 'storage_refused', 'managed'];
+				const decisionTerm = value => known(decisions, value) || known(['unobserved'], value);
+				// The reader of the one-line summary gets words, not enums. A decision
+				// outside the vocabulary falls back to the same "not recorded" phrase the
+				// table uses, so nothing is invented about why bili acted.
+				const decisionWords = value => {
+					const term = decisionTerm(value);
+					return term ? t('telemetry.decisionWords.' + term) : t('telemetry.decisionMissing');
+				};
+				// A fold result is stated as what happened to the turn's own text. None
+				// of these claim the client received a reply: they describe bili's own
+				// decision and the kernel's answer to it.
+				const foldWords = (trigger, result, n) => {
+					const key = 'telemetry.foldWords.' + trigger + '.' + result;
+					const body = t(key);
+					return n > 1 ? body + ' ×' + formatNumber(n) : body;
+				};
+				const latestSummaryText = row => {
+					const parts = [];
+					parts.push(t('telemetry.story.turn', {protocol: known(protocols, row.protocol) || t('diagnostics.unknown'), stream: streamText(row.stream)}));
+					parts.push(decisionWords(row.decision));
+					const folds = foldCounts(row.folds);
+					if (folds.length) parts.push(folds.map(fold => foldWords(fold.trigger, fold.result, fold.n)).join('; '));
+					parts.push(t('telemetry.story.outcome.' + outcomeTerm(row.outcome)));
+					parts.push(t('telemetry.story.calls', {
+						main: count(row.main_calls) === null ? t('diagnostics.unknown') : formatNumber(count(row.main_calls)),
+						summary: count(row.summary_calls) === null ? t('diagnostics.unknown') : formatNumber(count(row.summary_calls)),
+					}));
+					if (count(row.elapsed_ms) !== null) parts.push(t('telemetry.story.time', {elapsed: formatNumber(count(row.elapsed_ms))}));
+					return parts.join(' ');
+				};
+				const showTrace = value => /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(text(value)) ? text(value) : '';
+				const foldTriggers = ['advisory', 'required', 'inline'];
+				const foldResults = ['saved', 'empty', 'rejected', 'uncertain'];
+				const foldCounts = value => {
+					const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+					const rows = [];
+					for (const trigger of foldTriggers) {
+						for (const result of foldResults) {
+							const raw = source[trigger + '_' + result];
+							const n = count(raw);
+							if (n) rows.push({key: trigger + '_' + result, trigger, result, n});
+						}
+					}
+					return rows;
+				};
+				// A measured pair is the only source of token counts. Zero measured
+				// calls means unknown, not a zero denominator.
+				const cacheReading = value => {
+					const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+					const measured = count(source.measured_calls);
+					if (measured === null || measured === 0) return {measured: measured ?? null, known: false};
+					return {measured, known: true, hit: exactCount(source.hit_tokens), miss: exactCount(source.miss_tokens)};
+				};
+				const cacheText = value => {
+					const reading = cacheReading(value);
+					if (!reading.known) return t('telemetry.cacheMissing');
+					const hit = reading.hit === null ? t('diagnostics.unknown') : formatNumber(reading.hit);
+					const miss = reading.miss === null ? t('diagnostics.unknown') : formatNumber(reading.miss);
+					return t('telemetry.cacheHit', {hit}) + ' · ' + t('telemetry.cacheMiss', {miss});
+				};
+				const streamText = value => value === true ? t('telemetry.streamed') : value === false ? t('telemetry.notStreamed') : t('telemetry.streamUnknown');
+				const stageText = value => t('telemetry.stage.' + (known(telemetryStages, value) || 'unknown'));
+				const rows = Array.isArray(data?.recent) ? data.recent.filter(row => row && typeof row === 'object' && !Array.isArray(row)) : [];
+				const jobs = Array.isArray(data?.in_flight) ? data.in_flight.filter(job => job && typeof job === 'object' && !Array.isArray(job)) : [];
+				const inFlightBlock = Array.isArray(data?.in_flight);
+				const fact = (label, value, id) => h('div', {}, h('dt', {text: label}), h('dd', {id, text: value}));
+				const number = value => count(value) === null ? t('diagnostics.unknown') : formatNumber(count(value));
+				const aggregateCalls = count(data?.main_calls) === null || count(data?.summary_calls) === null
+					? null
+					: formatNumber(count(data.main_calls)) + ' / ' + formatNumber(count(data.summary_calls));
+
+				// Newest first: the producer lists oldest..newest, and the reader wants
+				// the turn that just happened. Each cell keeps the machine term and,
+				// under it, the reading that explains it.
+				const shown = rows.slice().reverse();
+				const perRow = shown.map((row, index) => {
+					const seq = count(row.seq);
+					const at = text(row.started_at);
+					const elapsed = count(row.elapsed_ms);
+					const worker = count(row.worker_ms);
+					const model = count(row.model_ms);
+					const reads = count(row.reads);
+					const errorStatus = count(row.error_status);
+					const mainCalls = count(row.main_calls);
+					const summaryCalls = count(row.summary_calls);
+					const folds = foldCounts(row.folds);
+					const decision = decisionTerm(row.decision);
+					// A receipt number belongs to the incident buffer, not to this run's
+					// execution window. Only an explicit incident_seq > 0 names one; the
+					// row's own seq is never dressed as a receipt number.
+					const receipt = count(row.incident_seq);
+					const incident = receipt !== null && receipt > 0 ? receipt : null;
+					const reference = seq === null ? '—' : '#' + formatNumber(seq) + (incident === null ? '' : ' → [bili:' + (generation ?? '?') + ':' + formatNumber(incident) + ']');
+					const cell = name => 'tel-' + index + '-' + name;
+					const split = [];
+					if (worker !== null) split.push(t('telemetry.split', {worker: formatNumber(worker), model: model === null ? t('diagnostics.unknown') : formatNumber(model)}));
+					return h('tr', {id: 'tel-row-' + index},
+						h('td', {class: 'num', id: cell('seq')}, h('code', {text: seq === null ? '—' : '#' + formatNumber(seq)}),
+							reads === null ? null : h('span', {class: 'tel-sub', text: t('telemetry.reads') + ' ' + formatNumber(reads)})),
+						h('td', {id: cell('time')}, at && formatDate(at) ? h('time', {datetime: at, text: formatDate(at, true)}) : h('span', {text: t('diagnostics.unknown')})),
+						h('td', {id: cell('protocol')}, h('code', {text: known(protocols, row.protocol) || t('diagnostics.unknown')}),
+							h('span', {class: 'tel-sub', text: streamText(row.stream)})),
+						h('td', {id: cell('outcome')}, h('code', {text: outcomeTerm(row.outcome)}),
+							errorStatus !== null && errorStatus >= 400 && errorStatus <= 599 ? h('span', {class: 'tel-sub', text: 'HTTP ' + formatNumber(errorStatus)}) : null),
+						h('td', {id: cell('decision')}, h('span', {text: decision || t('telemetry.decisionMissing')}),
+							folds.length ? h('span', {class: 'tel-folds', id: cell('folds'), text: folds.map(fold => fold.trigger + ' ' + fold.result + ' ' + formatNumber(fold.n)).join(' · ')}) : null),
+						h('td', {class: 'num', id: cell('calls')}, h('span', {text: (mainCalls === null ? t('diagnostics.unknown') : formatNumber(mainCalls)) + ' / ' + (summaryCalls === null ? t('diagnostics.unknown') : formatNumber(summaryCalls))}),
+							h('span', {class: 'tel-sub', text: t('telemetry.callsUnit')})),
+						h('td', {class: 'num', id: cell('elapsed')}, h('span', {text: elapsed === null ? t('diagnostics.unknown') : formatNumber(elapsed) + ' ms'}),
+							split.length ? h('span', {class: 'tel-sub', id: cell('split'), text: split[0]}) : null),
+						h('td', {id: cell('cache')}, h('span', {id: cell('cacheText'), text: cacheText(row.cache)})),
+						h('td', {id: cell('ref')}, h('code', {text: reference}),
+							incident === null ? null : h('a', {class: 'link', href: '#/diagnostics', id: cell('receipt'), text: t('telemetry.receiptLink')}),
+							showTrace(row.trace_id) ? h('span', {class: 'tel-sub', id: cell('trace')}, h('code', {text: showTrace(row.trace_id)})) : null));
+				});
+
+				const table = shown.length
+					? h('div', {class: 'diag-table'}, h('table', {class: 'table', id: 'tel-recent'},
+						h('caption', {class: 'sr-only', text: t('telemetry.recentHeading')}),
+						h('thead', {}, h('tr', {},
+							h('th', {scope: 'col', class: 'num', text: t('telemetry.seq')}),
+							h('th', {scope: 'col', text: t('telemetry.startedAt')}),
+							h('th', {scope: 'col', text: t('telemetry.protocol')}),
+							h('th', {scope: 'col', text: t('telemetry.outcome')}),
+							h('th', {scope: 'col', text: t('telemetry.decision')}),
+							h('th', {scope: 'col', class: 'num', text: t('telemetry.calls')}),
+							h('th', {scope: 'col', class: 'num', text: t('telemetry.duration')}),
+							h('th', {scope: 'col', text: t('telemetry.cache')}),
+							h('th', {scope: 'col', text: t('telemetry.reference')}))),
+						h('tbody', {}, perRow)))
+					: null;
+
+				const inFlightList = jobs.length
+					? h('ul', {class: 'plain-list', id: 'tel-inflight'},
+						jobs.map((job, index) => {
+							const at = text(job.started_at);
+							const elapsed = count(job.elapsed_ms);
+							const parts = [t('telemetry.stage.' + (known(telemetryStages, job.stage) || 'unknown'))];
+							parts.push(known(protocols, job.protocol) || t('diagnostics.unknown'));
+							parts.push(streamText(job.stream));
+							if (elapsed !== null) parts.push(formatNumber(elapsed) + ' ms');
+							if (at && formatDate(at)) parts.push(formatDate(at, true));
+							const trace = showTrace(job.trace_id);
+							return h('li', {id: 'tel-inflight-' + index},
+								h('span', {id: 'tel-inflight-' + index + '-stage', text: parts.join(' · ')}),
+								trace ? h('span', {class: 'tel-sub', id: 'tel-inflight-' + index + '-trace'}, h('code', {text: trace})) : null);
+						}))
+					: null;
+				// A run that reports running executions but lists none is not the same
+				// as a quiet run: the count is stated and the stage is named unknown.
+				const inFlightState = jobs.length
+					? null
+					: h('p', {
+						class: 'empty', id: 'tel-inflight-empty', text: active
+							? t('telemetry.inFlightUnreported', {n: formatNumber(active)})
+							: t('telemetry.inFlightEmpty')
+					});
+
+				const reasonRows = reasons
+					? Object.keys(reasons).filter(key => count(reasons[key])).sort().map(key => ({
+						reason: /^[a-z][a-z0-9_]{0,47}$/.test(key) ? key : '',
+						n: count(reasons[key]),
+					})).filter(row => row.reason)
+					: [];
+				const reasonList = h('p', {
+					class: 'tel-reasons', id: 'tel-route-reasons', text: reasonRows.length
+						? t('telemetry.routesReasons') + ': ' + reasonRows.map(row => row.reason.replace(/_/g, ' ') + ' ' + formatNumber(row.n)).join(' · ')
+						: (reasons ? t('telemetry.routesNoReasons') : '')
+				});
+
+				const handoffFacts = handoff
+					? h('dl', {class: 'diag-facts', id: 'tel-handoff'},
+						fact(t('telemetry.handoffRequested'), number(handoff.requested), 'tel-handoff-requested'),
+						fact(t('telemetry.handoffAvailable'), number(handoff.available), 'tel-handoff-available'),
+						handoff.empty === undefined ? null : fact(t('telemetry.handoffEmpty'), number(handoff.empty), 'tel-handoff-empty'),
+						fact(t('telemetry.handoffFailed'), number(handoff.failed), 'tel-handoff-failed'))
+					: null;
+
+				// Every finished execution is counted by outcome at the top. Those
+				// totals cover the whole run, not only the rows the window kept.
+				const outcomesLine = outcomesText
+					? h('p', {class: 'totals-note', id: 'tel-outcomes', text: t('telemetry.outcomes') + ': ' + outcomesText})
+					: null;
+
+				// The newest finished execution stated in one line, so the reader does
+				// not have to scan the table for what just happened.
+				const latest = rows.length ? rows[rows.length - 1] : null;
+				const latestFolds = latest ? foldCounts(latest.folds) : [];
+				const latestSeq = latest ? count(latest.seq) : null;
+				const latestReceipt = latest ? count(latest.incident_seq) : null;
+				const latestIncident = latestReceipt !== null && latestReceipt > 0 ? latestReceipt : null;
+				// A healthy turn is named by its own execution number. Only an explicit
+				// receipt number from the incident buffer gets the [bili:…] form.
+				const latestReference = latestIncident !== null && generation
+					? '[bili:' + generation + ':' + formatNumber(latestIncident) + ']' : '';
+				const summaryLine = latest ? latestSummaryText(latest) : '';
+				const summary = latest
+					? h('div', {class: 'diag-summary', id: 'tel-summary'},
+						h('p', {class: 'diag-summary-label', text: t('telemetry.summaryLabel')}),
+						h('p', {class: 'diag-summary-line', id: 'tel-summary-line', text: summaryLine}),
+						latestReference
+							? h('p', {class: 'diag-summary-ref'}, h('code', {id: 'tel-summary-ref', text: latestReference}))
+							: latestSeq === null ? null : h('p', {class: 'diag-summary-ref', id: 'tel-summary-seq', text: t('telemetry.summarySeq', {seq: formatNumber(latestSeq)})}))
+					: h('div', {class: 'diag-summary', id: 'tel-summary'},
+						h('p', {class: 'diag-summary-label', text: t('telemetry.summaryLabel')}),
+						h('p', {class: 'diag-summary-line', id: 'tel-summary-line', text: t('telemetry.summaryNone')}),
+						h('p', {class: 'diag-summary-ref', id: 'tel-summary-none-note', text: t('telemetry.summaryNoneNote')}));
+
+				// The export is the native snapshot, typed: a field the producer did
+				// not report is null rather than an invented zero, and only values
+				// from the fixed vocabularies travel as terms. No key, no message and
+				// no conversation text is in it, because the panel never reads them.
+				const rawCount = value => {
+					if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
+					if (typeof value === 'string' && /^(?:0|[1-9][0-9]*)$/.test(value)) return value;
+					return null;
+				};
+				const exportCache = value => {
+					const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+					return {
+						measured_calls: count(source.measured_calls),
+						hit_tokens: rawCount(source.hit_tokens),
+						miss_tokens: rawCount(source.miss_tokens),
+					};
+				};
+				const exportFolds = value => {
+					const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+					const out = {};
+					for (const fold of foldCounts(source)) out[fold.key] = fold.n;
+					return out;
+				};
+				const exportTrace = value => showTrace(value) || null;
+				const exportRow = row => {
+					const out = {
+						seq: count(row.seq),
+						started_at: text(row.started_at) && formatDate(text(row.started_at)) ? text(row.started_at) : null,
+						elapsed_ms: count(row.elapsed_ms),
+						worker_ms: count(row.worker_ms),
+						model_ms: count(row.model_ms),
+						protocol: known(protocols, row.protocol) || 'unknown',
+						stream: row.stream === true ? true : row.stream === false ? false : null,
+						outcome: outcomeTerm(row.outcome),
+						decision: decisionTerm(row.decision) || null,
+						main_calls: count(row.main_calls),
+						summary_calls: count(row.summary_calls),
+						folds: exportFolds(row.folds),
+						cache: exportCache(row.cache),
+						reads: count(row.reads),
+					};
+					if (row.main_cache !== undefined) out.main_cache = exportCache(row.main_cache);
+					if (row.summary_cache !== undefined) out.summary_cache = exportCache(row.summary_cache);
+					const status = count(row.error_status);
+					if (status !== null && status >= 400 && status <= 599) out.error_status = status;
+					const trace = exportTrace(row.trace_id);
+					if (trace) out.trace_id = trace;
+					const incident = count(row.incident_seq);
+					if (incident !== null) out.incident_seq = incident;
+					return out;
+				};
+				let snapshot = '';
+				try {
+					const exported = {
+						schema: count(data?.schema),
+						version: release || null,
+						generation,
+						started_at: startedAt && formatDate(startedAt) ? startedAt : null,
+						started,
+						finished,
+						active,
+						overwritten,
+						routes: {claimed, bypassed, reasons: {}},
+					};
+					if (reasonRows.length) for (const row of reasonRows) exported.routes.reasons[row.reason] = row.n;
+					if (handoff) exported.handoff = {requested: count(handoff.requested), available: count(handoff.available), failed: count(handoff.failed)};
+					if (count(data?.main_calls) !== null) exported.main_calls = count(data.main_calls);
+					if (count(data?.summary_calls) !== null) exported.summary_calls = count(data.summary_calls);
+					if (inFlightBlock) exported.in_flight = jobs.map(job => {
+						const out = {
+							started_at: text(job.started_at) && formatDate(text(job.started_at)) ? text(job.started_at) : null,
+							protocol: known(protocols, job.protocol) || 'unknown',
+							stream: job.stream === true ? true : job.stream === false ? false : null,
+							stage: known(telemetryStages, job.stage) || 'unknown',
+							elapsed_ms: count(job.elapsed_ms),
+						};
+						const trace = exportTrace(job.trace_id);
+						if (trace) out.trace_id = trace;
+						return out;
+					});
+					exported.recent = rows.map(exportRow);
+					snapshot = JSON.stringify(exported, null, 2);
+				} catch {snapshot = '';}
+				const preview = h('textarea', {id: 'tel-snapshot', class: 'diag-snapshot', readonly: true, rows: '8', spellcheck: 'false', 'aria-label': t('telemetry.snapshot')});
+				preview.value = snapshot;
+				const status = h('p', {class: 'handoff-status', id: 'tel-copy-status', role: 'status'});
+				const copy = h('button', {
+					type: 'button', id: 'tel-copy', class: 'btn small', text: t('diagnostics.copy'),
+					onclick: () => copyText(preview, status, {ok: 'diagnostics.copied', failed: 'diagnostics.copyFailed', unavailable: 'diagnostics.copyUnavailable'}),
+				});
+
+				return h('section', {class: 'journal', 'aria-labelledby': 'view-heading'},
+					h('h1', {class: 'journal-title', id: 'view-heading', tabindex: '-1', text: t('telemetry.heading')}),
+					summary,
+					overwritten ? h('p', {class: 'totals-note', id: 'tel-overwritten-note', 'data-tone': 'warn', text: t('telemetry.overwrittenNote', {n: formatNumber(overwritten)})}) : null,
+					h('details', {class: 'diag-details', id: 'tel-details'},
+						h('summary', {id: 'tel-details-summary', text: t('diagnostics.details')}),
+						h('p', {class: 'legacy-note', text: t('telemetry.lead')}),
+						h('dl', {class: 'diag-facts'},
+							fact(t('telemetry.release'), release || t('diagnostics.unknown'), 'tel-release'),
+							fact(t('telemetry.generation'), generation ?? t('diagnostics.unknown'), 'tel-generation'),
+							fact(t('telemetry.startTime'), startedAt && formatDate(startedAt) ? formatDate(startedAt) : t('diagnostics.unknown'), 'tel-start-time'),
+							fact(t('telemetry.startedTotal'), number(started), 'tel-started'),
+							fact(t('telemetry.finishedTotal'), number(finished), 'tel-finished'),
+							fact(t('telemetry.active'), number(active), 'tel-active'),
+							fact(t('telemetry.overwritten'), number(overwritten), 'tel-overwritten'),
+							fact(t('telemetry.listed'), formatNumber(rows.length), 'tel-listed'),
+							aggregateCalls ? fact(t('telemetry.calls'), aggregateCalls, 'tel-calls-total') : null),
+						h('p', {class: 'totals-note', id: 'tel-window', text: t('telemetry.window')}),
+						h('p', {class: 'totals-note', id: 'tel-release-note', text: t('telemetry.releaseNote')}),
+						h('p', {class: 'totals-note', id: 'tel-time-note', text: t('telemetry.timeNote')}),
+						h('p', {class: 'totals-note', id: 'tel-cache-note', text: t('telemetry.cacheNote')})),
+					h('div', {class: 'section-head', id: 'tel-routes-head'}, h('h2', {id: 'tel-routes-heading', text: t('telemetry.routesHeading')})),
+					h('dl', {class: 'diag-facts', id: 'tel-routes'},
+						fact(t('telemetry.routesClaimed'), number(claimed), 'tel-routes-claimed'),
+						fact(t('telemetry.routesBypassed'), number(bypassed), 'tel-routes-bypassed')),
+					reasonList,
+					outcomesLine,
+					h('p', {class: 'totals-note', id: 'tel-routes-note', text: t('telemetry.routesNote')}),
+					handoffFacts,
+					handoffFacts ? h('p', {class: 'totals-note', id: 'tel-handoff-note', text: t('telemetry.handoffNote')}) : null,
+					h('div', {class: 'section-head', id: 'tel-inflight-head'}, h('h2', {id: 'tel-inflight-heading', text: t('telemetry.inFlightHeading')})),
+					inFlightList ?? inFlightState,
+					h('p', {class: 'totals-note', id: 'tel-inflight-note', text: t('telemetry.inFlightNote')}),
+					h('div', {class: 'section-head', id: 'tel-recent-head'}, h('h2', {id: 'tel-recent-heading', text: t('telemetry.recentHeading')})),
+					table ?? h('p', {class: 'empty', id: 'tel-empty', text: t('telemetry.empty')}),
+					shown.length ? null : h('p', {class: 'totals-note', id: 'tel-empty-note', text: t('telemetry.emptyNote')}),
+					h('div', {class: 'section-head', id: 'tel-snapshot-head'}, h('h2', {id: 'tel-snapshot-heading', text: t('telemetry.snapshot')})),
+					h('p', {class: 'totals-note', text: t('telemetry.snapshotHelp')}),
+					preview,
+					h('div', {class: 'diag-actions'}, copy),
+					status);
+			}
+
 			function sessionsView(view, data) {
 				const rows = Array.isArray(data.sessions) ? data.sessions.filter(item => item && typeof item === 'object') : [];
 				const total = finite(data.total);
@@ -5883,6 +6726,73 @@
 				focusView();
 			}
 
+			// The same key can be checked against the telemetry snapshot alone.
+			// Like diagnostics this never asks the worker and never claims the
+			// overview is healthy, because the overview was not read.
+			async function openTelemetry(candidate, ui) {
+				const generation = ++openGeneration;
+				const input = ui?.input ?? null;
+				const submit = ui?.submit ?? null;
+				const status = ui?.status ?? null;
+				if (submit) {
+					submit.disabled = false;
+					submit.textContent = t('login.submit');
+				}
+				if (input) input.setAttribute('aria-invalid', 'false');
+				if (status) {
+					status.removeAttribute('data-tone');
+					status.textContent = t('telemetry.loading');
+				}
+				let response = null;
+				let failed = false;
+				try {
+					response = await read(targetFor({kind: 'telemetry'}), {candidate, signal: AbortSignal.timeout(20000)});
+				} catch {
+					failed = true;
+				}
+				if (generation !== openGeneration) return;
+				if (input) input.value = '';
+				const restore = message => {
+					if (status) {
+						status.setAttribute('data-tone', 'bad');
+						status.textContent = message;
+					}
+					if (input) {
+						input.setAttribute('aria-invalid', 'true');
+						input.focus();
+					}
+				};
+				if (failed) {
+					restore(t('login.offline'));
+					return;
+				}
+				if (response.status === 401 || response.status === 403) {
+					clearSavedKey();
+					restore(t('login.rejected'));
+					return;
+				}
+				if (!response.ok) {
+					restore(t('login.unreachable', {status: String(response.status)}));
+					return;
+				}
+				let data = null;
+				try {data = await response.json();} catch {data = null;}
+				if (generation !== openGeneration) return;
+				// Authentication alone is not a readable snapshot: a body that is not
+				// the documented shape is unreadable, not an empty run.
+				if (readTelemetry(data) === null) {
+					restore(t('telemetry.unreadable'));
+					return;
+				}
+				try {localStorage.setItem(savedKey, candidate);} catch { }
+				key = candidate;
+				viewState = {phase: 'ready', view: {kind: 'telemetry'}, data};
+				if (status) status.textContent = '';
+				if (location.hash !== '#/telemetry') history.replaceState(null, '', '#/telemetry');
+				render();
+				focusView();
+			}
+
 			async function load(hash, preload) {
 				// Every entry point invalidates the previous read, including the
 				// early returns below: a stale confirmation or error must not paint
@@ -5960,9 +6870,14 @@
 					render();
 					return;
 				}
-				// A diagnostics snapshot carries no installation setting; adopting it
-				// would only blank the switches with an unreported value.
-				if (view.kind !== 'diagnostics') adoptSettings(data, epoch);
+				if (view.kind === 'telemetry' && readTelemetry(data) === null) {
+					viewState = {phase: 'error', message: t('telemetry.unreadable'), retry: hash};
+					render();
+					return;
+				}
+				// A diagnostics or telemetry snapshot carries no installation setting;
+				// adopting it would only blank the switches with an unreported value.
+				if (view.kind !== 'diagnostics' && view.kind !== 'telemetry') adoptSettings(data, epoch);
 				viewState = {phase: 'ready', view, data, summaryEpoch: readSummaryEpoch};
 				render();
 				if (view.kind !== 'overview') focusView();
