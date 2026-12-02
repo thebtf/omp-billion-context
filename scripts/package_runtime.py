@@ -1,7 +1,9 @@
 import argparse
+import base64
 import hashlib
 import json
 import platform
+import re
 import shutil
 import tarfile
 import tempfile
@@ -11,6 +13,26 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def digest_of(path):
+    hasher = hashlib.sha256()
+    hasher.update(path.read_bytes())
+    return hasher.hexdigest()
+
+
+def tree_digest(root):
+    hasher = hashlib.sha256()
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        hasher.update(path.relative_to(root).as_posix().encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest() + b"\n")
+    return hasher.hexdigest()
+
+
+def sri_of(path):
+    """The Subresource Integrity string npm writes into the lockfile."""
+    return "sha512-" + base64.b64encode(hashlib.sha512(path.read_bytes()).digest()).decode()
+
+
 NODE_DISTRIBUTIONS = {
     "windows-amd64": (
         "win-x64", ".zip", "node.exe",
@@ -87,9 +109,38 @@ def main():
     kernel = ROOT / "node_modules/acp-kernel"
     worker = ROOT / "kernel"
     if set(lock["packages"]) != {"", "node_modules/acp-kernel"}:
-        parser.error("the runtime must contain only the standalone acp-kernel package")
+        parser.error("the runtime must contain only the vendored acp-kernel package")
+    if sorted(entry.name for entry in (ROOT / "node_modules").iterdir() if entry.name != ".package-lock.json") != ["acp-kernel"]:
+        parser.error("node_modules carries a dependency that the runtime must not ship")
     if not (kernel / "dist/index.js").is_file() or not (kernel / "LICENSE").is_file():
         parser.error("acp-kernel is incomplete; run npm ci --omit=dev --ignore-scripts")
+
+    # kernel_version names the package that is actually loaded. The dependency
+    # spec is a local path, so it can never stand in for the version, and the
+    # installed tree must be the one the locked artifact describes.
+    installed = json.loads((kernel / "package.json").read_text(encoding="utf-8"))
+    kernel_version = installed["version"]
+    if installed["name"] != "acp-kernel" or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", kernel_version):
+        parser.error("the installed kernel package does not carry a numeric acp-kernel version")
+    if set(installed.get("exports", {})) != {".", "./wire", "./panel", "./persist"}:
+        parser.error("the installed kernel package no longer exposes the four runtime entry points")
+    if any(path.suffix == ".map" or b"sourceMappingURL" in path.read_bytes() for path in (kernel / "dist").rglob("*") if path.is_file()):
+        parser.error("the installed kernel package carries source maps")
+    locked = lock["packages"]["node_modules/acp-kernel"]
+    if not locked["integrity"].startswith("sha512-") or locked["version"] != kernel_version:
+        parser.error("the lock entry does not describe the installed kernel package")
+    vendor = ROOT / locked["resolved"].removeprefix("file:")
+    if not vendor.is_file() or sri_of(vendor) != locked["integrity"]:
+        parser.error(f"the vendored kernel artifact {vendor} does not match the lock integrity")
+    with tempfile.TemporaryDirectory(prefix="kernel-vendor-") as directory:
+        with tarfile.open(vendor, "r:gz") as archive:
+            archive.extractall(directory, filter="data")
+        packaged = Path(directory) / "package"
+        if tree_digest(packaged / "dist") != tree_digest(kernel / "dist"):
+            parser.error(f"the installed kernel tree differs from {vendor.name}")
+        for name in ("package.json", "LICENSE"):
+            if (packaged / name).read_bytes() != (kernel / name).read_bytes():
+                parser.error(f"the installed kernel {name} differs from {vendor.name}")
 
     bundle = ROOT / "bundle"
     with tempfile.TemporaryDirectory(prefix=".runtime-", dir=bundle) as directory:
@@ -127,7 +178,7 @@ def main():
         metadata = stage / "runtime.json"
         metadata.write_text(json.dumps({
             "schema": 2,
-            "kernel_version": manifest["dependencies"]["acp-kernel"],
+            "kernel_version": kernel_version,
             "node_version": manifest["engines"]["node"],
             "platform": host,
             "archive_sha256": digest.hexdigest(),

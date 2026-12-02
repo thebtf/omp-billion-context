@@ -59,7 +59,8 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             python scripts/release.py check-tag --tag "$GITHUB_REF_NAME"
           fi
-          npm ci --omit=dev --ignore-scripts
+          python scripts/kernel_vendor.py verify
+          npm ci --offline --omit=dev --ignore-scripts --no-audit --no-fund
           python scripts/package_runtime.py --target "$GOOS-$GOARCH"
           BILI_TEST_PROTECTED_ENGINE=1 go test ./...
           node --test test/kernel.mjs
