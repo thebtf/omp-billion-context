@@ -15,6 +15,7 @@ Limits (all fixed in this file, see ``--help``):
 """
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -368,6 +369,7 @@ def fetch_snapshot(url, key, timeout):
     request.add_header(KEY_HEADER, key)
     request.add_header("Accept", "application/json")
     request.add_header("User-Agent", USER_AGENT)
+    status = None
     try:
         with OPENER.open(request, timeout=timeout) as response:
             status = response.status
@@ -392,6 +394,12 @@ def fetch_snapshot(url, key, timeout):
                 if not chunk:
                     break
                 body += chunk
+            if declared is not None and len(body) < declared_length:
+                return None, _failure("unreachable", "incomplete", status)
+    except http.client.IncompleteRead:
+        return None, _failure("unreachable", "incomplete", status)
+    except http.client.HTTPException:
+        return None, _failure("unreachable", "protocol", status)
     except _RedirectRefused:
         return None, _failure("unreachable", "redirect", None)
     except urllib.error.HTTPError as error:

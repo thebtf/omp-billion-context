@@ -83,7 +83,8 @@ class Fixture(BaseHTTPRequestHandler):
         for name, value in headers.items():
             self.send_header(name, value)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
+        if "Transfer-Encoding" not in headers and "Content-Length" not in headers:
+            self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
@@ -557,6 +558,19 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(lines[2]["stored"], 1)
         self.assertIn("recovered", lines[2]["notes"])
         self.assertEqual(len(server.seen), 3)
+
+    def test_interrupted_http_frames_are_recorded_and_retried(self):
+        server = self.fixture((200, b'10\r\nshort', {'Transfer-Encoding': 'chunked'}),
+                              (200, b'{}', {'Content-Length': '20'}),
+                              answer(snapshot([receipt(1)])), (403, b'', {}))
+        run = self.run_capture('--interval', '5', once=False)
+        self.assertEqual(run.returncode, 6, run.stderr)
+        reports = [json.loads(line) for line in run.stdout.splitlines()]
+        self.assertEqual([r['status'] for r in reports], ['unreachable', 'unreachable', 'ok', 'unauthorized'])
+        self.assertEqual([r['failure'] for r in reports[:2]], ['incomplete', 'incomplete'])
+        self.assertIn('recovered', reports[2]['notes'])
+        self.assertEqual(len(server.seen), 4)
+        self.assertEqual(self.rows('SELECT COUNT(*) FROM events'), [(1,)])
 
     def test_a_refused_key_stops_the_loop_immediately(self):
         server = self.fixture((401, b'{"error":"unauthorized"}', {}))
